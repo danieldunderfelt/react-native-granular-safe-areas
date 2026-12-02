@@ -104,6 +104,38 @@ const iPhoneDuoOuterLandscape: GranularSafeAreaMetrics = {
 };
 
 /**
+ * iPhone Duo, closed, landscape turned the other way (`landscape-right`): the vertical bar is on the right with the
+ * camera at its bottom, and the status bar is hidden. UIKit still places its back button, header items and tab bar in
+ * the right column, starting at y 24 and stopping above the camera at y 384. Recorded with a native header.
+ */
+const iPhoneDuoOuterLandscapeCameraAtBottom: GranularSafeAreaMetrics = {
+  ...base,
+  width: 678,
+  height: 466,
+  insets: { top: 0, right: 84, bottom: 34, left: 0 },
+  verticalBarEdge: 'trailing',
+  occlusions: [
+    {
+      x: 611.6666666666666,
+      y: 399.6666666666667,
+      width: 37,
+      height: 37,
+      active: true,
+    },
+    { x: 594, y: 384, width: 84, height: 82, active: true },
+  ],
+  statusBar: null,
+  barRegionInsets: { top: 2.3333333333333335, right: 6, bottom: 82, left: 588 },
+  systemBars: [
+    { x: 0, y: 24, width: 678, height: 58 },
+    { x: 606, y: 24, width: 48, height: 48 },
+  ],
+  barContainersVisible: true,
+  barItemsKnown: true,
+  reservedRegionsSupported: true,
+};
+
+/**
  * iPhone Duo, open (inner display), landscape, fully open: a vertical bar on the trailing edge with a shorter status
  * cluster, the fold inactive and the inner camera off. Recorded.
  */
@@ -259,6 +291,7 @@ export const fixtures = {
   iPhoneDuoOuterPortraitWithTabBar,
   iPhoneDuoOuterPortraitWithNativeHeader,
   iPhoneDuoOuterLandscape,
+  iPhoneDuoOuterLandscapeCameraAtBottom,
   iPhoneDuoInnerLandscape,
   iPhoneDuoInnerBookFold,
   iPhoneDuoInnerPortrait,

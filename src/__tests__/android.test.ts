@@ -280,6 +280,7 @@ describe('getSystemControls on Android', () => {
       itemSize: 40,
       center: 20,
       status: null,
+      statusEdge: null,
       start: 0,
       cameras: [],
     });

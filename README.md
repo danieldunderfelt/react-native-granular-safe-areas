@@ -381,18 +381,21 @@ type SafeAreaRegion = {
 
 `useSystemControls()` describes the strip along one edge where the system puts its controls and yours may join (the
 iPhone Duo's vertical bar, or the caption bar of an Android window in desktop windowing that the app draws under), or
-returns `null`: its `edge`, the `strip`, the `occupied` stretches (the status cluster, the bar items, the window
+returns `null`: its `edge`, the `strip`, the `occupied` stretches (the status/camera cluster, the bar items, the window
 buttons, the system back button), the `free` ones, the system's `itemSize`, the `center` line its items are
-centered on, the `status` cluster the strip starts with, the `start` of its controls past that, and the `cameras` in
-it. Most apps never need it. It's there for lining your own UI up with the system's: on the Duo closed in portrait,
-the camera is at `399.7, 29.3` (`37 × 37`), the cluster takes `0–174`, and the system's items start at `174`,
-centered on `418`, the camera's center:
+centered on, the `status` cluster and which end of the strip it sits at (`statusEdge: 'start' | 'end' | null`), the
+`start` of its controls, and every active camera in the strip (`cameras`). Most apps never need it. It's there for
+lining your own UI up with the system's: on the Duo closed in portrait, the camera is at `399.7, 29.3` (`37 × 37`), the
+cluster takes `0–174`, and the system's items start at `174`, centered on `418`, the camera's center. When closed in
+landscape with the camera at the bottom (`statusEdge === 'end'`), `cameras[0]` is near the bottom of the screen while
+controls start at the top (`start: 24`), so check `statusEdge === 'start'` before aligning top-of-screen UI with the
+camera:
 
 ```tsx
 const BUTTON_SIZE = 44;
 const controls = useSystemControls();
-// A header button level with the camera, without a hardcoded number.
-const camera = controls?.cameras[0];
+// A header button level with the camera only when the cluster sits at the top of the strip.
+const camera = controls?.statusEdge === 'start' ? controls.cameras[0] : undefined;
 const top = camera ? camera.y + camera.height / 2 - BUTTON_SIZE / 2 : 12;
 ```
 

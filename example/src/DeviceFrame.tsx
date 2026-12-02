@@ -54,7 +54,7 @@ function FakeSystemUI({ metrics }: { metrics: GranularSafeAreaMetrics }) {
     metrics.statusBar.width >= 10 &&
     metrics.statusBar.height >= 10
       ? metrics.statusBar
-      : bar
+      : bar && controls?.statusEdge === 'start' && bar.top > cameraBottom
         ? {
             x: bar.column.x,
             y: cameraBottom,

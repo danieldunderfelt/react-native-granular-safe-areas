@@ -241,6 +241,7 @@ export function getAndroidSystemControls(
     itemSize: strip.height,
     center: strip.y + strip.height / 2,
     status: null,
+    statusEdge: null,
     start: strip.x,
     cameras: [],
     hasBars: true,

@@ -22,6 +22,7 @@ describe('getDeviceInfo', () => {
       fixtures.iPhoneDuoOuterPortraitWithTabBar,
       fixtures.iPhoneDuoOuterPortraitWithNativeHeader,
       fixtures.iPhoneDuoOuterLandscape,
+      fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
     ]) {
       expect(getDeviceInfo(fixture)).toEqual({
         type: 'foldable',

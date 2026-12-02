@@ -127,9 +127,10 @@ type SystemControls = {
   free: Rect[]; // the stretches nothing occupies, from start to end
   itemSize: number; // the size of the system's own controls in the strip
   center: number; // the line the system centers its controls on: an x for a vertical strip, a y for a horizontal one
-  status: Rect | null; // the status cluster the strip starts with, across its width
-  start: number; // where the system's controls start, past the status cluster: a y for a vertical strip, an x for a horizontal one
-  cameras: Rect[]; // the camera housings in the strip, such as the iPhone Duo's camera; empty where there's none or it's off
+  status: Rect | null; // the status/camera cluster across the strip's width, or null when there's none
+  statusEdge: 'start' | 'end' | null; // which end of the strip `status` sits at ('start' = top, 'end' = bottom in closed Duo landscape-right)
+  start: number; // where the system's controls start along the strip: a y for a vertical strip (top of the back button's slot), an x for a horizontal one
+  cameras: Rect[]; // every active camera housing in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
 };
 ```
 
@@ -228,7 +229,7 @@ renders one; without a provider, render it last in the app's root view. Takes an
 | `refreshSafeAreas(): void` | Re-read the OS UI right away, e.g. after your own navigation |
 | `getDiagnostics(): Promise<Record<string, unknown> \| null>` | Everything the native side can see, for bug reports. `null` where there's no native side |
 | `checkDiagnostics(diagnostics, options?): DiagnosticsCheckResult` | Verify a diagnostics payload (or Probe dump) to confirm bands are refined, visible UIKit bar controls are covered, and the store matches the key window |
-| `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
+| `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoOuterLandscapeCameraAtBottom`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
 
 ### Types
 

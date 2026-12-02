@@ -243,11 +243,12 @@ export function buildRegions(
 }
 
 /**
- * Splits the vertical bar band into the status cluster at the top and the system bars below it. Returns `null`, which
- * keeps the band whole, unless the metrics account for everything in the band:
+ * Splits the vertical bar band into the status/camera cluster (at the top or, in closed landscape-right on the Duo,
+ * at the bottom) and the system bars in the column. Returns `null`, which keeps the band whole, unless the metrics
+ * account for everything in the band:
  *
- * - The cluster's end must come from a source that knows about the status bar: its frame, or the bar layout region.
- *   A camera region alone can stop above the time and signal icons.
+ * - The cluster must come from a source that knows about the status bar: its frame, or the bar layout region. A camera
+ *   region alone can stop above the time and signal icons.
  * - When UIKit containers with bars are visible, at least one vertical bar must have been found in the band.
  *   Otherwise the system put something there the native side didn't recognize.
  *
@@ -258,8 +259,8 @@ function refineBand(
   band: Rect,
   metrics: GranularSafeAreaMetrics
 ): { regions: SafeAreaRegion[]; bars: Rect[] } | null {
-  const clusterBottom = statusClusterBottom(band, metrics);
-  if (clusterBottom === null) return null;
+  const cluster = statusCluster(band, metrics);
+  if (cluster === null) return null;
 
   const verticalBars = columnBars(band, metrics);
   // Without the floating bar containers, a visible bar container with no bar found in the column means the system
@@ -274,21 +275,9 @@ function refineBand(
     return null;
   }
 
-  const regions: SafeAreaRegion[] =
-    clusterBottom > 0
-      ? [
-          {
-            kind: 'status',
-            edge,
-            frame: {
-              x: band.x,
-              y: band.y,
-              width: band.width,
-              height: clusterBottom,
-            },
-          },
-        ]
-      : [];
+  const regions: SafeAreaRegion[] = cluster.frame
+    ? [{ kind: 'status', edge, frame: cluster.frame }]
+    : [];
   for (const bar of verticalBars) {
     const clipped = intersection(bar, band);
     if (!clipped) continue;
@@ -307,35 +296,141 @@ function refineBand(
   return { regions, bars: verticalBars };
 }
 
+type StatusCluster = {
+  /** Which end of the column the status/camera cluster sits at, or `null` when none overlaps this band. */
+  edge: 'start' | 'end' | null;
+  /** The cluster's frame across the column's width, or `null` when none overlaps this band. */
+  frame: Rect | null;
+  /** Where bar items start vertically in the column. */
+  top: number;
+  /** Where bar items end vertically in the column. */
+  bottom: number;
+};
+
+/** Margin UIKit leaves from the top edge of the vertical column when no status cluster sits at the top (camera at bottom). */
+const VERTICAL_BAR_TOP_MARGIN = 24;
+
 /**
- * Where the status cluster at the top of the vertical bar band ends, or `null` when nothing that knows about the
- * status bar says so. A camera region alone can stop above the time and signal icons, so it only ever extends the
- * cluster, e.g. a Dynamic Island grown by a Live Activity.
+ * Where the status/camera cluster sits in the vertical bar band, and the vertical range `[top, bottom]` available for
+ * bar items, or `null` when nothing that knows about the status bar says so.
+ *
+ * In portrait and landscape-left the cluster sits at the top (`edge: 'start'`); in landscape-right on the closed Duo,
+ * the camera sits at the bottom (`edge: 'end'`) and UIKit places bar items from the top (starting at y = 24) down to
+ * the top of the bottom camera cluster.
  */
-function statusClusterBottom(
+function statusCluster(
   band: Rect,
   metrics: GranularSafeAreaMetrics
-): number | null {
-  const statusBottoms: number[] = [];
-  const { statusBar } = metrics;
+): StatusCluster | null {
+  const { statusBar, barRegionInsets, insets } = metrics;
+  const bandBottom = maxY(band);
+  const bandMidY = band.y + band.height / 2;
+
   // A vertical status bar reports a placeholder frame (466 x 2 pt at the top on the Duo), which says nothing.
-  if (
+  const realStatusBar =
     statusBar &&
     statusBar.width >= 10 &&
     statusBar.height >= 10 &&
     overlaps(statusBar, band)
-  ) {
-    statusBottoms.push(maxY(statusBar));
-  }
+      ? statusBar
+      : null;
   // 0 is a real answer: a view below the status cluster, such as a sheet, has nothing above its bar items.
-  const barTop = metrics.barRegionInsets?.top;
-  if (barTop !== undefined && barTop >= 0) statusBottoms.push(barTop);
-  if (statusBottoms.length === 0) return null;
+  const barTop =
+    barRegionInsets && barRegionInsets.top >= 0 ? barRegionInsets.top : null;
+  const barBottomInset =
+    barRegionInsets && barRegionInsets.bottom >= 0
+      ? barRegionInsets.bottom
+      : null;
 
-  const cameraBottoms = metrics.occlusions
-    .filter((o) => o.active && overlaps(o, band))
-    .map(maxY);
-  return Math.min(Math.max(...statusBottoms, ...cameraBottoms), band.height);
+  if (!realStatusBar && barTop === null) return null;
+
+  const bandOcclusions = metrics.occlusions.filter(
+    (o) => o.active && overlaps(o, band)
+  );
+  const isTopOcclusion = (o: Rect) =>
+    (o.y <= band.y + 1 && maxY(o) < bandBottom - 1) ||
+    o.y + o.height / 2 <= bandMidY;
+  const topOcclusions = bandOcclusions.filter(isTopOcclusion);
+  const bottomOcclusions = bandOcclusions.filter((o) => !isTopOcclusion(o));
+
+  const realStatusBarAtTop =
+    realStatusBar !== null &&
+    realStatusBar.y + realStatusBar.height / 2 <= bandMidY;
+  // On the closed Duo in landscape-right (camera at bottom), there is no top status bar and `barRegionInsets.top` is
+  // only the tiny corner-adaptation inset (~2.33 pt), while `barRegionInsets.bottom` (82 pt) and the occlusions sit at
+  // the bottom of the column.
+  const hasTopCluster =
+    realStatusBarAtTop ||
+    topOcclusions.length > 0 ||
+    (barTop !== null && barTop >= 10);
+  const hasBottomExtra =
+    barBottomInset !== null && barBottomInset > insets.bottom + 1;
+  const hasBottomCluster =
+    !hasTopCluster && (bottomOcclusions.length > 0 || hasBottomExtra);
+
+  const usableBottom = Math.max(
+    band.y,
+    bandBottom - Math.max(insets.bottom, barBottomInset ?? 0)
+  );
+
+  if (hasBottomCluster) {
+    const occlusionTop =
+      bottomOcclusions.length > 0
+        ? Math.min(...bottomOcclusions.map((o) => o.y))
+        : bandBottom;
+    const barRegionBottomY =
+      barBottomInset !== null ? bandBottom - barBottomInset : bandBottom;
+    const clusterTop = Math.max(
+      band.y,
+      Math.min(barRegionBottomY, occlusionTop)
+    );
+    const frame: Rect | null =
+      clusterTop < bandBottom
+        ? {
+            x: band.x,
+            y: clusterTop,
+            width: band.width,
+            height: bandBottom - clusterTop,
+          }
+        : null;
+    const bottom = Math.min(usableBottom, clusterTop);
+    const top = Math.min(
+      bottom,
+      Math.max(band.y + (barTop ?? 0), band.y + VERTICAL_BAR_TOP_MARGIN)
+    );
+    return {
+      edge: frame ? 'end' : null,
+      frame,
+      top,
+      bottom,
+    };
+  }
+
+  // Top cluster (or empty, e.g. a sheet below the cluster): a camera region alone can stop above the time and signal
+  // icons, so it only extends the status bar / bar region top, e.g. a Dynamic Island grown by a Live Activity.
+  const statusBottoms: number[] = [];
+  if (realStatusBarAtTop) statusBottoms.push(maxY(realStatusBar));
+  if (
+    barTop !== null &&
+    (barTop >= 10 || topOcclusions.length > 0 || realStatusBarAtTop)
+  ) {
+    statusBottoms.push(band.y + barTop);
+  }
+  const cameraBottoms = topOcclusions.map(maxY);
+  const topEnd =
+    statusBottoms.length > 0 || cameraBottoms.length > 0
+      ? Math.min(Math.max(...statusBottoms, ...cameraBottoms), bandBottom)
+      : band.y;
+  const frame: Rect | null =
+    topEnd > band.y
+      ? { x: band.x, y: band.y, width: band.width, height: topEnd - band.y }
+      : null;
+  return {
+    edge: frame ? 'start' : null,
+    frame,
+    top: topEnd,
+    bottom: usableBottom,
+  };
 }
 
 /** The bars and bar items in the column: centered in the band and no wider than it. Bars that cross it are not. */
@@ -423,10 +518,14 @@ export type VerticalBar = {
   edge: 'left' | 'right';
   /** The whole column, the inset band on that edge, in the provider's coordinates. */
   column: Rect;
-  /** Where bar items start: right below the status cluster. */
+  /** Where bar items start: right below a top status cluster, or past the top margin when the cluster is at the bottom. */
   top: number;
-  /** Where bar items end: above the bottom inset. */
+  /** Where bar items end: above the bottom inset and any bottom camera cluster. */
   bottom: number;
+  /** The status/camera cluster in the column across its full width, or `null` when none overlaps it. */
+  status: Rect | null;
+  /** Which end of the column `status` sits at: `'start'` (top), `'end'` (bottom), or `null` when `status` is `null`. */
+  statusEdge: 'start' | 'end' | null;
   /** The horizontal center of the bar items. On the Duo it lines up with the camera, not with the column. */
   centerX: number;
   /** The bar items UIKit currently shows in the column (back button, header items, tab bar), top to bottom. */
@@ -452,8 +551,8 @@ export function getVerticalBar(
   if (!edge) return null;
   const { width, height, insets } = metrics;
   const column = bandRect(edge, insets[edge], width, height);
-  const top = statusClusterBottom(column, metrics);
-  if (top === null) return null;
+  const cluster = statusCluster(column, metrics);
+  if (cluster === null) return null;
 
   // The bar layout region is where UIKit lays out bar items. It's narrower than the column and centered on the camera.
   let centerX = column.x + column.width / 2;
@@ -472,8 +571,10 @@ export function getVerticalBar(
   return {
     edge,
     column,
-    top,
-    bottom: height - Math.max(insets.bottom, region?.bottom ?? 0),
+    top: cluster.top,
+    bottom: cluster.bottom,
+    status: cluster.frame,
+    statusEdge: cluster.edge,
     centerX,
     items,
     cameras: columnCameras(column, metrics),
@@ -552,18 +653,27 @@ export type SystemControls = {
   /** The line the system centers its controls on, across the strip: an x for a vertical strip, a y for a horizontal one. */
   center: number;
   /**
-   * The status cluster at the start of the strip (on the iPhone Duo: the camera, the time and signal), across the
-   * strip's width, or `null` when there's none.
+   * The status/camera cluster in the strip (on the iPhone Duo: the camera, and the time and signal when shown), across
+   * the strip's width, or `null` when there's none. Check `statusEdge` to tell whether it sits at the start (top) or
+   * the end (bottom, as on the closed Duo in landscape-right).
    */
   status: Rect | null;
   /**
-   * Where the system's controls start along the strip, right past the status cluster: a y for a vertical strip, an x
-   * for a horizontal one. On the iPhone Duo, the top of the back button's slot.
+   * Which end of the strip `status` sits at: `'start'` (top of a vertical strip), `'end'` (bottom, as on the closed
+   * iPhone Duo in landscape with the camera at the bottom), or `null` when `status` is `null`.
+   */
+  statusEdge: 'start' | 'end' | null;
+  /**
+   * Where the system's controls start along the strip: a y for a vertical strip, an x for a horizontal one. On the
+   * iPhone Duo, the top of the back button's slot (below a top status cluster, or 24 pt from the top when the cluster
+   * sits at the bottom).
    */
   start: number;
   /**
-   * The camera housings in the strip, in the provider's coordinates: on the iPhone Duo, the camera at the top of the
-   * vertical bar, which the system centers its controls on. Empty where there's none, or it's off.
+   * Every active camera housing in the strip, top to bottom, in the provider's coordinates. On the iPhone Duo, the
+   * system centers its controls horizontally on the camera, which sits at the top in portrait and landscape-left
+   * (`statusEdge === 'start'`) and at the bottom in landscape-right (`statusEdge === 'end'`). Check
+   * `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`. Empty where there's none or it's off.
    */
   cameras: Rect[];
   /**
@@ -618,7 +728,8 @@ export function getSystemControls(
     free,
     itemSize: VERTICAL_BAR_ITEM_SIZE,
     center: bar.centerX,
-    status: bar.top > column.y ? across(column.y, bar.top - column.y) : null,
+    status: bar.status ? rectOf(bar.status) : null,
+    statusEdge: bar.statusEdge,
     start: bar.top,
     cameras: bar.cameras,
     hasBars: bar.acceptsControls,

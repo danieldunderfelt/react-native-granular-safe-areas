@@ -6,6 +6,7 @@ import {
   edgeMask,
   edgeModes,
   getSystemControls,
+  getTabBarEdge,
   getVerticalBar,
   followsOwnPadding,
   metricsForSubrect,
@@ -979,6 +980,8 @@ describe('getVerticalBar', () => {
       column: { x: 382, y: 0, width: 84, height: 678 },
       top: 174,
       bottom: 644,
+      status: { x: 382, y: 0, width: 84, height: 174 },
+      statusEdge: 'start',
       centerX: 418,
       items: [{ x: 394, y: 492, width: 48, height: 162 }],
       cameras: [
@@ -1236,6 +1239,7 @@ describe('getSystemControls on the iPhone Duo', () => {
     const controls = getSystemControls(duo)!;
     expect(controls.hasBars).toBe(true);
     expect(controls.status).toEqual({ x: 382, y: 0, width: 84, height: 174 });
+    expect(controls.statusEdge).toBe('start');
     expect(controls.start).toBe(174);
     // The camera, not the occlusion that covers the whole cluster.
     expect(controls.cameras).toEqual([
@@ -1255,14 +1259,140 @@ describe('getSystemControls on the iPhone Duo', () => {
     const controls = getSystemControls(fixtures.iPhoneDuoOuterLandscape)!;
     expect(controls.edge).toBe('left');
     expect(controls.hasBars).toBe(true);
+    expect(controls.status).toEqual({ x: 0, y: 0, width: 84, height: 82 });
+    expect(controls.statusEdge).toBe('start');
     expect(controls.start).toBe(82);
     expect(controls.cameras).toHaveLength(1);
     expect(controls.cameras[0]!.x).toBeLessThan(84);
   });
 
+  it('handles closed landscape with the camera at the bottom of the right column', () => {
+    const bottomCam = fixtures.iPhoneDuoOuterLandscapeCameraAtBottom;
+    const noBars = {
+      ...bottomCam,
+      systemBars: [],
+      barContainersVisible: false,
+    };
+    const withTabs = {
+      ...bottomCam,
+      systemBars: [{ x: 606, y: 222, width: 48, height: 162 }],
+    };
+
+    // Vertical bar geometry: status cluster at the bottom (384..466), controls from y=24 down to y=384.
+    const bar = getVerticalBar(bottomCam)!;
+    expect(bar).toEqual({
+      edge: 'right',
+      column: { x: 594, y: 0, width: 84, height: 466 },
+      top: 24,
+      bottom: 384,
+      status: { x: 594, y: 384, width: 84, height: 82 },
+      statusEdge: 'end',
+      centerX: 630,
+      items: [{ x: 606, y: 24, width: 48, height: 48 }],
+      cameras: [
+        {
+          x: 611.6666666666666,
+          y: 399.6666666666667,
+          width: 37,
+          height: 37,
+        },
+      ],
+      acceptsControls: true,
+    });
+
+    // Back button slot: gives way to UIKit's native back button at y=24; claims { x: 606, y: 24, 48x48 } without one.
+    expect(verticalBarBackButtonFrame(bar)).toBeNull();
+    expect(verticalBarBackButtonFrame(getVerticalBar(noBars)!)).toEqual({
+      x: 606,
+      y: 24,
+      width: 48,
+      height: 48,
+    });
+    expect(verticalBarBackButtonFrame(getVerticalBar(withTabs)!)).toEqual({
+      x: 606,
+      y: 24,
+      width: 48,
+      height: 48,
+    });
+
+    // System controls: status at the end, start at y=24, free space between controls and the bottom camera cluster.
+    const controls = getSystemControls(bottomCam)!;
+    expect(controls.edge).toBe('right');
+    expect(controls.hasBars).toBe(true);
+    expect(controls.status).toEqual({ x: 594, y: 384, width: 84, height: 82 });
+    expect(controls.statusEdge).toBe('end');
+    expect(controls.start).toBe(24);
+    expect(controls.center).toBe(630);
+    expect(controls.free).toEqual([{ x: 594, y: 72, width: 84, height: 312 }]);
+    expect(controls.cameras).toEqual([
+      { x: 611.6666666666666, y: 399.6666666666667, width: 37, height: 37 },
+    ]);
+
+    expect(getSystemControls(noBars)!.free).toEqual([
+      { x: 594, y: 24, width: 84, height: 360 },
+    ]);
+    expect(getSystemControls(withTabs)!.free).toEqual([
+      { x: 594, y: 24, width: 84, height: 198 },
+    ]);
+
+    // Also works when barRegionInsets doesn't include the bottom cluster (e.g. a mirrored fixture estimate).
+    const mirroredEstimate = {
+      ...noBars,
+      barRegionInsets: { top: 0, right: 6, bottom: 34, left: 588 },
+    };
+    expect(getSystemControls(mirroredEstimate)).toMatchObject({
+      edge: 'right',
+      status: { x: 594, y: 384, width: 84, height: 82 },
+      statusEdge: 'end',
+      start: 24,
+      free: [{ x: 594, y: 24, width: 84, height: 360 }],
+      hasBars: true,
+    });
+
+    // Tab bar lives in the right column here, unless UIKit explicitly reports a horizontal bottom tab bar.
+    expect(getTabBarEdge(bottomCam)).toBe('right');
+    expect(getTabBarEdge(withTabs)).toBe('right');
+    expect(getTabBarEdge({ ...bottomCam, tabBarEdge: 'bottom' })).toBe(
+      'bottom'
+    );
+
+    // Regions & granular avoidance: only the bottom camera cluster and any column bars are avoided.
+    const regions = buildRegions(bottomCam);
+    expect(regions).toContainEqual({
+      kind: 'status',
+      edge: 'right',
+      frame: { x: 594, y: 384, width: 84, height: 82 },
+    });
+    expect(regions).toContainEqual({
+      kind: 'controls',
+      edge: 'right',
+      frame: { x: 594, y: 24, width: 84, height: 48 },
+    });
+
+    const opts = {
+      regions: buildRegions(noBars),
+      bands: buildRegions(noBars, { granular: false }),
+      bounds: { width: noBars.width, height: noBars.height },
+      granular: true,
+      edges: ['right'] as const,
+    };
+    // Top-right and middle stretches are clear without bars.
+    expect(
+      safeAreaViewInsets({ x: 0, y: 0, width: 678, height: 60 }, opts).right
+    ).toBe(0);
+    expect(
+      safeAreaViewInsets({ x: 0, y: 150, width: 678, height: 100 }, opts).right
+    ).toBe(0);
+    // Bottom-right beside the camera cluster avoids the 84 pt column.
+    expect(
+      safeAreaViewInsets({ x: 0, y: 390, width: 678, height: 40 }, opts).right
+    ).toBe(84);
+  });
+
   it('has no camera where it is off, open in landscape, and refines the status strip alongside a bottom tab bar', () => {
     const controls = getSystemControls(fixtures.iPhoneDuoInnerLandscape)!;
     expect(controls.hasBars).toBe(false);
+    expect(controls.statusEdge).toBe('start');
     expect(controls.cameras).toEqual([]);
     expect(controls.status).toEqual({ x: 867, y: 0, width: 84, height: 124 });
     expect(controls.start).toBe(124);

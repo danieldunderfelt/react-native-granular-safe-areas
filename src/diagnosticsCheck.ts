@@ -266,10 +266,14 @@ function checkIOSVerticalBar(
     const end = statusRegion
       ? statusRegion.frame.y + statusRegion.frame.height
       : (metrics.barRegionInsets?.top ?? 0);
+    const description =
+      statusRegion && statusRegion.frame.y > 0
+        ? `spans ${fmt(statusRegion.frame.y)}–${fmt(end)} pt`
+        : `ends at ${fmt(end)} pt`;
     checks.push({
       id: 'vertical-bar-status',
       status: 'pass',
-      message: `Status cluster on the ${barEdge} edge ends at ${fmt(end)} pt.`,
+      message: `Status cluster on the ${barEdge} edge ${description}.`,
     });
   }
 
