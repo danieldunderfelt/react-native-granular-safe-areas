@@ -181,6 +181,36 @@ describe('GranularSafeAreaStore', () => {
       store.publish(buildRegions(liveActivity), liveActivity);
       expect(store.getSnapshot().backButton?.frame.y).toBe(290);
     });
+
+    it('includes the back button region in bands too on left Split View where there is no left inset band', () => {
+      const { store } = makeStore();
+      const leftSplit = fixtures.iPhoneDuoInnerSplitLeft;
+      store.publish(buildRegions(leftSplit), leftSplit);
+      const id = store.createBackButtonId();
+      store.registerBackButton(id, {
+        onPress: jest.fn(),
+        icon: 'back',
+        accessibilityLabel: 'Back',
+        enabled: true,
+        inWindow: true,
+      });
+
+      const snapshot = store.getSnapshot();
+      expect(snapshot.backButton?.frame).toEqual({
+        x: 24,
+        y: 24,
+        width: 48,
+        height: 48,
+      });
+      const expectedRegion = {
+        kind: 'controls',
+        edge: 'left',
+        frame: { x: 0, y: 24, width: 84, height: 48 },
+        owner: store.backButtonOwnerId,
+      };
+      expect(snapshot.regions).toContainEqual(expectedRegion);
+      expect(snapshot.bands).toContainEqual(expectedRegion);
+    });
   });
 
   it('stops notifying after unsubscribing', () => {

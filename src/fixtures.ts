@@ -157,6 +157,54 @@ const iPhoneDuoInnerLandscape: GranularSafeAreaMetrics = {
   reservedRegionsSupported: true,
 };
 
+/**
+ * iPhone Duo, open (inner display), landscape, Split View left half, without UIKit bars: there is no status cluster on
+ * the leading edge so the window's side safe-area inset is 0, yet UIKit still places vertical bars (back button,
+ * header items, tab bar) in an 84 pt leading column starting at y 24, with the hinge division along the right edge.
+ * Recorded on the iPhone Duo simulator (iOS 27.2).
+ */
+const iPhoneDuoInnerSplitLeft: GranularSafeAreaMetrics = {
+  ...base,
+  horizontalSizeClass: 'compact',
+  width: 469,
+  height: 669,
+  insets: { top: 0, right: 0, bottom: 34, left: 0 },
+  verticalBarEdge: 'leading',
+  divisions: [{ x: 455.5, y: 0, width: 13.5, height: 669, active: false }],
+  statusBar: { x: 0, y: 0, width: 469, height: 2 },
+  barRegionInsets: { top: 16, right: 379, bottom: 34, left: 6 },
+  reservedRegionsSupported: true,
+};
+
+/**
+ * iPhone Duo, open (inner display), landscape, Split View left half, with a native vertical tab bar along the leading
+ * edge. Recorded on the iPhone Duo simulator (iOS 27.2).
+ */
+const iPhoneDuoInnerSplitLeftWithTabBar: GranularSafeAreaMetrics = {
+  ...iPhoneDuoInnerSplitLeft,
+  systemBars: [{ x: 24, y: 483, width: 48, height: 162 }],
+  barContainersVisible: true,
+  barItemsKnown: true,
+};
+
+/**
+ * iPhone Duo, open (inner display), landscape, Split View right half: the trailing column holds both the status
+ * cluster and UIKit's vertical bars (back button, header items, tab bar), with the hinge division along the left edge.
+ */
+const iPhoneDuoInnerSplitRight: GranularSafeAreaMetrics = {
+  ...base,
+  horizontalSizeClass: 'compact',
+  width: 469,
+  height: 669,
+  insets: { top: 0, right: 84, bottom: 34, left: 0 },
+  verticalBarEdge: 'trailing',
+  occlusions: [{ x: 385, y: 0, width: 84, height: 124, active: true }],
+  divisions: [{ x: 0, y: 0, width: 13.5, height: 669, active: false }],
+  statusBar: { x: 0, y: 0, width: 469, height: 2 },
+  barRegionInsets: { top: 124, right: 6, bottom: 34, left: 379 },
+  reservedRegionsSupported: true,
+};
+
 /** iPhone Duo, inner display, partially folded like a book: the fold divides the display. Recorded. */
 const iPhoneDuoInnerBookFold: GranularSafeAreaMetrics = {
   ...iPhoneDuoInnerLandscape,
@@ -293,6 +341,9 @@ export const fixtures = {
   iPhoneDuoOuterLandscape,
   iPhoneDuoOuterLandscapeCameraAtBottom,
   iPhoneDuoInnerLandscape,
+  iPhoneDuoInnerSplitLeft,
+  iPhoneDuoInnerSplitLeftWithTabBar,
+  iPhoneDuoInnerSplitRight,
   iPhoneDuoInnerBookFold,
   iPhoneDuoInnerPortrait,
   iPhone18ProPortrait,

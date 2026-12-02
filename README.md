@@ -401,8 +401,9 @@ const top = camera ? camera.y + camera.height / 2 - BUTTON_SIZE / 2 : 12;
 
 `useTabBarEdge()` says where the system puts a tab bar here, whether or not the app has one: where UIKit actually
 placed its visible tab bar when present, `'right'` or `'left'` when UIKit uses the side column for bars (the iPhone Duo
-closed), `'top'` in an iPad window of regular width, and `'bottom'` everywhere else (including the Duo open in landscape
-and portrait, Android, and the web). Use it to put a tab bar of your own where the system's would go.
+closed, or inner-display Split View: `'left'` on the left half, `'right'` on the right half), `'top'` in an iPad window
+of regular width, and `'bottom'` everywhere else (including the Duo open full-screen in landscape and portrait, Android,
+and the web). Use it to put a tab bar of your own where the system's would go.
 
 `useTabBarFrame()` returns the exact frame (`{ x, y, width, height }`) of UIKit's currently visible tab bar (`UITabBar`
 or floating tab platter) in provider/window coordinates, or `null` when none is visible. Use it when positioning
@@ -416,12 +417,13 @@ re-renders when those values change:
 
 ```tsx
 const { hasVerticalBar, verticalBarEdge } = useSafeAreaDevice();
-// `hasVerticalBar` is `true` only when UIKit puts bars in a vertical side column (e.g. iPhone Duo closed, where sheets
-// float clear of the bottom), and `false` in Duo open landscape where sheets and tab bars sit at the bottom as usual.
+// `hasVerticalBar` is `true` only when UIKit puts bars in a vertical side column (iPhone Duo closed, or Split View on
+// the inner display where `verticalBarEdge` is `'left'` on the left half and `'right'` on the right half), and `false`
+// in full-screen open landscape where sheets and tab bars sit at the bottom as usual.
 ```
 
-`useSystemControls()` also exposes `hasBars` (`true` on closed Duo and Android desktop caption bars, `false` in Duo open
-landscape where the strip only holds the status cluster).
+`useSystemControls()` also exposes `hasBars` (`true` on closed Duo, inner-display Split View, and Android desktop
+caption bars; `false` in full-screen Duo open landscape where the strip only holds the status cluster).
 
 **Floating UI above whichever tab bar there is** doesn't need it, though. UIKit's tab bar is a `controls` region
 wherever it is, so a granular view in `offset` mode moves clear of it by exactly as much as it overlaps:

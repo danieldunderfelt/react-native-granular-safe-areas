@@ -13,6 +13,7 @@ import {
   overlaps,
   resolveVerticalBarEdge,
   usesVerticalBarForControls,
+  verticalBarColumn,
 } from './geometry';
 import { parseMetricsObject } from './metrics';
 import type {
@@ -234,16 +235,8 @@ function checkIOSVerticalBar(
   regions: SafeAreaRegion[],
   checks: DiagnosticCheck[]
 ) {
-  const bandSize = metrics.insets[barEdge];
-  const band: Rect =
-    barEdge === 'left'
-      ? { x: 0, y: 0, width: bandSize, height: metrics.height }
-      : {
-          x: metrics.width - bandSize,
-          y: 0,
-          width: bandSize,
-          height: metrics.height,
-        };
+  const hasSideInset = metrics.insets[barEdge] > 0;
+  const band = verticalBarColumn(barEdge, metrics);
 
   const hasBarRegionTop =
     metrics.barRegionInsets !== null && metrics.barRegionInsets.top >= 0;
@@ -256,7 +249,13 @@ function checkIOSVerticalBar(
     (r) => r.kind === 'status' && r.edge === barEdge
   );
 
-  if (!hasBarRegionTop && !hasRealStatusBar) {
+  if (!hasSideInset) {
+    checks.push({
+      id: 'vertical-bar-status',
+      status: 'pass',
+      message: `No status cluster on the ${barEdge} vertical bar.`,
+    });
+  } else if (!hasBarRegionTop && !hasRealStatusBar) {
     checks.push({
       id: 'vertical-bar-status',
       status: 'fail',

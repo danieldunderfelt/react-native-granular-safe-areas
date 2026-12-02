@@ -83,6 +83,32 @@ describe('getDeviceInfo', () => {
       isFoldActive: false,
       granularSupported: true,
     });
+
+    for (const leftSplit of [
+      fixtures.iPhoneDuoInnerSplitLeft,
+      fixtures.iPhoneDuoInnerSplitLeftWithTabBar,
+      { ...fixtures.iPhoneDuoInnerSplitLeftWithTabBar, barRegionInsets: null },
+    ]) {
+      expect(getDeviceInfo(leftSplit)).toMatchObject({
+        type: 'foldable',
+        posture: 'unfolded',
+        hasVerticalBar: true,
+        verticalBarEdge: 'left',
+        hasFold: true,
+        isFoldActive: false,
+        granularSupported: true,
+      });
+    }
+
+    expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitRight)).toMatchObject({
+      type: 'foldable',
+      posture: 'unfolded',
+      hasVerticalBar: true,
+      verticalBarEdge: 'right',
+      hasFold: true,
+      isFoldActive: false,
+      granularSupported: true,
+    });
   });
 
   it('classifies a regular iPhone and iPads accurately', () => {

@@ -130,11 +130,133 @@ function attachedEdge(
   return null;
 }
 
+/** Width of the iPhone Duo's vertical bar column when the window's side inset is 0 (inner display, left Split View). */
+const DEFAULT_VERTICAL_BAR_WIDTH = 84;
+/** Default distance from the window edge to the center of vertical bar items when `barRegionInsets` is absent. */
+const DEFAULT_VERTICAL_BAR_CENTER_OFFSET = 48;
+/** Inner margin UIKit reserves beyond the 48 pt vertical bar glass capsules (`24 + 48 + 12 = 84`). */
+const VERTICAL_BAR_INNER_MARGIN = 12;
+
+/** Whether a fold division hugs `edge` inside the window (Split View half touching the hinge along one side). */
+function hasEdgeDivision(
+  metrics: GranularSafeAreaMetrics,
+  edge: 'left' | 'right'
+): boolean {
+  const tolerance = 1;
+  return metrics.divisions.some((d) => {
+    if (d.width <= 0 || d.height <= 0) return false;
+    if (maxX(d) <= 0 || d.x >= metrics.width) return false;
+    return edge === 'left'
+      ? d.x <= tolerance && maxX(d) < metrics.width - tolerance
+      : maxX(d) >= metrics.width - tolerance && d.x > tolerance;
+  });
+}
+
+/**
+ * Whether a fold division crosses the interior of the window rather than hugging one edge.
+ *
+ * On the iPhone Duo inner display full-screen (`951 × 669`), the hinge division sits in the middle (`x = 455.5`,
+ * `width = 40`). In Split View (`469 × 669`), each half window touches the hinge along one side edge (`x = 455.5`,
+ * `width = 13.5` on the left half; `x = 0`, `width = 13.5` on the right half).
+ */
+function hasInteriorDivision(metrics: GranularSafeAreaMetrics): boolean {
+  const tolerance = 1;
+  return metrics.divisions.some(
+    (d) =>
+      d.width > 0 &&
+      d.height > 0 &&
+      d.x > tolerance &&
+      maxX(d) < metrics.width - tolerance
+  );
+}
+
+/**
+ * Whether `metrics` has an inset-less vertical bar column on `mapped` (iPhone Duo inner display in left Split View,
+ * where there is no status cluster on the leading edge so the window's side inset is 0, yet UIKit still places
+ * vertical bars there).
+ */
+function hasInsetlessVerticalBar(
+  metrics: GranularSafeAreaMetrics,
+  mapped: 'left' | 'right'
+): boolean {
+  if (metrics.width <= 0 || metrics.height <= 0) return false;
+  if (metrics.tabBarEdge === mapped) return true;
+  const region = metrics.barRegionInsets;
+  if (region) {
+    const start = region.left;
+    const end = metrics.width - region.right;
+    const center = (start + end) / 2;
+    if (
+      end > start &&
+      center >= 0 &&
+      center <= metrics.width &&
+      (mapped === 'left'
+        ? center <= metrics.width / 2
+        : center >= metrics.width / 2)
+    ) {
+      return true;
+    }
+  }
+  if (hasEdgeDivision(metrics, OPPOSITE[mapped] as 'left' | 'right')) {
+    return true;
+  }
+  const column = bandRect(
+    mapped,
+    Math.min(metrics.width, DEFAULT_VERTICAL_BAR_WIDTH),
+    metrics.width,
+    metrics.height
+  );
+  return columnBars(column, metrics).length > 0;
+}
+
+/**
+ * The vertical bar column rectangle on `edge`. Uses `metrics.insets[edge]` when non-zero; otherwise (iPhone Duo inner
+ * display in left Split View, where the window has no status cluster inset on that side) infers the column width from
+ * `barRegionInsets`, column bars, or the default 84 pt column width.
+ */
+export function verticalBarColumn(
+  edge: 'left' | 'right',
+  metrics: GranularSafeAreaMetrics
+): Rect {
+  const { width, height, insets } = metrics;
+  if (insets[edge] > 0) {
+    return bandRect(edge, insets[edge], width, height);
+  }
+  let size = DEFAULT_VERTICAL_BAR_WIDTH;
+  const region = metrics.barRegionInsets;
+  if (region) {
+    const start = region.left;
+    const end = width - region.right;
+    const center = (start + end) / 2;
+    if (end > start && center >= 0 && center <= width) {
+      const distFromEdge = edge === 'left' ? center : width - center;
+      const fromCenter =
+        distFromEdge + VERTICAL_BAR_ITEM_SIZE / 2 + VERTICAL_BAR_INNER_MARGIN;
+      size = Math.max(size, fromCenter);
+    }
+  }
+  const candidate = bandRect(edge, Math.min(width, size), width, height);
+  const bars = columnBars(candidate, metrics);
+  if (bars.length > 0) {
+    const extent = Math.max(
+      ...bars.map((bar) =>
+        edge === 'left'
+          ? maxX(bar) + VERTICAL_BAR_INNER_MARGIN
+          : width - bar.x + VERTICAL_BAR_INNER_MARGIN
+      )
+    );
+    size = Math.max(size, extent);
+  }
+  return bandRect(edge, Math.min(width, size), width, height);
+}
+
 /**
  * The physical edge that holds the system's vertical bars, if any.
  *
  * UIKit reports the edge as leading/trailing, but Apple says the bars stay on the same physical side in right-to-left
- * languages. So when the edge the trait maps to has no inset and the opposite one does, the inset wins.
+ * languages. So when the edge the trait maps to has no inset and the opposite one does, the inset wins. On the iPhone
+ * Duo inner display in left Split View, neither side has a window safe-area inset (there is no status cluster on the
+ * left), yet UIKit still places vertical bars along the leading edge.
  */
 export function resolveVerticalBarEdge(
   metrics: GranularSafeAreaMetrics
@@ -144,8 +266,9 @@ export function resolveVerticalBarEdge(
   const mapped: 'left' | 'right' =
     (metrics.verticalBarEdge === 'trailing') !== rtl ? 'right' : 'left';
   const other = OPPOSITE[mapped] as 'left' | 'right';
-  if (metrics.insets[mapped] <= 0 && metrics.insets[other] > 0) return other;
-  return metrics.insets[mapped] > 0 ? mapped : null;
+  if (metrics.insets[mapped] > 0) return mapped;
+  if (metrics.insets[other] > 0) return other;
+  return hasInsetlessVerticalBar(metrics, mapped) ? mapped : null;
 }
 
 export type BuildRegionsOptions = {
@@ -171,10 +294,10 @@ export function buildRegions(
     return buildAndroidRegions(metrics, { granular });
   }
   const { width, height, insets } = metrics;
-  const barEdge =
-    granular && metrics.reservedRegionsSupported
-      ? resolveVerticalBarEdge(metrics)
-      : null;
+  const resolvedBarEdge = metrics.reservedRegionsSupported
+    ? resolveVerticalBarEdge(metrics)
+    : null;
+  const barEdge = granular ? resolvedBarEdge : null;
 
   const regions: SafeAreaRegion[] = [];
   const inColumn = new Set<Rect>();
@@ -187,6 +310,40 @@ export function buildRegions(
     regions.push(
       ...(refined?.regions ?? [{ kind: 'inset', edge, frame: band }])
     );
+  }
+
+  // On the iPhone Duo inner display in left Split View, the window has no status cluster so `insets[edge]` is 0, yet
+  // UIKit still places vertical bars (back button, header items, tab bar) in a side column on `resolvedBarEdge`. Claim
+  // those bars across the full column width so they attach to `resolvedBarEdge` rather than the bottom edge, and fall
+  // back to a whole column inset if UIKit bar containers are visible without recognized floating items.
+  if (resolvedBarEdge && insets[resolvedBarEdge] <= 0) {
+    const column = verticalBarColumn(resolvedBarEdge, metrics);
+    const verticalBars = columnBars(column, metrics);
+    const unrecognized =
+      usesVerticalBarForControls(metrics) &&
+      metrics.barContainersVisible &&
+      !metrics.barItemsKnown &&
+      verticalBars.length === 0;
+    if (unrecognized) {
+      regions.push({ kind: 'inset', edge: resolvedBarEdge, frame: column });
+    } else {
+      for (const bar of verticalBars) {
+        inColumn.add(bar);
+        const clipped = intersection(bar, column);
+        if (!clipped) continue;
+        regions.push({
+          kind: 'controls',
+          edge: resolvedBarEdge,
+          frame: {
+            x: column.x,
+            y: clipped.y,
+            width: column.width,
+            height: clipped.height,
+          },
+          ...ownerOf(bar),
+        });
+      }
+    }
   }
 
   // Anything inside a band (the Dynamic Island in the top inset, the Duo camera in its status cluster, a vertical bar
@@ -255,11 +412,11 @@ export function buildRegions(
  * Each region spans the band's full width: the cluster's exact horizontal extent isn't known, and the band is narrow.
  */
 function refineBand(
-  edge: Edge,
+  edge: 'left' | 'right',
   band: Rect,
   metrics: GranularSafeAreaMetrics
 ): { regions: SafeAreaRegion[]; bars: Rect[] } | null {
-  const cluster = statusCluster(band, metrics);
+  const cluster = statusCluster(edge, band, metrics);
   if (cluster === null) return null;
 
   const verticalBars = columnBars(band, metrics);
@@ -319,6 +476,7 @@ const VERTICAL_BAR_TOP_MARGIN = 24;
  * the top of the bottom camera cluster.
  */
 function statusCluster(
+  edge: 'left' | 'right',
   band: Rect,
   metrics: GranularSafeAreaMetrics
 ): StatusCluster | null {
@@ -341,6 +499,22 @@ function statusCluster(
     barRegionInsets && barRegionInsets.bottom >= 0
       ? barRegionInsets.bottom
       : null;
+
+  const usableBottom = Math.max(
+    band.y,
+    bandBottom - Math.max(insets.bottom, barBottomInset ?? 0)
+  );
+
+  // On the iPhone Duo inner display in left Split View, the window's side inset on `edge` is 0 because there is no
+  // status cluster or camera in the column (`barRegionInsets.top` is only the rounded-corner adaptation, ~16 pt).
+  // UIKit still places vertical bar items starting at y = 24 (`VERTICAL_BAR_TOP_MARGIN`).
+  if (insets[edge] <= 0) {
+    const top = Math.min(
+      usableBottom,
+      Math.max(band.y + (barTop ?? 0), band.y + VERTICAL_BAR_TOP_MARGIN)
+    );
+    return { edge: null, frame: null, top, bottom: usableBottom };
+  }
 
   if (!realStatusBar && barTop === null) return null;
 
@@ -367,11 +541,6 @@ function statusCluster(
     barBottomInset !== null && barBottomInset > insets.bottom + 1;
   const hasBottomCluster =
     !hasTopCluster && (bottomOcclusions.length > 0 || hasBottomExtra);
-
-  const usableBottom = Math.max(
-    band.y,
-    bandBottom - Math.max(insets.bottom, barBottomInset ?? 0)
-  );
 
   if (hasBottomCluster) {
     const occlusionTop =
@@ -481,9 +650,10 @@ function hasHorizontalBottomBar(
 
 /**
  * Whether UIKit uses the vertical bar column for navigation and tab bar controls, rather than only for the status
- * cluster. On the iPhone Duo closed (outer display), UIKit places the back button, header items and tab bar in the
- * side column. On the Duo open in landscape (inner display), `verticalBarEdge` is still reported for the status
- * cluster while UIKit places the tab bar along the bottom and the navigation bar along the top.
+ * cluster. On the iPhone Duo closed (outer display) and in Split View on the inner display (left or right half),
+ * UIKit places the back button, header items and tab bar in the side column. On the Duo open full-screen in landscape,
+ * `verticalBarEdge` is still reported for the status cluster while UIKit places the tab bar along the bottom and the
+ * navigation bar along the top.
  */
 export function usesVerticalBarForControls(
   metrics: GranularSafeAreaMetrics
@@ -493,12 +663,7 @@ export function usesVerticalBarForControls(
   }
   const edge = resolveVerticalBarEdge(metrics);
   if (!edge) return false;
-  const column = bandRect(
-    edge,
-    metrics.insets[edge],
-    metrics.width,
-    metrics.height
-  );
+  const column = verticalBarColumn(edge, metrics);
   // Direct observation from UIKit's visible tab bar wins.
   if (metrics.tabBarEdge && metrics.tabBarEdge !== edge) return false;
   if (metrics.tabBarEdge === edge) return true;
@@ -506,10 +671,12 @@ export function usesVerticalBarForControls(
   if (columnBars(column, metrics).length > 0) return true;
   // A horizontal bottom bar in `systemBars` (when `tabBarEdge` wasn't reported) proves bars are horizontal.
   if (hasHorizontalBottomBar(metrics, column)) return false;
-  // Without visible bars to observe (e.g. pushed screen with hidden tab bar and custom header, or JS navigation),
-  // the outer display (`divisions.length === 0`) uses the column for bars while the unfolded inner display
-  // (`divisions.length > 0`, open in landscape) keeps the column for the status cluster only.
-  return metrics.divisions.length === 0;
+  // Without visible bars to observe (e.g. pushed screen with hidden tab bar and custom header, or JS navigation):
+  // - Outer display (`divisions.length === 0`) and inner Split View (division hugs one window edge) use the column
+  //   for bars.
+  // - Full-screen inner display in landscape has a division crossing the interior of the window and keeps the column
+  //   for the status cluster only.
+  return !hasInteriorDivision(metrics);
 }
 
 /** The system's vertical bar: the column on one side that holds the status cluster and any bar items. */
@@ -549,13 +716,24 @@ export function getVerticalBar(
   if (!metrics.reservedRegionsSupported) return null;
   const edge = resolveVerticalBarEdge(metrics);
   if (!edge) return null;
-  const { width, height, insets } = metrics;
-  const column = bandRect(edge, insets[edge], width, height);
-  const cluster = statusCluster(column, metrics);
+  const { width, insets } = metrics;
+  const column = verticalBarColumn(edge, metrics);
+  const cluster = statusCluster(edge, column, metrics);
   if (cluster === null) return null;
 
-  // The bar layout region is where UIKit lays out bar items. It's narrower than the column and centered on the camera.
-  let centerX = column.x + column.width / 2;
+  const items = columnBars(column, metrics)
+    .map(rectOf)
+    .sort((a, b) => a.y - b.y);
+  // The bar layout region is where UIKit lays out bar items. It's narrower than the column and centered on the camera
+  // (48 pt from the window edge on the Duo, matching the left Split View column too).
+  let centerX =
+    insets[edge] > 0
+      ? column.x + column.width / 2
+      : items.length > 0
+        ? items[0]!.x + items[0]!.width / 2
+        : edge === 'left'
+          ? Math.min(maxX(column), DEFAULT_VERTICAL_BAR_CENTER_OFFSET)
+          : Math.max(column.x, width - DEFAULT_VERTICAL_BAR_CENTER_OFFSET);
   const region = metrics.barRegionInsets;
   if (region) {
     const start = region.left;
@@ -565,9 +743,6 @@ export function getVerticalBar(
       centerX = center;
     }
   }
-  const items = columnBars(column, metrics)
-    .map(rectOf)
-    .sort((a, b) => a.y - b.y);
   return {
     edge,
     column,
@@ -633,9 +808,7 @@ export function getTabBarFrame(
   }
   const edge = getTabBarEdge(metrics);
   const barEdge = resolveVerticalBarEdge(metrics);
-  const column = barEdge
-    ? bandRect(barEdge, metrics.insets[barEdge], metrics.width, metrics.height)
-    : null;
+  const column = barEdge ? verticalBarColumn(barEdge, metrics) : null;
   for (const bar of metrics.systemBars) {
     const frame = intersection(bar, bounds);
     if (!frame) continue;
@@ -827,16 +1000,22 @@ export function metricsForSubrect(
     left: Math.min(i.left, rect.width),
     right: Math.min(i.right, rect.width),
   });
+  const parentBarEdge = resolveVerticalBarEdge(metrics);
+  const keepsVerticalBar =
+    parentBarEdge !== null &&
+    intersection(verticalBarColumn(parentBarEdge, metrics), rect) !== null;
   const { android } = metrics;
   return {
     ...metrics,
     width: rect.width,
     height: rect.height,
     insets: clampInsets(shift(metrics.insets)),
+    verticalBarEdge: keepsVerticalBar ? metrics.verticalBarEdge : null,
     statusBar: metrics.statusBar ? move(metrics.statusBar) : null,
-    barRegionInsets: metrics.barRegionInsets
-      ? shift(metrics.barRegionInsets)
-      : null,
+    barRegionInsets:
+      keepsVerticalBar && metrics.barRegionInsets
+        ? shift(metrics.barRegionInsets)
+        : null,
     occlusions: metrics.occlusions.map((o) => ({
       ...move(o),
       active: o.active,

@@ -545,6 +545,17 @@ describe('detectMetricsFallback and dev warnings', () => {
     expect(
       detectMetricsFallback(fixtures.iPhoneDuoOuterPortraitWithTabBar)
     ).toBeNull();
+    expect(detectMetricsFallback(fixtures.iPhoneDuoInnerSplitLeft)).toBeNull();
+    expect(
+      detectMetricsFallback(fixtures.iPhoneDuoInnerSplitLeftWithTabBar)
+    ).toBeNull();
+    expect(
+      detectMetricsFallback({
+        ...fixtures.iPhoneDuoInnerSplitLeftWithTabBar,
+        barRegionInsets: null,
+      })
+    ).toBeNull();
+    expect(detectMetricsFallback(fixtures.iPhoneDuoInnerSplitRight)).toBeNull();
     expect(detectMetricsFallback(fixtures.iPhone18ProPortrait)).toBeNull();
     expect(detectMetricsFallback(fixtures.iPadProWindow)).toBeNull();
     expect(
@@ -604,6 +615,14 @@ describe('detectMetricsFallback and dev warnings', () => {
 
     expect(
       detectMetricsFallback({
+        ...fixtures.iPhoneDuoInnerSplitLeftWithTabBar,
+        systemBars: [],
+        barItemsKnown: false,
+      })
+    ).toMatchObject({ reason: 'floating-bar-unrecognized', isIssue: true });
+
+    expect(
+      detectMetricsFallback({
         ...fixtures.pixel10Landscape,
         android: undefined,
       })
@@ -645,5 +664,82 @@ describe('detectMetricsFallback and dev warnings', () => {
     expect(warn.mock.calls[0]![0]).toBe(
       'react-native-granular-safe-areas: Module missing. Falling back to band avoidance.'
     );
+  });
+
+  it('passes iOS vertical-bar diagnostics on Duo left Split View and flags uncovered left controls', () => {
+    const leftMetrics = {
+      ...fixtures.iPhoneDuoInnerSplitLeftWithTabBar,
+      barRegionInsets: null,
+    };
+    const makeSplitDiag = (metrics = leftMetrics) => ({
+      library: 'react-native-granular-safe-areas',
+      device: { machine: 'arm64', model: 'iPhone', systemVersion: '27.2' },
+      sdk: { hasIOS27_1SDK: 1, iphoneOSVersionMaxAllowed: 270200 },
+      windows: [
+        {
+          class: 'UIWindow',
+          isKey: true,
+          hidden: false,
+          frame: { x: 0, y: 0, width: 469, height: 669 },
+          safeAreaInsets: { top: 0, right: 0, bottom: 34, left: 0 },
+          metrics,
+          bars: {
+            containersVisible: true,
+            barItemsKnown: metrics.barItemsKnown,
+            views: metrics.systemBars.map((frame) => ({
+              classes: ['UIPlatformGlassInteractionView'],
+              frame,
+              visible: true,
+            })),
+          },
+          viewControllers: {
+            class: 'RNSTabBarController',
+            children: [],
+          },
+          viewsNearEdges: [
+            {
+              alpha: 1,
+              classes: ['_UITabButton', 'UIControl'],
+              frame: { x: 26, y: 485, width: 44, height: 58 },
+              isBar: false,
+            },
+            {
+              alpha: 1,
+              classes: ['_UITabButton', 'UIControl'],
+              frame: { x: 26, y: 585, width: 44, height: 58 },
+              isBar: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const ok = checkDiagnostics(makeSplitDiag(), { metrics: leftMetrics });
+    expect(ok.ok).toBe(true);
+    expect(ok.device).toMatchObject({
+      type: 'foldable',
+      posture: 'unfolded',
+      hasVerticalBar: true,
+      verticalBarEdge: 'left',
+      granularSupported: true,
+    });
+    expect(ok.checks.find((c) => c.id === 'vertical-bar-status')).toMatchObject(
+      {
+        status: 'pass',
+        message: 'No status cluster on the left vertical bar.',
+      }
+    );
+    expect(
+      ok.checks.find((c) => c.id === 'vertical-bar-controls')
+    ).toMatchObject({ status: 'pass' });
+
+    const missing = checkDiagnostics(
+      makeSplitDiag({
+        ...leftMetrics,
+        systemBars: [],
+      })
+    );
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toBe('vertical-bar-controls-missing');
   });
 });

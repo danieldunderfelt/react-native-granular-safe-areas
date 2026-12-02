@@ -279,11 +279,19 @@ export class GranularSafeAreaStore {
             },
           ]
         : [];
-    // Accessories float over the content anywhere, never inside a band, so they're in both lists.
+    // Accessories float over the content anywhere, never inside a band, so they're in both lists. When a vertical bar
+    // has no window inset band on its edge (iPhone Duo left Split View), include the back button in `bands` too so
+    // non-granular and scrolling views stay clear of it.
+    const bandBackButtons = backButtonRegions.filter(
+      (region) =>
+        !this.baseBands.some(
+          (band) => band.kind === 'inset' && band.edge === region.edge
+        )
+    );
     const accessories = [...this.accessories.values()];
     const bands =
-      accessories.length > 0
-        ? [...this.baseBands, ...accessories]
+      bandBackButtons.length + accessories.length > 0
+        ? [...this.baseBands, ...bandBackButtons, ...accessories]
         : this.baseBands;
     const regions = fallingBack
       ? bands

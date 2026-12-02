@@ -3,6 +3,7 @@ import {
   overlaps,
   resolveVerticalBarEdge,
   usesVerticalBarForControls,
+  verticalBarColumn,
 } from './geometry';
 import type { Edge, GranularSafeAreaMetrics, Rect } from './types';
 
@@ -175,20 +176,22 @@ export function detectMetricsFallback(
   const barEdge = resolveVerticalBarEdge(metrics);
   if (barEdge) {
     const size = metrics.insets[barEdge];
-    const band = bandRect(barEdge, size, metrics.width, metrics.height);
-    const hasBarRegionTop =
-      metrics.barRegionInsets !== null && metrics.barRegionInsets.top >= 0;
-    const hasRealStatusBar =
-      metrics.statusBar !== null &&
-      metrics.statusBar.width >= 10 &&
-      metrics.statusBar.height >= 10 &&
-      overlaps(metrics.statusBar, band);
-    if (!hasBarRegionTop && !hasRealStatusBar) {
-      return {
-        reason: 'status-cluster-unknown',
-        message: `Nothing reported where the status cluster ends on the ${barEdge} vertical bar.`,
-        isIssue: true,
-      };
+    const column = verticalBarColumn(barEdge, metrics);
+    if (size > 0) {
+      const hasBarRegionTop =
+        metrics.barRegionInsets !== null && metrics.barRegionInsets.top >= 0;
+      const hasRealStatusBar =
+        metrics.statusBar !== null &&
+        metrics.statusBar.width >= 10 &&
+        metrics.statusBar.height >= 10 &&
+        overlaps(metrics.statusBar, column);
+      if (!hasBarRegionTop && !hasRealStatusBar) {
+        return {
+          reason: 'status-cluster-unknown',
+          message: `Nothing reported where the status cluster ends on the ${barEdge} vertical bar.`,
+          isIssue: true,
+        };
+      }
     }
     if (
       usesVerticalBarForControls(metrics) &&
@@ -198,9 +201,9 @@ export function detectMetricsFallback(
       const hasVerticalBar = metrics.systemBars.some((bar) => {
         const centerX = bar.x + bar.width / 2;
         return (
-          bar.width <= band.width + 1 &&
-          centerX >= band.x &&
-          centerX <= band.x + band.width
+          bar.width <= column.width + 1 &&
+          centerX >= column.x &&
+          centerX <= column.x + column.width
         );
       });
       if (!hasVerticalBar) {

@@ -275,7 +275,16 @@ describe('resolveVerticalBarEdge', () => {
     );
   });
 
-  it('maps to the left when the bars really are on the left (Split View, left app)', () => {
+  it('maps to the left on Split View left half even when the window side inset is 0', () => {
+    expect(resolveVerticalBarEdge(fixtures.iPhoneDuoInnerSplitLeft)).toBe(
+      'left'
+    );
+    expect(
+      resolveVerticalBarEdge({
+        ...fixtures.iPhoneDuoInnerSplitLeft,
+        barRegionInsets: null,
+      })
+    ).toBe('left');
     expect(
       resolveVerticalBarEdge({
         ...duo,
@@ -285,12 +294,13 @@ describe('resolveVerticalBarEdge', () => {
     ).toBe('left');
   });
 
-  it('returns null without a vertical bar or an inset', () => {
+  it('returns null without a vertical bar or any side column', () => {
     expect(resolveVerticalBarEdge(fixtures.iPhone18ProPortrait)).toBeNull();
     expect(
       resolveVerticalBarEdge({
         ...duo,
         insets: { top: 0, right: 0, bottom: 34, left: 0 },
+        barRegionInsets: null,
       })
     ).toBeNull();
   });
@@ -1502,5 +1512,266 @@ describe('getTabBarFrame', () => {
         systemBars: [{ x: 275, y: 565, width: 400, height: 62 }],
       })
     ).toEqual({ x: 275, y: 565, width: 400, height: 62 });
+  });
+});
+
+describe('iPhone Duo inner display Split View', () => {
+  it('supports left Split View (leading vertical bar with zero window side inset)', () => {
+    const left = fixtures.iPhoneDuoInnerSplitLeft;
+    const leftWithTabs = fixtures.iPhoneDuoInnerSplitLeftWithTabBar;
+    const leftWithoutBarRegion = { ...leftWithTabs, barRegionInsets: null };
+
+    for (const sample of [left, leftWithTabs, leftWithoutBarRegion]) {
+      expect(resolveVerticalBarEdge(sample)).toBe('left');
+      expect(getTabBarEdge(sample)).toBe('left');
+      const bar = getVerticalBar(sample)!;
+      expect(bar).toMatchObject({
+        edge: 'left',
+        column: { x: 0, y: 0, width: 84, height: 669 },
+        top: 24,
+        bottom: 635,
+        status: null,
+        statusEdge: null,
+        centerX: 48,
+        cameras: [],
+        acceptsControls: true,
+      });
+      // Back button sits in the top-left slot UIKit uses (24, 24, 48x48), not at the 16 pt corner inset.
+      expect(verticalBarBackButtonFrame(bar)).toEqual({
+        x: 24,
+        y: 24,
+        width: 48,
+        height: 48,
+      });
+    }
+
+    expect(getTabBarFrame(left)).toBeNull();
+    expect(getTabBarFrame(leftWithTabs)).toEqual({
+      x: 24,
+      y: 483,
+      width: 48,
+      height: 162,
+    });
+    expect(getTabBarFrame(leftWithoutBarRegion)).toEqual({
+      x: 24,
+      y: 483,
+      width: 48,
+      height: 162,
+    });
+
+    // System controls strip reports the free stretch above the vertical tab bar.
+    expect(getSystemControls(leftWithTabs)).toMatchObject({
+      edge: 'left',
+      strip: { x: 0, y: 0, width: 84, height: 669 },
+      status: null,
+      statusEdge: null,
+      start: 24,
+      center: 48,
+      hasBars: true,
+      free: [{ x: 0, y: 24, width: 84, height: 459 }],
+    });
+
+    // The left vertical tab bar is classified as `controls` on `left` (spanning the 84 pt column), never `bottom`.
+    const tabRegions = buildRegions(leftWithTabs);
+    expect(tabRegions).toEqual([
+      {
+        kind: 'inset',
+        edge: 'bottom',
+        frame: { x: 0, y: 635, width: 469, height: 34 },
+      },
+      {
+        kind: 'controls',
+        edge: 'left',
+        frame: { x: 0, y: 483, width: 84, height: 162 },
+      },
+    ]);
+    // Same in band mode (`granular: false`), so scrolling lists clear the left vertical tab bar.
+    const tabBands = buildRegions(leftWithTabs, { granular: false });
+    expect(tabBands).toEqual(tabRegions);
+
+    const splitBounds = {
+      width: leftWithTabs.width,
+      height: leftWithTabs.height,
+    };
+    // Floating bottom bar clears the home indicator (bottom: 34) and moves right past the left tab bar (left: 84).
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 580, width: 469, height: 89 },
+        {
+          regions: tabRegions,
+          bands: tabBands,
+          bounds: splitBounds,
+          granular: true,
+          edges: ['left', 'right', 'bottom'],
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 34, left: 84 });
+
+    // Top custom header stays flush left because there is no status cluster in the top-left corner.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 469, height: 60 },
+        {
+          regions: tabRegions,
+          bands: tabBands,
+          bounds: splitBounds,
+          granular: true,
+          edges: ['top', 'left', 'right'],
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // Vertically scrolling cards clear the left tab bar across the scroll axis.
+    expect(
+      safeAreaViewInsets(
+        { x: 16, y: 120, width: 437, height: 160 },
+        {
+          regions: tabRegions,
+          bands: tabBands,
+          bounds: splitBounds,
+          scroll: { vertical: true, horizontal: false },
+          edges: ['left', 'right'],
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 68 });
+
+    // A form sheet presented over the tabs ignores the tab bar beneath it.
+    const ownedTabs = {
+      ...leftWithTabs,
+      systemBars: [{ x: 24, y: 483, width: 48, height: 162, owner: 15 }],
+    };
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 100, width: 469, height: 569 },
+        {
+          regions: buildRegions(ownedTabs),
+          bands: buildRegions(ownedTabs, { granular: false }),
+          bounds: splitBounds,
+          edges: ['left', 'right'],
+          covers: () => false,
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // Native header + back button + stacked header items in the left column.
+    const withNativeHeader = {
+      ...left,
+      systemBars: [
+        { x: 0, y: 24, width: 469, height: 58, owner: 1 },
+        { x: 24, y: 24, width: 48, height: 48, owner: 18 },
+        { x: 24, y: 84, width: 48, height: 100, owner: 19 },
+      ],
+      barContainersVisible: true,
+      barItemsKnown: true,
+    };
+    expect(buildRegions(withNativeHeader)).toEqual([
+      {
+        kind: 'inset',
+        edge: 'bottom',
+        frame: { x: 0, y: 635, width: 469, height: 34 },
+      },
+      {
+        kind: 'controls',
+        edge: 'left',
+        frame: { x: 0, y: 24, width: 84, height: 48 },
+        owner: 18,
+      },
+      {
+        kind: 'controls',
+        edge: 'left',
+        frame: { x: 0, y: 84, width: 84, height: 100 },
+        owner: 19,
+      },
+      {
+        kind: 'controls',
+        edge: 'top',
+        frame: { x: 0, y: 24, width: 469, height: 58 },
+        owner: 1,
+      },
+    ]);
+    // Native back button occupies the top slot, so SystemBackButton does not claim it, and header items are not mistaken
+    // for a tab bar.
+    expect(
+      verticalBarBackButtonFrame(getVerticalBar(withNativeHeader)!)
+    ).toBeNull();
+    expect(getTabBarFrame(withNativeHeader)).toBeNull();
+
+    // Unrecognized floating bar containers fall back to a whole left column inset.
+    const unrecognized = {
+      ...left,
+      barContainersVisible: true,
+      barItemsKnown: false,
+      systemBars: [],
+    };
+    expect(buildRegions(unrecognized)).toContainEqual({
+      kind: 'inset',
+      edge: 'left',
+      frame: { x: 0, y: 0, width: 84, height: 669 },
+    });
+
+    // Subrects away from the left column drop verticalBarEdge; subrects touching it keep it.
+    const away = metricsForSubrect(left, {
+      x: 100,
+      y: 0,
+      width: 369,
+      height: 669,
+    });
+    expect(resolveVerticalBarEdge(away)).toBeNull();
+    const touching = metricsForSubrect(left, {
+      x: 0,
+      y: 100,
+      width: 469,
+      height: 569,
+    });
+    expect(resolveVerticalBarEdge(touching)).toBe('left');
+  });
+
+  it('supports right Split View (trailing vertical bar alongside left-edge hinge division)', () => {
+    const right = fixtures.iPhoneDuoInnerSplitRight;
+    expect(resolveVerticalBarEdge(right)).toBe('right');
+    expect(getTabBarEdge(right)).toBe('right');
+
+    // Unlike full-screen inner landscape (whose division crosses the interior), right Split View's division hugs the
+    // left edge, so UIKit uses the right column for controls even when no system bars are visible yet.
+    const bar = getVerticalBar(right)!;
+    expect(bar).toEqual({
+      edge: 'right',
+      column: { x: 385, y: 0, width: 84, height: 669 },
+      top: 124,
+      bottom: 635,
+      status: { x: 385, y: 0, width: 84, height: 124 },
+      statusEdge: 'start',
+      centerX: 421,
+      items: [],
+      cameras: [],
+      acceptsControls: true,
+    });
+    expect(verticalBarBackButtonFrame(bar)).toEqual({
+      x: 397,
+      y: 124,
+      width: 48,
+      height: 48,
+    });
+
+    const withTabs = {
+      ...right,
+      systemBars: [{ x: 397, y: 483, width: 48, height: 162 }],
+      barContainersVisible: true,
+      barItemsKnown: true,
+    };
+    expect(getTabBarFrame(withTabs)).toEqual({
+      x: 397,
+      y: 483,
+      width: 48,
+      height: 162,
+    });
+    expect(getSystemControls(withTabs)).toMatchObject({
+      edge: 'right',
+      statusEdge: 'start',
+      start: 124,
+      center: 421,
+      hasBars: true,
+      free: [{ x: 385, y: 124, width: 84, height: 359 }],
+    });
   });
 });

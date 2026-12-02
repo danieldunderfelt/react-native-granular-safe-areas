@@ -137,8 +137,9 @@ type SystemControls = {
 ### `useTabBarEdge(): Edge`
 
 Where the system puts a tab bar here, whether or not the app has one: where UIKit actually laid out a visible tab bar
-when present, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed), `'top'` in an iPad
-window of regular width, and `'bottom'` everywhere else (including the Duo open in landscape and portrait).
+when present, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed, or Split View on the
+inner display: `'left'` on the left half, `'right'` on the right half), `'top'` in an iPad window of regular width, and
+`'bottom'` everywhere else (including the Duo open full-screen in landscape and portrait).
 
 ### `useTabBarFrame(): Rect | null`
 
@@ -152,8 +153,9 @@ bar appears, disappears, moves, or resizes. Use it to position floating UI tight
 Classifies the current device's form factor, posture, hardware/OS metadata, and whether granular safe areas are
 currently active. Re-renders only when any of these fields change (e.g. folding/unfolding, resizing a window, or
 falling back to band avoidance). Use `hasVerticalBar` (or `verticalBarEdge`) when sheets or overlays need to know
-whether the system places bars in a vertical side column (e.g. closed iPhone Duo, where sheets float clear of the
-bottom; `false` in open landscape where sheets sit at the bottom as usual).
+whether the system places bars in a vertical side column (e.g. closed iPhone Duo and inner-display Split View, where
+`verticalBarEdge` is `'left'` on the left half and `'right'` on the right half; `false` in full-screen open landscape
+where sheets sit at the bottom as usual).
 
 ```ts
 type SafeAreaDeviceInfo = {
@@ -236,7 +238,7 @@ renders one; without a provider, render it last in the app's root view. Takes an
 | `refreshSafeAreas(): void` | Re-read the OS UI right away, e.g. after your own navigation |
 | `getDiagnostics(): Promise<Record<string, unknown> \| null>` | Everything the native side can see, for bug reports. `null` where there's no native side |
 | `checkDiagnostics(diagnostics, options?): DiagnosticsCheckResult` | Verify a diagnostics payload (or Probe dump) to confirm bands are refined, visible UIKit bar controls are covered, and the store matches the key window |
-| `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoOuterLandscapeCameraAtBottom`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
+| `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoOuterLandscapeCameraAtBottom`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerSplitLeft`, `iPhoneDuoInnerSplitLeftWithTabBar`, `iPhoneDuoInnerSplitRight`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
 
 ### Types
 

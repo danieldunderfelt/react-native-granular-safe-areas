@@ -422,6 +422,65 @@ describe('the Jest mock', () => {
       edge: 'bottom',
       frame: { x: 190, y: 396, width: 380, height: 50 },
     });
+
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitLeftWithTabBar));
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'left',
+      frame: { x: 24, y: 483, width: 48, height: 162 },
+    });
+  });
+
+  it('supports Duo Split View left and right halves for SafeAreaView, SystemBackButton and header items', () => {
+    const onBack = jest.fn();
+    const onAdd = jest.fn();
+    const seen = jest.fn();
+    function SplitScreen() {
+      const device = useSafeAreaDevice();
+      const { shown } = useSystemHeaderItems({
+        headerRightItems: [{ type: 'button', label: 'Add', onPress: onAdd }],
+      });
+      seen({ edge: device.verticalBarEdge, headerShown: shown });
+      return (
+        <SafeAreaView testID="split-root" edges={['left', 'right', 'bottom']}>
+          <SystemBackButton onPress={onBack}>
+            <mine-back-button />
+          </SystemBackButton>
+        </SafeAreaView>
+      );
+    }
+
+    mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitLeftWithTabBar);
+    const tree = render(<SplitScreen />);
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'left',
+      headerShown: true,
+    });
+    const rootView = () =>
+      tree.root.find(
+        (node) =>
+          typeof node.type === 'string' && node.props.testID === 'split-root'
+      );
+    expect(rootView().props.style).toEqual([
+      undefined,
+      { paddingBottom: 34, paddingLeft: 84 },
+    ]);
+    expect(tree.root.findAllByType('mine-back-button')).toHaveLength(0);
+    act(() => {
+      tree.root.findByProps({ testID: 'SystemBackButton' }).props.onPress();
+      getSystemHeaderItems()!.headerRightItems[0]!.onPress!();
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledTimes(1);
+
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitRight));
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'right',
+      headerShown: true,
+    });
+    expect(rootView().props.style).toEqual([
+      undefined,
+      { paddingRight: 84, paddingBottom: 34 },
+    ]);
   });
 });
 

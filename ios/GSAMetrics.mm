@@ -271,6 +271,24 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   return NO;
 }
 
+/// The width of the vertical bar column on the iPhone Duo when the window's side inset is 0 (inner display, left Split
+/// View, where there is no status cluster in the leading column).
+static const CGFloat GSADefaultVerticalBarExtent = 84;
+
+/// Whether `view` reaches the physical edge that holds the system's vertical bars (or is the window itself). A centered
+/// subview that does not reach that edge should not claim an inset-less vertical bar column.
+static BOOL GSAViewTouchesVerticalBarEdge(UIView *view, UIWindow *window, NSString *barEdge)
+{
+  if (view == window) {
+    return YES;
+  }
+  CGRect frameInWindow = [view convertRect:view.bounds toView:window];
+  BOOL rtl = view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+  BOOL rightSide = [barEdge isEqualToString:@"trailing"] != rtl;
+  return rightSide ? (CGRectGetMaxX(frameInWindow) >= CGRectGetWidth(window.bounds) - 1)
+                   : (CGRectGetMinX(frameInWindow) <= 1);
+}
+
 /// The physical edge and frame (in `view`'s coordinates) where UIKit actually placed a visible tab bar (`UITabBar` or
 /// floating tab platter), or `NO` when no tab bar is visible.
 static BOOL GSATabBarInfoForView(
@@ -302,6 +320,10 @@ static BOOL GSATabBarInfoForView(
       hasSideColumn = YES;
       columnOnRight = rightSide;
       columnWidth = mapped;
+    } else if (GSAViewTouchesVerticalBarEdge(view, window, barEdge)) {
+      hasSideColumn = YES;
+      columnOnRight = rightSide;
+      columnWidth = MIN(size.width, GSADefaultVerticalBarExtent);
     }
   }
 
@@ -458,6 +480,11 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
 
   UIEdgeInsets insets = view.safeAreaInsets;
   NSString *barEdge = GSAVerticalBarEdgeName(view.traitCollection);
+  // A subview that doesn't reach the vertical bar edge and has no side safe-area inset has no vertical bar inside it.
+  if (barEdge != nil && insets.left <= 0 && insets.right <= 0 &&
+      !GSAViewTouchesVerticalBarEdge(view, window, barEdge)) {
+    barEdge = nil;
+  }
   NSMutableDictionary *metrics = [@{
     @"platform" : @"ios",
     @"width" : GSANumber(view.bounds.size.width),
@@ -507,11 +534,13 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
     metrics[@"divisions"] = GSAReservedRegions(view, [UIViewReservedRegionKind divisionRegionKind], NO);
 
     if (barEdge != nil) {
-      // The bar column's width is the side inset; which side is resolved on the JS side.
+      // The bar column's width is the side inset when a status cluster occupies it, or the default 84 pt column when
+      // the window's side inset is 0 (inner display, left Split View); which side is resolved on the JS side.
       CGFloat extent = MAX(insets.left, insets.right);
-      if (extent > 0) {
-        metrics[@"barRegionInsets"] = GSAInsets(GSABarRegionInsets(view, barEdge, extent));
+      if (extent <= 0) {
+        extent = GSADefaultVerticalBarExtent;
       }
+      metrics[@"barRegionInsets"] = GSAInsets(GSABarRegionInsets(view, barEdge, extent));
     }
   }
 #endif
@@ -679,8 +708,9 @@ static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
     };
     NSMutableArray *barRegions = [NSMutableArray new];
     CGFloat sideInset = MAX(window.safeAreaInsets.left, window.safeAreaInsets.right);
+    CGFloat barExtent = sideInset > 0 ? sideInset : GSADefaultVerticalBarExtent;
     for (NSString *edge in @[ @"leading", @"trailing" ]) {
-      for (NSNumber *extent in @[ @44, @64, @(sideInset) ]) {
+      for (NSNumber *extent in @[ @44, @64, @(barExtent) ]) {
         if (extent.doubleValue <= 0) {
           continue;
         }
