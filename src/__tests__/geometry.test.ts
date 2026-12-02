@@ -7,6 +7,7 @@ import {
   edgeModes,
   getSystemControls,
   getTabBarEdge,
+  getTabBarFrame,
   getVerticalBar,
   followsOwnPadding,
   metricsForSubrect,
@@ -1355,6 +1356,13 @@ describe('getSystemControls on the iPhone Duo', () => {
     expect(getTabBarEdge({ ...bottomCam, tabBarEdge: 'bottom' })).toBe(
       'bottom'
     );
+    expect(getTabBarFrame(bottomCam)).toBeNull();
+    expect(getTabBarFrame(withTabs)).toEqual({
+      x: 606,
+      y: 222,
+      width: 48,
+      height: 162,
+    });
 
     // Regions & granular avoidance: only the bottom camera cluster and any column bars are avoided.
     const regions = buildRegions(bottomCam);
@@ -1418,5 +1426,81 @@ describe('getSystemControls on the iPhone Duo', () => {
       frame: { x: 275, y: 565, width: 400, height: 62 },
       owner: 9,
     });
+  });
+});
+
+describe('getTabBarFrame', () => {
+  it('returns the explicit tabBarFrame reported by UIKit, clipped to provider bounds', () => {
+    const withFrame = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'bottom' as const,
+      tabBarFrame: { x: 190, y: 396, width: 380, height: 50 },
+    };
+    expect(getTabBarFrame(withFrame)).toEqual({
+      x: 190,
+      y: 396,
+      width: 380,
+      height: 50,
+    });
+    expect(parseMetrics(JSON.stringify(withFrame))?.tabBarFrame).toEqual({
+      x: 190,
+      y: 396,
+      width: 380,
+      height: 50,
+    });
+    // Shifts with metricsForSubrect and returns null when outside the subrect.
+    const sub = metricsForSubrect(withFrame, {
+      x: 84,
+      y: 0,
+      width: 594,
+      height: 466,
+    });
+    expect(getTabBarFrame(sub)).toEqual({
+      x: 106,
+      y: 396,
+      width: 380,
+      height: 50,
+    });
+    const topHalf = metricsForSubrect(withFrame, {
+      x: 0,
+      y: 0,
+      width: 678,
+      height: 300,
+    });
+    expect(getTabBarFrame(topHalf)).toBeNull();
+  });
+
+  it('falls back to matching tab bar platters in systemBars without mistaking header items', () => {
+    expect(getTabBarFrame(null)).toBeNull();
+    expect(getTabBarFrame(fixtures.pixel10Portrait)).toBeNull();
+    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
+    expect(
+      getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
+    ).toBeNull();
+    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithTabBar)).toEqual({
+      x: 394,
+      y: 492,
+      width: 48,
+      height: 162,
+    });
+    // Stacked header items in the top half of the column are not mistaken for a vertical tab bar.
+    expect(
+      getTabBarFrame({
+        ...fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
+        systemBars: [
+          { x: 0, y: 24, width: 678, height: 58 },
+          { x: 606, y: 24, width: 48, height: 48 },
+          { x: 606, y: 84, width: 48, height: 100 },
+        ],
+      })
+    ).toBeNull();
+    // Floating horizontal bottom tab bar in open landscape.
+    expect(
+      getTabBarFrame({
+        ...fixtures.iPhoneDuoInnerLandscape,
+        tabBarEdge: 'bottom',
+        systemBars: [{ x: 275, y: 565, width: 400, height: 62 }],
+      })
+    ).toEqual({ x: 275, y: 565, width: 400, height: 62 });
   });
 });

@@ -271,18 +271,20 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   return NO;
 }
 
-/// The physical edge where UIKit actually placed a visible tab bar (`UITabBar` or floating tab platter), in `view`'s
-/// coordinates, or nil when no tab bar is visible.
-static NSString *_Nullable GSATabBarEdgeForView(
+/// The physical edge and frame (in `view`'s coordinates) where UIKit actually placed a visible tab bar (`UITabBar` or
+/// floating tab platter), or `NO` when no tab bar is visible.
+static BOOL GSATabBarInfoForView(
     UIView *view,
     UIWindow *window,
     GSAWindowBars *windowBars,
     UIEdgeInsets insets,
-    NSString *_Nullable barEdge)
+    NSString *_Nullable barEdge,
+    NSString *_Nullable __autoreleasing *outEdge,
+    CGRect *outFrame)
 {
   const CGSize size = view.bounds.size;
   if (size.width <= 0 || size.height <= 0) {
-    return nil;
+    return NO;
   }
   BOOL hasSideColumn = NO;
   BOOL columnOnRight = NO;
@@ -313,20 +315,30 @@ static NSString *_Nullable GSATabBarEdgeForView(
     }
     const CGFloat midX = CGRectGetMidX(frame);
     const CGFloat midY = CGRectGetMidY(frame);
+    NSString *edge = nil;
     if (hasSideColumn && frame.size.width <= columnWidth + 1) {
       if (!columnOnRight && midX <= columnWidth) {
-        return @"left";
-      }
-      if (columnOnRight && midX >= size.width - columnWidth) {
-        return @"right";
+        edge = @"left";
+      } else if (columnOnRight && midX >= size.width - columnWidth) {
+        edge = @"right";
       }
     }
-    if (frame.size.height > frame.size.width) {
-      return midX <= size.width / 2 ? @"left" : @"right";
+    if (edge == nil) {
+      if (frame.size.height > frame.size.width) {
+        edge = midX <= size.width / 2 ? @"left" : @"right";
+      } else {
+        edge = midY <= size.height / 2 ? @"top" : @"bottom";
+      }
     }
-    return midY <= size.height / 2 ? @"top" : @"bottom";
+    if (outEdge != NULL) {
+      *outEdge = edge;
+    }
+    if (outFrame != NULL) {
+      *outFrame = frame;
+    }
+    return YES;
   }
-  return nil;
+  return NO;
 }
 
 @implementation GSAWindowBars
@@ -366,7 +378,14 @@ static NSString *_Nullable GSATabBarEdgeForView(
       [floatingTabBars addObject:bar];
     }
   }
-  NSArray<UIView *> *tabBarViews = floatingTabBars.count > 0 ? floatingTabBars : uiTabBars;
+  // Prefer floating tab platters when visible, falling back to non-placeholder `UITabBar` views.
+  NSMutableArray<UIView *> *tabBarViews = [NSMutableArray arrayWithArray:floatingTabBars];
+  for (UIView *bar in uiTabBars) {
+    if (foundFloatingBars && bar.bounds.size.height > bar.bounds.size.width) {
+      continue;
+    }
+    [tabBarViews addObject:bar];
+  }
 
   if (foundFloatingBars) {
     // With floating bars, a vertical UITabBar or UIToolbar is a placeholder: on the Duo, UITabBarController keeps an
@@ -516,9 +535,11 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   metrics[@"systemBars"] = systemBars;
   metrics[@"barContainersVisible"] = @(windowBars.containersVisible);
   metrics[@"barItemsKnown"] = @(windowBars.barItemsKnown);
-  NSString *tabBarEdge = GSATabBarEdgeForView(view, window, windowBars, insets, barEdge);
-  if (tabBarEdge != nil) {
+  NSString *tabBarEdge = nil;
+  CGRect tabBarFrame = CGRectZero;
+  if (GSATabBarInfoForView(view, window, windowBars, insets, barEdge, &tabBarEdge, &tabBarFrame)) {
     metrics[@"tabBarEdge"] = tabBarEdge;
+    metrics[@"tabBarFrame"] = GSARect(tabBarFrame);
   }
 
   return metrics;

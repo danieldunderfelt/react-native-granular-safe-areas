@@ -5,6 +5,7 @@ export {
   computeElementInsets,
   getSystemControls,
   getTabBarEdge,
+  getTabBarFrame,
   metricsForSubrect,
   metricsFromInsets,
   placementToRect,

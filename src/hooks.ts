@@ -27,6 +27,7 @@ import type {
   Edges,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
+  Rect,
   SafeAreaRegion,
   SafeAreaRegionKind,
 } from './types';
@@ -75,6 +76,28 @@ export function useTabBarEdge(): Edge {
   const store = useGranularSafeAreaStore();
   return useSyncExternalStore(store.subscribe, () =>
     getTabBarEdge(store.getSnapshot().metrics)
+  );
+}
+
+/**
+ * The frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the nearest provider's
+ * coordinates, or `null` when no tab bar is visible (for example on a pushed screen with the tab bar hidden, with JS
+ * tabs, or outside iOS). Re-renders only when the tab bar appears, disappears, moves, or resizes.
+ *
+ * Use this to position floating UI tightly above a bottom tab bar without hardcoding portrait heights:
+ *
+ * ```tsx
+ * const { height } = useSafeAreaFrame();
+ * const tabBarFrame = useTabBarFrame();
+ * const tabBarEdge = useTabBarEdge();
+ * const bottomOffset = tabBarFrame && tabBarEdge === 'bottom' ? height - tabBarFrame.y : insets.bottom;
+ * ```
+ */
+export function useTabBarFrame(): Rect | null {
+  const store = useGranularSafeAreaStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().tabBarFrame
   );
 }
 

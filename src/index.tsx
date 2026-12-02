@@ -25,6 +25,7 @@ export {
   useSafeAreaRegions,
   useSystemControls,
   useTabBarEdge,
+  useTabBarFrame,
   type SafeAreaInsetsForOptions,
 } from './hooks';
 export type {

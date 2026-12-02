@@ -262,10 +262,41 @@ static BOOL GSAIsShowing(UIView *anchor)
 
 #pragma mark - The back button
 
+/// Whether `rectInWindow` lies inside `candidate`'s bounds and every clipping ancestor up to `window`. Placing the
+/// back button in a superview that doesn't contain its slot causes `clipsToBounds` to hide it and UIKit hit-testing to
+/// ignore taps on it.
+static BOOL GSAHostContainsRect(UIView *candidate, UIWindow *window, CGRect rectInWindow)
+{
+  const CGRect candidateInWindow = [candidate convertRect:candidate.bounds toView:window];
+  if (!CGRectContainsRect(CGRectInset(candidateInWindow, -1, -1), rectInWindow)) {
+    return NO;
+  }
+  for (UIView *view = candidate.superview; view != nil && view != window; view = view.superview) {
+    if (view.clipsToBounds || view.layer.masksToBounds) {
+      const CGRect clip = [view convertRect:view.bounds toView:window];
+      if (!CGRectContainsRect(CGRectInset(clip, -1, -1), rectInWindow)) {
+        return NO;
+      }
+    }
+  }
+  return YES;
+}
+
+/// The direct child of `ancestor` that contains `descendant`, or `nil`.
+static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *descendant)
+{
+  for (UIView *current = descendant; current != nil && current != ancestor; current = current.superview) {
+    if (current.superview == ancestor) {
+      return current;
+    }
+  }
+  return nil;
+}
+
 /// Puts the button in the screen's root view at its slot, or takes it out. Its frame is in the provider's coordinates
-/// (the window's without one); in the screen, it's where the screen is at rest. During a transition, the screen is
-/// taken to be at rest where it fills the window, which a screen without a navigation bar does, and the button is
-/// placed exactly once the transition is over.
+/// (the window's without one); in the screen, it's where the screen is at rest. If the screen (or its transition
+/// container) is inset away from the column (for example when a root wrapper pads the navigator), it falls back to
+/// the lowest ancestor containing the slot so the button stays visible, tappable, and still beneath presented modals.
 - (void)layoutButton
 {
   UIWindow *window = self.window;
@@ -287,21 +318,57 @@ static BOOL GSAIsShowing(UIView *anchor)
   UIView *space = provider.window == window ? provider : window;
   const CGRect inWindow = [space convertRect:_buttonFrame toView:nil];
   id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
-  CGRect frame;
-  if (transition != nil) {
-    frame = inWindow;
-    [self placeAfterTransition:transition];
-  } else {
-    frame = [screen convertRect:inWindow fromView:nil];
+
+  UIView *restCheck = transition.containerView ?: screen;
+  UIView *host = screen;
+  if (!GSAHostContainsRect(restCheck, window, inWindow)) {
+    host = window;
+    for (UIView *ancestor = restCheck.superview; ancestor != nil && ancestor != window; ancestor = ancestor.superview) {
+      if (GSAHostContainsRect(ancestor, window, inWindow)) {
+        host = ancestor;
+        break;
+      }
+    }
   }
 
-  const BOOL appearing = _button.superview != screen;
-  if (appearing) {
-    [_button removeFromSuperview];
-    [screen addSubview:_button];
-  } else if (screen.subviews.lastObject != _button) {
-    // React Native added views to the screen since; the button stays on top of them.
-    [screen bringSubviewToFront:_button];
+  CGRect frame;
+  if (host == screen && transition != nil) {
+    UIView *container = transition.containerView;
+    frame = container != nil ? [container convertRect:inWindow fromView:nil] : inWindow;
+    [self placeAfterTransition:transition];
+  } else {
+    frame = [host convertRect:inWindow fromView:nil];
+    if (transition != nil) {
+      [self placeAfterTransition:transition];
+    }
+  }
+
+  const BOOL appearing = _button.superview != host;
+  if (host == screen) {
+    if (appearing) {
+      [_button removeFromSuperview];
+      [host addSubview:_button];
+    } else if (host.subviews.lastObject != _button) {
+      // React Native added views to the screen since; the button stays on top of them.
+      [host bringSubviewToFront:_button];
+    }
+  } else {
+    UIView *branch = GSADirectChildContaining(host, screen);
+    if (branch != nil) {
+      if (appearing) {
+        [_button removeFromSuperview];
+        [host insertSubview:_button aboveSubview:branch];
+      } else {
+        NSUInteger branchIndex = [host.subviews indexOfObjectIdenticalTo:branch];
+        NSUInteger buttonIndex = [host.subviews indexOfObjectIdenticalTo:_button];
+        if (branchIndex != NSNotFound && buttonIndex != NSNotFound && buttonIndex < branchIndex) {
+          [host insertSubview:_button aboveSubview:branch];
+        }
+      }
+    } else if (appearing) {
+      [_button removeFromSuperview];
+      [host addSubview:_button];
+    }
   }
   _button.frame = frame;
   GSARegisterOwner(_ownerId, _button);

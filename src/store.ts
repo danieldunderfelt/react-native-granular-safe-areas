@@ -7,6 +7,7 @@ import {
 import {
   buildRegions,
   getSystemControls,
+  getTabBarFrame,
   getVerticalBar,
   rectsEqual,
   regionsEqual,
@@ -46,6 +47,8 @@ export type GranularSafeAreaSnapshot = {
   systemControls: SystemControls | null;
   /** The back button shown in the vertical bar, if any. */
   backButton: BackButtonState | null;
+  /** The frame of the currently visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
+  tabBarFrame: Rect | null;
   /** Classified device form factor, posture, and granular safe-area capability. */
   device: SafeAreaDeviceInfo;
   /** `true` while runtime band-avoidance fallback is forced (e.g. after a diagnostic check failure). */
@@ -80,6 +83,7 @@ export class GranularSafeAreaStore {
     metrics: null,
     systemControls: null,
     backButton: null,
+    tabBarFrame: null,
     device: UNKNOWN_DEVICE,
     fallbackToBands: false,
     version: 0,
@@ -287,18 +291,21 @@ export class GranularSafeAreaStore {
         ? [...this.baseRegions, ...backButtonRegions, ...accessories]
         : this.baseRegions;
     const device = getDeviceInfo(metrics, { fallbackToBands: fallingBack });
+    const tabBarFrame = getTabBarFrame(metrics);
 
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
     const metricsChanged =
       JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
     const deviceChanged = !deviceInfoEqual(previous.device, device);
+    const tabBarFrameChanged = !rectsEqual(previous.tabBarFrame, tabBarFrame);
     const fallbackChanged = previous.fallbackToBands !== fallingBack;
     if (
       !regionsChanged &&
       !bandsChanged &&
       !metricsChanged &&
       !deviceChanged &&
+      !tabBarFrameChanged &&
       !fallbackChanged &&
       backButtonsEqual(previous.backButton, backButton)
     ) {
@@ -318,6 +325,7 @@ export class GranularSafeAreaStore {
       backButton: backButtonsEqual(previous.backButton, backButton)
         ? previous.backButton
         : backButton,
+      tabBarFrame: tabBarFrameChanged ? tabBarFrame : previous.tabBarFrame,
       device: deviceChanged ? device : previous.device,
       fallbackToBands: fallingBack,
       version:

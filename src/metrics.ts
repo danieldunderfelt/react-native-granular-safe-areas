@@ -129,6 +129,8 @@ export function parseMetricsObject(
   ) {
     metrics.tabBarEdge = data.tabBarEdge;
   }
+  const tabBarFrame = parseRect(data.tabBarFrame);
+  if (tabBarFrame) metrics.tabBarFrame = tabBarFrame;
   if (data.idiom === 'phone' || data.idiom === 'pad')
     metrics.idiom = data.idiom;
   if (

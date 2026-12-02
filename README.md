@@ -404,6 +404,11 @@ placed its visible tab bar when present, `'right'` or `'left'` when UIKit uses t
 closed), `'top'` in an iPad window of regular width, and `'bottom'` everywhere else (including the Duo open in landscape
 and portrait, Android, and the web). Use it to put a tab bar of your own where the system's would go.
 
+`useTabBarFrame()` returns the exact frame (`{ x, y, width, height }`) of UIKit's currently visible tab bar (`UITabBar`
+or floating tab platter) in provider/window coordinates, or `null` when none is visible. Use it when positioning
+floating UI or bottom padding directly against a bottom tab bar (`height - frame.y`) instead of hardcoding portrait
+heights.
+
 `useSafeAreaDevice()` exposes the classified device type (`'phone'`, `'tablet'`, `'foldable'`, `'desktop'`, `'web'`,
 or `'unknown'`), posture (`'standard'`, `'folded'`, `'unfolded'`, `'half-opened'`, `'windowed'`), `hasVerticalBar` and
 `verticalBarEdge`, native hardware/OS identifiers (`model`, `systemVersion`), and `granularSupported`. It only

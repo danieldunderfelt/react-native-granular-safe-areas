@@ -27,6 +27,7 @@ import {
   useSystemControls,
   useSystemHeaderItems,
   useTabBarEdge,
+  useTabBarFrame,
 } from '../jest';
 
 // react-test-renderer is deprecated, but it's the lightest way to run hooks in Jest here.
@@ -391,6 +392,35 @@ describe('the Jest mock', () => {
       hasVerticalBar: false,
       verticalBarEdge: null,
       hasBars: false,
+    });
+  });
+
+  it('exposes the visible UIKit tab bar frame through useTabBarFrame', () => {
+    const seen = jest.fn();
+    function TabBarProbe() {
+      seen({ edge: useTabBarEdge(), frame: useTabBarFrame() });
+      return null;
+    }
+
+    render(<TabBarProbe />);
+    expect(seen).toHaveBeenLastCalledWith({ edge: 'bottom', frame: null });
+
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortraitWithTabBar));
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'right',
+      frame: { x: 394, y: 492, width: 48, height: 162 },
+    });
+
+    act(() =>
+      mockSafeAreaMetrics({
+        ...fixtures.iPhoneDuoOuterLandscape,
+        tabBarEdge: 'bottom',
+        tabBarFrame: { x: 190, y: 396, width: 380, height: 50 },
+      })
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'bottom',
+      frame: { x: 190, y: 396, width: 380, height: 50 },
     });
   });
 });

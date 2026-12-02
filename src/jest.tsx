@@ -95,6 +95,7 @@ import type {
   EdgeMode,
   GranularSafeAreaMetrics,
   GranularSafeAreaMode,
+  Rect,
   SafeAreaRegion,
   SafeAreaRegionKind,
 } from './types';
@@ -430,6 +431,10 @@ export function useSystemControls(): SystemControls | null {
 
 export function useTabBarEdge(): Edge {
   return getTabBarEdge(useSnapshot().metrics);
+}
+
+export function useTabBarFrame(): Rect | null {
+  return useSnapshot().tabBarFrame;
 }
 
 export function useSafeAreaDevice(): SafeAreaDeviceInfo {

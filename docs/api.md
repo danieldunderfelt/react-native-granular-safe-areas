@@ -140,6 +140,13 @@ Where the system puts a tab bar here, whether or not the app has one: where UIKi
 when present, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed), `'top'` in an iPad
 window of regular width, and `'bottom'` everywhere else (including the Duo open in landscape and portrait).
 
+### `useTabBarFrame(): Rect | null`
+
+The frame (`{ x, y, width, height }`) of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in
+the nearest provider's coordinates, or `null` when no tab bar is visible (or outside iOS). Re-renders only when the tab
+bar appears, disappears, moves, or resizes. Use it to position floating UI tightly above a bottom tab bar
+(`height - frame.y`) without hardcoding portrait heights.
+
 ### `useSafeAreaDevice(): SafeAreaDeviceInfo`
 
 Classifies the current device's form factor, posture, hardware/OS metadata, and whether granular safe areas are
@@ -290,8 +297,8 @@ plain `View`s with no insets. With `<GranularSafeAreaProvider mock={...}>` or `m
   `useSafeAreaViewStyle` apply the mocked metrics' band insets (`padding`, `margin`, `offset`, `mode="none"`, `gap` and
   `onInsetsChange`).
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemControls`, `useSafeAreaInsetsFor`,
-  `useTabBarEdge`, `useSafeAreaDevice`, `useSafeAreaDiagnostics`, `useSystemHeaderItems`, which leaves the screen's
-  options alone).
+  `useTabBarEdge`, `useTabBarFrame`, `useSafeAreaDevice`, `useSafeAreaDiagnostics`, `useSystemHeaderItems`, which
+  leaves the screen's options alone).
 - `SystemBackButton` shows a pressable stand-in with the test ID `SystemBackButton` where the system would show its
   button, with props `icon` and `systemImage` (the SF Symbol the system draws).
 - `getSystemHeaderItems()` tracks rendered screens synchronously, so it keeps working even after synchronous `act`
@@ -327,6 +334,7 @@ Types: `MockSystemHeaderItems`, `MockSystemHeaderItem`.
 | `safeAreaViewInsets(element, options)` | What a `SafeAreaView` computes: bands or regions, scroll views, what covers it, where it's seen |
 | `getSystemControls(metrics, extra?)` | The system controls strip |
 | `getTabBarEdge(metrics)` | Where the system puts a tab bar |
+| `getTabBarFrame(metrics)` | The frame of the currently visible UIKit tab bar, or `null` |
 | `placementToRect(placement, { width, height })` | A `GranularPlacement` as a rect |
 | `metricsFromInsets(width, height, insets, platform?)` | Metrics for a plain safe area |
 | `metricsForSubrect(metrics, rect)` | Metrics relative to a part of the screen |
