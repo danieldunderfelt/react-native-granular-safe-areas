@@ -1,0 +1,324 @@
+#import "GSAScrollEdgeBleedView.h"
+
+#import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
+#import <react/renderer/components/GranularSafeAreasSpec/Props.h>
+
+using namespace facebook::react;
+
+typedef NS_ENUM(NSInteger, GSABleedSide) {
+  GSABleedSideNone = 0,
+  GSABleedSideLeft = 1,
+  GSABleedSideRight = 2,
+};
+
+@implementation GSAScrollEdgeBleedView {
+  BOOL _enabled;
+  // Fabric recycles scroll views, so every modification is undone before this view leaves the window or unmounts.
+  __weak UIScrollView *_scrollView;
+  __weak UIView *_container;
+  /// React Native's plain `UIView` content wrapper inside the `UIScrollView`, which every child lives in.
+  __weak UIView *_content;
+  UIEdgeInsets _bleed;
+  /// Whether `_scrollView` currently carries this view's bleed adjustments.
+  BOOL _applied;
+  /// Saved `masksToBounds` state of `_container` while bleeding, restored on detach or when bleed becomes zero.
+  BOOL _hasSavedContainerClipped;
+  BOOL _savedContainerClipped;
+  /// The bar's side is read from the root view controller, whose traits can settle after this view's own during a
+  /// fold; observing the window ensures layout re-runs even without a subsequent size change.
+  __weak UIWindow *_observedWindow;
+  id<UITraitChangeRegistration> _windowTraitRegistration;
+}
+
+// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
++ (void)load
+{
+  [super load];
+}
+
++ (BOOL)shouldBeRecycled
+{
+  return NO;
+}
+
++ (ComponentDescriptorProvider)componentDescriptorProvider
+{
+  return concreteComponentDescriptorProvider<GranularScrollEdgeBleedViewComponentDescriptor>();
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  if (self = [super initWithFrame:frame]) {
+    static const auto defaultProps = std::make_shared<const GranularScrollEdgeBleedViewProps>();
+    _props = defaultProps;
+    _enabled = YES;
+    _bleed = UIEdgeInsetsZero;
+#if defined(__IPHONE_27_1)
+    if (@available(iOS 27.1, *)) {
+      [self registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
+                         withAction:@selector(setNeedsLayout)];
+    }
+#endif
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  [self stopObservingWindowTraits];
+  [self detach];
+}
+
+- (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
+{
+  const auto &newViewProps = *std::static_pointer_cast<const GranularScrollEdgeBleedViewProps>(props);
+  BOOL enabled = newViewProps.enabled;
+  [super updateProps:props oldProps:oldProps];
+  if (_enabled != enabled) {
+    _enabled = enabled;
+    if (!_enabled) {
+      [self detach];
+    } else {
+      [self setNeedsLayout];
+    }
+  }
+}
+
+#pragma mark - Lifecycle & trait observation
+
+- (void)didMoveToWindow
+{
+  [super didMoveToWindow];
+  [self observeWindowTraits];
+  if (self.window == nil) {
+    [self detach];
+  } else if (_enabled) {
+    [self setNeedsLayout];
+  }
+}
+
+- (void)safeAreaInsetsDidChange
+{
+  [super safeAreaInsetsDidChange];
+  if (_enabled) {
+    [self setNeedsLayout];
+  }
+}
+
+- (void)didAddSubview:(UIView *)subview
+{
+  [super didAddSubview:subview];
+  if (_enabled) {
+    [self setNeedsLayout];
+  }
+}
+
+- (void)willRemoveSubview:(UIView *)subview
+{
+  UIScrollView *scrollView = _scrollView;
+  if (scrollView != nil && [scrollView isDescendantOfView:subview]) {
+    [self detach];
+  }
+  [super willRemoveSubview:subview];
+}
+
+- (void)observeWindowTraits
+{
+  if (_observedWindow == self.window) {
+    return;
+  }
+  [self stopObservingWindowTraits];
+  UIWindow *window = self.window;
+  _observedWindow = window;
+#if defined(__IPHONE_27_1)
+  if (@available(iOS 27.1, *)) {
+    if (window != nil) {
+      __weak __typeof(self) weakSelf = self;
+      _windowTraitRegistration =
+          [window registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
+                              withHandler:^(__kindof id<UITraitEnvironment> _Nonnull traitEnvironment,
+                                            UITraitCollection *_Nonnull previousCollection) {
+                                (void)traitEnvironment;
+                                (void)previousCollection;
+                                [weakSelf setNeedsLayout];
+                              }];
+    }
+  }
+#endif
+}
+
+- (void)stopObservingWindowTraits
+{
+  if (_observedWindow != nil && _windowTraitRegistration != nil) {
+    [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+  }
+  _observedWindow = nil;
+  _windowTraitRegistration = nil;
+}
+
+#pragma mark - Layout & bleed geometry
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  if (!_enabled || self.window == nil) {
+    if (_applied) {
+      [self detach];
+    }
+    return;
+  }
+  UIScrollView *found = [self findScrollView];
+  UIView *parent = found.superview;
+  if (found == nil || parent == nil) {
+    return;
+  }
+  if (found != _scrollView) {
+    [self detach];
+    _scrollView = found;
+    _container = parent;
+    _content = [self findContentViewInScrollView:found];
+  } else if (_content == nil) {
+    _content = [self findContentViewInScrollView:found];
+  }
+  _bleed = [self verticalBarBleed];
+  // Without the content view to shift back, bleeding left would pull rows under the vertical bar.
+  if (_content == nil) {
+    _bleed.left = 0;
+  }
+  [self applyBleed];
+}
+
+/// How far the vertical bar's safe area reaches past this view's edge when this view sits flush against the padding
+/// its column added for it. Nothing else is bled into: not an app sidebar column and not a notch.
+- (UIEdgeInsets)verticalBarBleed
+{
+  GSABleedSide side = [self verticalBarSide];
+  if (side == GSABleedSideNone) {
+    return UIEdgeInsetsZero;
+  }
+  for (UIView *view = self.superview; view != nil; view = view.superview) {
+    CGFloat inset = side == GSABleedSideLeft ? view.safeAreaInsets.left : view.safeAreaInsets.right;
+    if (inset > 0) {
+      CGRect frame = [self convertRect:self.bounds toView:view];
+      BOOL flush = side == GSABleedSideLeft
+          ? fabs(CGRectGetMinX(frame) - (CGRectGetMinX(view.bounds) + inset)) < 0.5
+          : fabs(CGRectGetMaxX(view.bounds) - inset - CGRectGetMaxX(frame)) < 0.5;
+      if (!flush) {
+        return UIEdgeInsetsZero;
+      }
+      return side == GSABleedSideLeft ? UIEdgeInsetsMake(0, inset, 0, 0) : UIEdgeInsetsMake(0, 0, 0, inset);
+    }
+  }
+  return UIEdgeInsetsZero;
+}
+
+- (GSABleedSide)verticalBarSide
+{
+#if defined(__IPHONE_27_1)
+  if (@available(iOS 27.1, *)) {
+    // UIKit leaves `verticalBarEdge` unset in a split view's inspector column even though the bar overlaps it; the
+    // flush check in `verticalBarBleed` still verifies that this view sits right against the bar's inset.
+    UITraitCollection *traits = self.window.rootViewController.traitCollection ?: self.traitCollection;
+    UIVerticalBarEdge edge = traits.verticalBarEdge;
+    if (edge == UIVerticalBarEdgeUnspecified) {
+      edge = self.traitCollection.verticalBarEdge;
+    }
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    switch (edge) {
+      case UIVerticalBarEdgeLeading:
+        return rtl ? GSABleedSideRight : GSABleedSideLeft;
+      case UIVerticalBarEdgeTrailing:
+        return rtl ? GSABleedSideLeft : GSABleedSideRight;
+      default:
+        return GSABleedSideNone;
+    }
+  }
+#endif
+  return GSABleedSideNone;
+}
+
+/// Widening to the left would pull rows under the vertical bar. Instead of mutating `contentOffset` (which React
+/// Native rewrites on its own layout passes), shifting the content view's `bounds.origin.x` keeps rows inside the safe
+/// area because React Native only sets the content view's `frame`.
+- (void)applyBleed
+{
+  UIScrollView *scrollView = _scrollView;
+  UIView *container = _container;
+  UIView *content = _content;
+  if (scrollView == nil || container == nil) {
+    return;
+  }
+  BOOL bleeding = !UIEdgeInsetsEqualToEdgeInsets(_bleed, UIEdgeInsetsZero);
+  if (!bleeding && !_applied) {
+    return;
+  }
+  // React Native sizes the scroll view's component wrapper; the UIScrollView inside follows it via autoresizing, so
+  // the widened frame survives React Native's own layout updates.
+  CGRect frame = UIEdgeInsetsInsetRect(container.bounds, UIEdgeInsetsMake(0, -_bleed.left, 0, -_bleed.right));
+  if (!CGRectEqualToRect(scrollView.frame, frame)) {
+    scrollView.frame = frame;
+  }
+  if (content != nil && content.bounds.origin.x != -_bleed.left) {
+    CGRect contentBounds = content.bounds;
+    contentBounds.origin.x = -_bleed.left;
+    content.bounds = contentBounds;
+  }
+  if (!bleeding) {
+    if (_hasSavedContainerClipped) {
+      container.layer.masksToBounds = _savedContainerClipped;
+      _hasSavedContainerClipped = NO;
+    }
+  } else if (container.layer.masksToBounds) {
+    // The scroll view's wrapper clips to its own bounds, which would clip the widened scroll view back; the scroll
+    // view itself still clips its content.
+    if (!_hasSavedContainerClipped) {
+      _savedContainerClipped = YES;
+      _hasSavedContainerClipped = YES;
+    }
+    container.layer.masksToBounds = NO;
+  }
+  _applied = bleeding;
+}
+
+- (void)detach
+{
+  if (_scrollView == nil) {
+    return;
+  }
+  _bleed = UIEdgeInsetsZero;
+  [self applyBleed];
+  _scrollView = nil;
+  _container = nil;
+  _content = nil;
+}
+
+/// React Native adds one plain `UIView` to its `UIScrollView` and mounts every child into it.
+- (nullable UIView *)findContentViewInScrollView:(UIScrollView *)scrollView
+{
+  for (UIView *subview in scrollView.subviews) {
+    if ([subview isMemberOfClass:UIView.class]) {
+      return subview;
+    }
+  }
+  return nil;
+}
+
+/// The scroll view sits a fixed few levels down (wrapper, React Native's scroll view component); never walk into a
+/// scroll view's own content.
+- (nullable UIScrollView *)findScrollView
+{
+  NSArray<UIView *> *level = self.subviews;
+  for (int depth = 0; depth < 4 && level.count > 0; depth++) {
+    NSMutableArray<UIView *> *next = [NSMutableArray array];
+    for (UIView *view in level) {
+      if ([view isKindOfClass:UIScrollView.class]) {
+        return (UIScrollView *)view;
+      }
+      [next addObjectsFromArray:view.subviews];
+    }
+    level = next;
+  }
+  return nil;
+}
+
+@end

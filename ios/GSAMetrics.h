@@ -31,6 +31,10 @@ FOUNDATION_EXTERN NSDictionary *_Nullable GSAMetricsForView(
 /// read there and runs `-updateConstraints` again when they change, which is how fold and camera changes are observed.
 FOUNDATION_EXTERN void GSAObserveReservedRegions(UIView *view);
 
+/// Records hinge capability and status reported by `UIHingeInteraction` (iOS 27.1+) for `window`, so subsequent metric
+/// snapshots and diagnostics include it even when `verticalBarEdge` is unset or no fold division is active.
+FOUNDATION_EXTERN void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSString *_Nullable hingeStatus);
+
 /// Everything the native side can see, for every window of the app. For bug reports and for working out new devices.
 FOUNDATION_EXTERN NSDictionary *GSADiagnostics(void);
 

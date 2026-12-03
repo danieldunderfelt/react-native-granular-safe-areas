@@ -233,17 +233,30 @@ export function getAndroidSystemControls(
       height: strip.height,
     });
   }
+  const itemSize = strip.height;
+  const availableSlots =
+    itemSize > 0
+      ? free.reduce(
+          (sum, stretch) =>
+            stretch.width >= itemSize
+              ? sum + Math.floor((stretch.width + 8) / (itemSize + 8))
+              : sum,
+          0
+        )
+      : 0;
   return {
     edge,
     strip,
     occupied,
     free,
-    itemSize: strip.height,
+    itemSize,
+    availableSlots,
     center: strip.y + strip.height / 2,
     status: null,
     statusEdge: null,
     start: strip.x,
     cameras: [],
     hasBars: true,
+    bottomBarInset: null,
   };
 }

@@ -49,6 +49,33 @@ static UIWindow *_Nullable GSAWindowOf(UIView *view)
   return [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
 }
 
+/// Per-window hinge state reported by `UIHingeInteraction` (iOS 27.1+). Keyed weakly by window so entries clean up
+/// automatically when a window closes.
+static NSMapTable<UIWindow *, NSDictionary *> *GSAWindowHingeStates(void)
+{
+  static NSMapTable<UIWindow *, NSDictionary *> *states = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    states = [NSMapTable weakToStrongObjectsMapTable];
+  });
+  return states;
+}
+
+void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSString *_Nullable hingeStatus)
+{
+  if (window == nil) {
+    return;
+  }
+  NSDictionary *existing = [GSAWindowHingeStates() objectForKey:window];
+  BOOL stickyHasHinge = hasHinge || [existing[@"hasHinge"] boolValue];
+  NSMutableDictionary *next = [NSMutableDictionary new];
+  next[@"hasHinge"] = @(stickyHasHinge);
+  if (hingeStatus.length > 0) {
+    next[@"hingeStatus"] = [hingeStatus copy];
+  }
+  [GSAWindowHingeStates() setObject:[next copy] forKey:window];
+}
+
 static NSString *GSADeviceModel(void)
 {
   static NSString *model = nil;
@@ -275,6 +302,92 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
 /// View, where there is no status cluster in the leading column).
 static const CGFloat GSADefaultVerticalBarExtent = 84;
 
+/// Whether `view` or a descendant inside a `UINavigationBar` draws visible inline content (a control or a non-empty
+/// label). Used to distinguish an empty, transparent header (`useSystemHeaderItems`) whose items UIKit hoisted into
+/// `_UIFloatingBarContainerView` from a real navigation bar that owns the top strip.
+static BOOL GSANavigationBarHasVisibleInlineContent(UIView *view, NSUInteger depth)
+{
+  if (depth > 12 || view.hidden || view.alpha < 0.01 || CGRectIsEmpty(view.bounds)) {
+    return NO;
+  }
+  if ([view isKindOfClass:UIControl.class]) {
+    return YES;
+  }
+  if ([view isKindOfClass:UILabel.class]) {
+    UILabel *label = (UILabel *)view;
+    if (label.text.length > 0 || label.attributedText.length > 0) {
+      return YES;
+    }
+  }
+  for (UIView *subview in view.subviews) {
+    if (GSANavigationBarHasVisibleInlineContent(subview, depth + 1)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL GSAIsTransparentBarColor(UIColor *_Nullable color)
+{
+  if (color == nil) {
+    return YES;
+  }
+  CGFloat alpha = 0;
+  if ([color getRed:nil green:nil blue:nil alpha:&alpha]) {
+    return alpha < 0.01;
+  }
+  return [color isEqual:UIColor.clearColor];
+}
+
+static BOOL GSAIsTransparentNavAppearance(UINavigationBarAppearance *_Nullable appearance)
+{
+  if (appearance == nil) {
+    return NO;
+  }
+  if (appearance.backgroundEffect != nil || appearance.backgroundImage != nil) {
+    return NO;
+  }
+  return GSAIsTransparentBarColor(appearance.backgroundColor);
+}
+
+/// Whether `bar` is a transparent `UINavigationBar` with no visible title, background, or inline controls — for
+/// example the empty native header set by `useSystemHeaderItems` on iPhone Duo so UIKit places the back button and
+/// header items in the vertical bar. Ignoring it prevents top-edge `SafeAreaView`s from adding phantom top padding.
+static BOOL GSAIsEmptyTransparentNavigationBar(UIView *bar)
+{
+  if (![bar isKindOfClass:UINavigationBar.class]) {
+    return NO;
+  }
+  UINavigationBar *navBar = (UINavigationBar *)bar;
+  UINavigationBarAppearance *appearance = navBar.scrollEdgeAppearance ?: navBar.standardAppearance;
+  BOOL transparent = appearance != nil
+      ? GSAIsTransparentNavAppearance(appearance)
+      : (navBar.isTranslucent && [navBar backgroundImageForBarMetrics:UIBarMetricsDefault] == nil &&
+         GSAIsTransparentBarColor(navBar.barTintColor));
+  if (!transparent) {
+    return NO;
+  }
+  UINavigationItem *item = navBar.topItem;
+  if (item != nil) {
+    if (item.title.length > 0 || item.titleView != nil || item.prompt.length > 0 || item.searchController != nil) {
+      return NO;
+    }
+#if GSA_HAS_IOS_26_SDK
+    if (@available(iOS 26.0, *)) {
+      if (item.subtitle.length > 0) {
+        return NO;
+      }
+    }
+#endif
+  }
+  for (UIView *subview in navBar.subviews) {
+    if (GSANavigationBarHasVisibleInlineContent(subview, 0)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 /// Whether `view` reaches the physical edge that holds the system's vertical bars (or is the window itself). A centered
 /// subview that does not reach that edge should not claim an inset-less vertical bar column.
 static BOOL GSAViewTouchesVerticalBarEdge(UIView *view, UIWindow *window, NSString *barEdge)
@@ -287,6 +400,45 @@ static BOOL GSAViewTouchesVerticalBarEdge(UIView *view, UIWindow *window, NSStri
   BOOL rightSide = [barEdge isEqualToString:@"trailing"] != rtl;
   return rightSide ? (CGRectGetMaxX(frameInWindow) >= CGRectGetWidth(window.bounds) - 1)
                    : (CGRectGetMinX(frameInWindow) <= 1);
+}
+
+/// Fallback for `verticalBarEdge` when `view.traitCollection` leaves it unset inside a split view's inspector column
+/// (a UIKit iOS 27.1 quirk) even though the vertical bar overlaps that edge. Respects presented modals/sheets and any
+/// controller that opted out via `preferredVerticalBarBehavior == UIVerticalBarBehaviorDisabled`.
+static NSString *_Nullable GSARootVerticalBarEdgeFallback(UIView *view, UIWindow *window)
+{
+#if GSA_HAS_IOS_27_1_SDK
+  if (@available(iOS 27.1, *)) {
+    UIViewController *root = window.rootViewController;
+    if (root == nil) {
+      return nil;
+    }
+    NSString *rootBarEdge = GSAVerticalBarEdgeName(root.traitCollection);
+    if (rootBarEdge == nil || !GSAViewTouchesVerticalBarEdge(view, window, rootBarEdge)) {
+      return nil;
+    }
+    UIResponder *responder = view;
+    while (responder != nil && ![responder isKindOfClass:UIViewController.class]) {
+      responder = responder.nextResponder;
+    }
+    UIViewController *controller = (UIViewController *)responder;
+    if (controller == nil) {
+      return view == window ? rootBarEdge : nil;
+    }
+    BOOL reachedRoot = NO;
+    for (UIViewController *current = controller; current != nil; current = current.parentViewController) {
+      if (current.preferredVerticalBarBehavior == UIVerticalBarBehaviorDisabled) {
+        return nil;
+      }
+      if (current == root) {
+        reachedRoot = YES;
+        break;
+      }
+    }
+    return reachedRoot ? rootBarEdge : nil;
+  }
+#endif
+  return nil;
 }
 
 /// The physical edge and frame (in `view`'s coordinates) where UIKit actually placed a visible tab bar (`UITabBar` or
@@ -412,8 +564,12 @@ static BOOL GSATabBarInfoForView(
   if (foundFloatingBars) {
     // With floating bars, a vertical UITabBar or UIToolbar is a placeholder: on the Duo, UITabBarController keeps an
     // empty UITabBar running the full height of the column, while the tabs are drawn in a platter in the floating bar
-    // container. Its items are already in `bars`.
+    // container. Its items are already in `bars`. Likewise, an empty transparent UINavigationBar whose items UIKit
+    // hoisted into the floating bar container (`useSystemHeaderItems`) draws nothing across the top edge.
     NSIndexSet *placeholders = [bars indexesOfObjectsPassingTest:^BOOL(UIView *bar, NSUInteger index, BOOL *stop) {
+      if (GSAIsEmptyTransparentNavigationBar(bar)) {
+        return YES;
+      }
       return GSAIsBarView(bar) && ![bar isKindOfClass:UINavigationBar.class] &&
           bar.bounds.size.height > bar.bounds.size.width;
     }];
@@ -480,6 +636,9 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
 
   UIEdgeInsets insets = view.safeAreaInsets;
   NSString *barEdge = GSAVerticalBarEdgeName(view.traitCollection);
+  if (barEdge == nil) {
+    barEdge = GSARootVerticalBarEdgeFallback(view, window);
+  }
   // A subview that doesn't reach the vertical bar edge and has no side safe-area inset has no vertical bar inside it.
   if (barEdge != nil && insets.left <= 0 && insets.right <= 0 &&
       !GSAViewTouchesVerticalBarEdge(view, window, barEdge)) {
@@ -533,6 +692,14 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
     metrics[@"occlusions"] = GSAReservedRegions(view, [UIViewReservedRegionKind occlusionRegionKind], NO);
     metrics[@"divisions"] = GSAReservedRegions(view, [UIViewReservedRegionKind divisionRegionKind], NO);
 
+    // Where UIKit floats a 48 pt bottom bar level with its tab bar (on iPhone Duo this sits below the 34 pt home
+    // indicator safe area; sheets report 0).
+    CGFloat bottomBarInset =
+        [view edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeBottom extent:48]].bottom;
+    if (bottomBarInset > 0) {
+      metrics[@"bottomBarInset"] = GSANumber(bottomBarInset);
+    }
+
     if (barEdge != nil) {
       // The bar column's width is the side inset when a status cluster occupies it, or the default 84 pt column when
       // the window's side inset is 0 (inner display, left Split View); which side is resolved on the JS side.
@@ -544,6 +711,17 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
     }
   }
 #endif
+
+  NSDictionary *hingeState = [GSAWindowHingeStates() objectForKey:window];
+  if (hingeState != nil) {
+    if ([hingeState[@"hasHinge"] boolValue]) {
+      metrics[@"hasHinge"] = @YES;
+    }
+    NSString *hingeStatus = hingeState[@"hingeStatus"];
+    if (hingeStatus.length > 0) {
+      metrics[@"hingeStatus"] = hingeStatus;
+    }
+  }
 
   GSAWindowBars *windowBars = barsCache != nil ? *barsCache : nil;
   if (windowBars == nil) {
@@ -722,6 +900,13 @@ static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
       }
     }
     info[@"barRegions"] = barRegions;
+    info[@"bottomBarInset"] = GSANumber(
+        [window edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeBottom extent:48]]
+            .bottom);
+    NSDictionary *hingeState = [GSAWindowHingeStates() objectForKey:window];
+    if (hingeState != nil) {
+      info[@"hinge"] = hingeState;
+    }
   }
 #endif
 

@@ -4,8 +4,10 @@ import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import { GranularSafeAreaStore } from '../store';
 import {
+  collapseVerticalHeaderItems,
   shapeKey,
   useSystemHeaderItemsFor,
+  verticalHeaderSlotBudget,
   withLatestHandlers,
   type SystemHeaderItemsOptions,
 } from '../systemHeader';
@@ -273,5 +275,136 @@ describe('withLatestHandlers', () => {
     wrapped[0]!.menu.items[0]!.onPress();
     expect(next).toHaveBeenCalledTimes(1);
     expect(old).not.toHaveBeenCalled();
+  });
+});
+
+describe('vertical overflow support', () => {
+  it('collapses excess buttons and menus into a trailing overflow menu and preserves latest handlers', () => {
+    const a = jest.fn();
+    const b1 = jest.fn();
+    const b2 = jest.fn();
+    const c = jest.fn();
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+
+    render({
+      maxVerticalItems: 2,
+      headerRightItems: [
+        { type: 'button', label: 'Search', onPress: a },
+        { type: 'button', label: 'Share', onPress: b1 },
+        { type: 'button', label: 'Archive', onPress: c },
+      ],
+    });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+    const items = (
+      lastOptions(navigation).unstable_headerRightItems as () => Record<
+        string,
+        unknown
+      >[]
+    )();
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ type: 'button', label: 'Search' });
+    expect(items[1]).toMatchObject({
+      type: 'menu',
+      label: 'More',
+      icon: { type: 'sfSymbol', name: 'ellipsis' },
+      menu: {
+        items: [
+          { type: 'action', label: 'Share' },
+          { type: 'action', label: 'Archive' },
+        ],
+      },
+    });
+
+    // Updating only the handler inside the collapsed overflow menu does NOT re-call setOptions, yet invokes b2.
+    render({
+      maxVerticalItems: 2,
+      headerRightItems: [
+        { type: 'button', label: 'Search', onPress: a },
+        { type: 'button', label: 'Share', onPress: b2 },
+        { type: 'button', label: 'Archive', onPress: c },
+      ],
+    });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+    const menuItems = (items[1]!.menu as { items: { onPress: () => void }[] })
+      .items;
+    menuItems[0]!.onPress();
+    expect(b2).toHaveBeenCalledTimes(1);
+    expect(b1).not.toHaveBeenCalled();
+  });
+
+  it('supports maxVerticalItems: 1, custom overflowMenu, submenu conversion, and auto slot budget', () => {
+    const fn = jest.fn();
+    const collapsed = collapseVerticalHeaderItems(
+      [
+        { type: 'button', label: 'New', selected: true, onPress: fn },
+        {
+          type: 'menu',
+          label: 'Filter',
+          menu: { items: [{ type: 'action', label: 'Open', onPress: fn }] },
+        },
+      ],
+      1,
+      { label: 'Actions', icon: { type: 'sfSymbol', name: 'ellipsis.circle' } }
+    ) as Record<string, unknown>[];
+    expect(collapsed).toEqual([
+      {
+        type: 'menu',
+        label: 'Actions',
+        icon: { type: 'sfSymbol', name: 'ellipsis.circle' },
+        menu: {
+          items: [
+            { type: 'action', label: 'New', state: 'on', onPress: fn },
+            {
+              type: 'submenu',
+              label: 'Filter',
+              items: [{ type: 'action', label: 'Open', onPress: fn }],
+            },
+          ],
+        },
+      },
+    ]);
+
+    // Stable auto budget in compact landscape with a 4-tab vertical tab bar (space between y=82 and y=232 is 150 pt -> 2 slots - 1 back = 1).
+    const compactLandscapeWithTabs: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'left',
+      tabBarFrame: { x: 24, y: 232, width: 48, height: 200 },
+      systemBars: [{ x: 24, y: 232, width: 48, height: 200 }],
+    };
+    expect(verticalHeaderSlotBudget(compactLandscapeWithTabs, true)).toBe(1);
+    expect(verticalHeaderSlotBudget(compactLandscapeWithTabs, false)).toBe(2);
+
+    const { store, navigation, render } = setup(
+      fixtures.iPhoneDuoOuterPortraitWithTabBar
+    );
+    render({
+      maxVerticalItems: 'auto',
+      headerRightItems: [
+        { type: 'button', label: 'One', onPress: fn },
+        { type: 'button', label: 'Two', onPress: fn },
+        { type: 'button', label: 'Three', onPress: fn },
+      ],
+    });
+    // Portrait with tab bar has 4 slots -> all 3 items stay expanded.
+    expect(
+      (lastOptions(navigation).unstable_headerRightItems as () => unknown[])()
+    ).toHaveLength(3);
+
+    // Rotate to compact landscape with tall tab bar -> collapses automatically to 1 overflow menu.
+    act(() =>
+      store.publish(
+        buildRegions(compactLandscapeWithTabs),
+        compactLandscapeWithTabs,
+        buildRegions(compactLandscapeWithTabs, { granular: false })
+      )
+    );
+    const landscapeItems = (
+      lastOptions(navigation).unstable_headerRightItems as () => Record<
+        string,
+        unknown
+      >[]
+    )();
+    expect(landscapeItems).toHaveLength(1);
+    expect(landscapeItems[0]).toMatchObject({ type: 'menu', label: 'More' });
   });
 });

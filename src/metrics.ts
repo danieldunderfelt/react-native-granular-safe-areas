@@ -139,6 +139,20 @@ export function parseMetricsObject(
   ) {
     metrics.horizontalSizeClass = data.horizontalSizeClass;
   }
+  if (data.hasHinge === true) {
+    metrics.hasHinge = true;
+  }
+  if (
+    data.hingeStatus === 'closed' ||
+    data.hingeStatus === 'partially-open' ||
+    data.hingeStatus === 'fully-open'
+  ) {
+    metrics.hingeStatus = data.hingeStatus;
+  }
+  const bottomBarInset = num(data.bottomBarInset);
+  if (bottomBarInset !== null && bottomBarInset > 0) {
+    metrics.bottomBarInset = bottomBarInset;
+  }
   if (typeof data.deviceModel === 'string' && data.deviceModel.length > 0) {
     metrics.deviceModel = data.deviceModel;
   }

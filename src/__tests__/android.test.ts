@@ -278,11 +278,13 @@ describe('getSystemControls on Android', () => {
         { x: 88, y: 0, width: 592, height: 40 },
       ],
       itemSize: 40,
+      availableSlots: 12,
       center: 20,
       status: null,
       statusEdge: null,
       start: 0,
       cameras: [],
+      bottomBarInset: null,
     });
   });
 

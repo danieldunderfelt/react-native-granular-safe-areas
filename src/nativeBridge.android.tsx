@@ -11,6 +11,7 @@ import ProviderView, {
   type NativeProps as ProviderProps,
 } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import NativeView from './specs/GranularSafeAreaViewNativeComponent';
+import type { NativeProps as ScrollEdgeBleedProps } from './specs/GranularScrollEdgeBleedNativeComponent';
 import NativeGranularSafeAreas from './specs/NativeGranularSafeAreas';
 import type { GranularSafeAreaMetrics, ScrollAxes } from './types';
 
@@ -46,6 +47,14 @@ export const AnchorView = isNativeModuleAvailable
 /** Measures itself natively, and follows its own position when it's dynamic. */
 export const NativeSafeAreaView: typeof NativeView | null =
   isNativeModuleAvailable ? NativeView : null;
+
+/** iOS-only vertical-bar scroll-edge bleed; plain `<View>` on Android. */
+export function NativeScrollEdgeBleedView({
+  enabled: _enabled,
+  ...props
+}: ScrollEdgeBleedProps) {
+  return <View {...props} />;
+}
 
 /** Android has no place for a system back button; for mocked layouts, the provider draws a stand-in. */
 export const nativeHostsBackButton = false;

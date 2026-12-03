@@ -126,11 +126,13 @@ type SystemControls = {
   occupied: Rect[]; // the status cluster, the system's controls, the system back button, the end beyond where controls go
   free: Rect[]; // the stretches nothing occupies, from start to end
   itemSize: number; // the size of the system's own controls in the strip
+  availableSlots: number; // how many `itemSize` buttons fit across `free` (assuming 8 pt inter-item spacing)
   center: number; // the line the system centers its controls on: an x for a vertical strip, a y for a horizontal one
   status: Rect | null; // the status/camera cluster across the strip's width, or null when there's none
   statusEdge: 'start' | 'end' | null; // which end of the strip `status` sits at ('start' = top, 'end' = bottom in closed Duo landscape-right)
   start: number; // where the system's controls start along the strip: a y for a vertical strip (top of the back button's slot), an x for a horizontal one
   cameras: Rect[]; // every active camera housing in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
+  bottomBarInset: number | null; // iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar to align with the tab bar
 };
 ```
 
@@ -148,6 +150,44 @@ the nearest provider's coordinates, or `null` when no tab bar is visible (or out
 bar appears, disappears, moves, or resizes. Use it to position floating UI tightly above a bottom tab bar
 (`height - frame.y`) without hardcoding portrait heights.
 
+### `useBottomBarInset(): number | null`
+
+iOS 27.1+: returns `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` — how far above the bottom edge UIKit
+floats a 48 pt bottom bar so it aligns horizontally with the system tab bar — or `null` when unavailable. Use this to
+keep a custom bottom composer or action bar level with UIKit's floating tab bar across devices and orientations.
+
+### `useSharedTopBand(): SharedTopBand | null`
+
+When the top safe-area band holds only a single corner status cluster (such as the iPhone Duo inner display in portrait,
+or a folded Duo in horizontal-bar mode), returns `{ height: number; left: number; right: number }` describing where a
+custom top bar can share that band alongside the status cluster. Returns `null` on regular iPhones, iPads, and
+vertical-bar Duo modes.
+
+### `useSafeAreaFold(): SafeAreaFold | null`
+
+Returns the primary display fold or hinge dividing or bordering the nearest provider, or `null` on non-foldable or
+un-split displays:
+
+```ts
+type SafeAreaFold = {
+  frame: Rect; // fold/hinge rect clipped to provider bounds
+  orientation: 'vertical' | 'horizontal'; // book hinge vs tabletop hinge
+  active: boolean; // true when partially folded / book / tabletop posture
+  placement: 'interior' | Edge; // 'interior' when dividing the window, or 'left' | 'right' | 'top' | 'bottom' (e.g. Split View)
+};
+```
+
+### `ScrollEdgeBleed`
+
+Wraps a screen's `ScrollView` / `FlatList` inside a column padded away from the iPhone Duo's vertical bar. On iOS 27.1+,
+widens the nearest child `UIScrollView` under the vertical bar while shifting its React Native content back into the
+safe area, so UIKit's scroll-edge blur and scroll indicator extend cleanly under the glass bar (matching Apple's system
+apps). No-op on regular iPhones, iPads, Android, and Web.
+
+| Prop | Type | Default | |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | Turn vertical-bar scroll-edge bleeding on or off |
+
 ### `useSafeAreaDevice(): SafeAreaDeviceInfo`
 
 Classifies the current device's form factor, posture, hardware/OS metadata, and whether granular safe areas are
@@ -164,12 +204,16 @@ type SafeAreaDeviceInfo = {
   platform: 'ios' | 'android' | 'web' | 'unknown';
   hasVerticalBar: boolean;
   verticalBarEdge: 'left' | 'right' | null;
+  systemColumnEdge: 'left' | 'right' | null; // physical edge of the vertical status/bar column (including Duo open landscape)
   hasFold: boolean;
+  hasHinge: boolean; // true from UIHingeInteraction, fold divisions, or iOS vertical bar (even closed in horizontal-bar mode)
   isFoldActive: boolean;
+  isSplitView: boolean; // true in a compact Split View pane bordering a fold division
   granularSupported: boolean;
   model: string | null; // e.g. 'iPhone19,4', 'Google Pixel 10'
   systemVersion: string | null; // e.g. '27.2' (iOS), '37' (Android API level)
   idiom: 'phone' | 'pad' | null;
+  horizontalSizeClass: 'compact' | 'regular' | null;
 };
 ```
 
@@ -222,6 +266,7 @@ Optional. Takes `ViewProps`, plus:
 | --- | --- | --- | --- |
 | `mock` | `GranularSafeAreaMetrics \| null` | | Recorded metrics to use instead of the platform's, such as one of `fixtures` |
 | `granular` | `boolean` | `true` | `false` makes every region a whole band, for comparing |
+| `active` | `boolean` | `true` | `false` pauses incoming native metric updates (keeping the last active metrics) for hidden tabs/screens, refreshing when set back to `true` |
 | `debug` | `boolean` | `false` | Draw the regions over the app, labelled with their kinds |
 
 Views and hooks inside measure relative to the provider.
@@ -243,9 +288,10 @@ renders one; without a provider, render it last in the app's root view. Takes an
 ### Types
 
 `SafeAreaViewProps`, `SafeAreaAccessoryProps`, `SafeAreaDefaultsOptions`, `UseSafeAreaStyleOptions`,
-`UseSafeAreaViewStyleOptions`, `SafeAreaStyle`,
+`UseSafeAreaViewStyleOptions`, `SafeAreaStyle`, `ScrollEdgeBleedProps`,
 `GranularSafeAreaDebugOverlayProps`, `SafeAreaInsetsForOptions`, `GranularInsetsOptions`,
 `GranularSafeAreaMode`, `GranularPlacement`, `SafeAreaRegion`, `SafeAreaRegionKind`, `SystemControls`,
+`SharedTopBand`, `SafeAreaFold`,
 `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`,
 `SystemBackButtonProps`, `SystemBackButtonIcon`, `UseSystemBackButtonOptions`, `UseSystemBackButtonResult`,
 `GranularSafeAreaProviderProps`, `GranularSafeAreaMetrics`, `FixtureName`, `ScrollAxes`,
@@ -283,6 +329,8 @@ a JS stack, a tab navigator's own screens) nothing draws them: render the screen
 | `headerRightItems` | `NativeStackHeaderItem[]` | | As for `unstable_headerRightItems` |
 | `headerLeftItems` | `NativeStackHeaderItem[]` | | As for `unstable_headerLeftItems` |
 | `headerBackVisible` | `boolean` | `true` | Show UIKit's back button |
+| `maxVerticalItems` | `number \| 'auto'` | | Maximum interactive items before collapsing excess items into an overflow `menu`. `'auto'` computes the stable column capacity from column height, status cluster, back button, and vertical tab bar |
+| `overflowMenu` | `{ label?: string; icon?: unknown }` | `{ label: 'More', icon: { type: 'sfSymbol', name: 'ellipsis' } }` | Customizes the collapsed overflow menu button when `maxVerticalItems` triggers |
 | `fallback` | `Partial<NativeStackNavigationOptions>` | `{ headerShown: false }` | Header options where the system has no place for its controls |
 | `enabled` | `boolean` | `true` | `false` always uses `fallback` |
 | `navigation` | `{ setOptions(options): void }` | the screen's | Where the options go |
@@ -299,8 +347,9 @@ plain `View`s with no insets. With `<GranularSafeAreaProvider mock={...}>` or `m
   `useSafeAreaViewStyle` apply the mocked metrics' band insets (`padding`, `margin`, `offset`, `mode="none"`, `gap` and
   `onInsetsChange`).
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemControls`, `useSafeAreaInsetsFor`,
-  `useTabBarEdge`, `useTabBarFrame`, `useSafeAreaDevice`, `useSafeAreaDiagnostics`, `useSystemHeaderItems`, which
-  leaves the screen's options alone).
+  `useTabBarEdge`, `useTabBarFrame`, `useBottomBarInset`, `useSharedTopBand`, `useSafeAreaFold`, `useSafeAreaDevice`,
+  `useSafeAreaDiagnostics`, `useSystemHeaderItems`, which leaves the screen's options alone and applies
+  `maxVerticalItems` overflow collapsing). `ScrollEdgeBleed` renders as a plain `View`.
 - `SystemBackButton` shows a pressable stand-in with the test ID `SystemBackButton` where the system would show its
   button, with props `icon` and `systemImage` (the SF Symbol the system draws).
 - `getSystemHeaderItems()` tracks rendered screens synchronously, so it keeps working even after synchronous `act`
@@ -337,6 +386,9 @@ Types: `MockSystemHeaderItems`, `MockSystemHeaderItem`.
 | `getSystemControls(metrics, extra?)` | The system controls strip |
 | `getTabBarEdge(metrics)` | Where the system puts a tab bar |
 | `getTabBarFrame(metrics)` | The frame of the currently visible UIKit tab bar, or `null` |
+| `getBottomBarInset(metrics)` | How far above the bottom edge UIKit floats a 48 pt bottom bar, or `null` |
+| `getSharedTopBand(metrics)` | Shared top-band geometry for corner status clusters, or `null` |
+| `getSafeAreaFold(metrics)` | Primary fold/hinge frame, orientation, active state, and placement, or `null` |
 | `placementToRect(placement, { width, height })` | A `GranularPlacement` as a rect |
 | `metricsFromInsets(width, height, insets, platform?)` | Metrics for a plain safe area |
 | `metricsForSubrect(metrics, rect)` | Metrics relative to a part of the screen |

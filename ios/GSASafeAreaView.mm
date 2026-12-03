@@ -67,6 +67,10 @@ static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
 /// How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps.
 /// `computeElementInsets` in geometry.ts; keep the two in step. Regions hugging an edge in `ignored` (a scrolling
 /// edge) are skipped.
+///
+/// Evaluated in two passes: edge-hugging and corner regions first, then floating/fold regions (`edge == 0`) against
+/// the remaining inner box so a fold chooses the wider usable half after subtracting side/vertical insets and respects
+/// fold axis constraints (`side == 1`: vertical axis only, `side == 2`: horizontal axis only).
 static UIEdgeInsets GSAInsetsForElement(
     CGRect element,
     CGRect visible,
@@ -83,8 +87,16 @@ static UIEdgeInsets GSAInsetsForElement(
   if (maxX <= x || maxY <= y) {
     return out;
   }
+  bool hasFloating = false;
   for (const auto &region : regions) {
-    if (!region.covers || (region.edge != 0 && (ignored & (1 << (region.edge - 1))) != 0)) {
+    if (!region.covers) {
+      continue;
+    }
+    if (region.edge == 0) {
+      hasFloating = true;
+      continue;
+    }
+    if ((ignored & (1 << (region.edge - 1))) != 0) {
       continue;
     }
     const CGRect f = region.frame;
@@ -97,22 +109,69 @@ static UIEdgeInsets GSAInsetsForElement(
     int edge = region.edge;
     const bool sideAllowed = region.side != 0 && (edges & (1 << (region.side - 1))) != 0 &&
         (ignored & (1 << (region.side - 1))) == 0;
-    if (edge != 0 && sideAllowed) {
-      // A corner region (an iPad window's controls): away from its edge, below the controls, unless that takes more
-      // than half of the element's size along that axis or isn't allowed; then away from its side, past them, the way
-      // a toolbar's items move over. `cornerExit` in geometry.ts.
+    if (sideAllowed) {
+      // A corner region (an iPad window's controls, or the iPhone Duo's top-corner status cluster): away from its
+      // edge unless that takes more than half of the element's size along that axis or isn't allowed; then away from
+      // its side, past them, the way a toolbar's items move over. `cornerExit` in geometry.ts.
       const CGFloat size = (edge == 1 || edge == 3) ? maxY - y : maxX - x;
       const bool away = (edges & (1 << (edge - 1))) != 0 && need[edge - 1] <= size / 2;
       if (!away) {
         edge = region.side;
       }
     }
+    if (edge > 0 && (edges & (1 << (edge - 1))) != 0) {
+      switch (edge - 1) {
+        case 0:
+          out.top = MAX(out.top, need[0]);
+          break;
+        case 1:
+          out.right = MAX(out.right, need[1]);
+          break;
+        case 2:
+          out.bottom = MAX(out.bottom, need[2]);
+          break;
+        case 3:
+          out.left = MAX(out.left, need[3]);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  if (!hasFloating) {
+    return out;
+  }
+  for (const auto &region : regions) {
+    if (!region.covers || region.edge != 0) {
+      continue;
+    }
+    const CGFloat ix = x + out.left;
+    const CGFloat iy = y + out.top;
+    const CGFloat imaxX = maxX - out.right;
+    const CGFloat imaxY = maxY - out.bottom;
+    if (imaxX <= ix || imaxY <= iy) {
+      break;
+    }
+    const CGRect f = region.frame;
+    if (!(ix < CGRectGetMaxX(f) && CGRectGetMinX(f) < imaxX && iy < CGRectGetMaxY(f) && CGRectGetMinY(f) < imaxY)) {
+      continue;
+    }
+    const CGFloat need[4] = {
+        CGRectGetMaxY(f) - y, maxX - CGRectGetMinX(f), maxY - CGRectGetMinY(f), CGRectGetMaxX(f) - x};
+    const CGFloat innerNeed[4] = {
+        CGRectGetMaxY(f) - iy, imaxX - CGRectGetMinX(f), imaxY - CGRectGetMinY(f), CGRectGetMaxX(f) - ix};
+    // `side == 1`: vertical axis only (horizontal fold); `side == 2`: horizontal axis only (vertical fold);
+    // `side == 0`: any edge.
+    const int allowedAxis = region.side == 1 ? (GSATop | GSABottom)
+                          : region.side == 2 ? (GSALeft | GSARight)
+                                             : (GSATop | GSARight | GSABottom | GSALeft);
+    const int candidateBits = edges & allowedAxis & ~ignored;
     int best = -1;
     for (int i = 0; i < 4; i++) {
-      if ((edge != 0 && edge != i + 1) || (edges & (1 << i)) == 0) {
+      if ((candidateBits & (1 << i)) == 0) {
         continue;
       }
-      if (best < 0 || need[i] < need[best]) {
+      if (best < 0 || innerNeed[i] < innerNeed[best]) {
         best = i;
       }
     }
@@ -233,6 +292,15 @@ static BOOL GSAIsBeingPresented(UIView *view)
     controller = controller.parentViewController;
   }
   return controller.isBeingPresented;
+}
+
+/// Whether `transition` is a window size/rotation/fold transition rather than a navigation push/pop/presentation.
+/// Size transitions have no `from`/`to` view controllers; updating insets during them lets `offset` views move
+/// smoothly alongside rotations and folds instead of snapping once the animation ends.
+static BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
+{
+  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
+      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
 }
 
 /// Layer properties that move what's inside a view. Scroll views also move their content through `contentOffset`,
@@ -497,7 +565,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
     id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
     if (transition != nil) {
       [self waitForTransition:transition];
-      if (!GSAIsBeingPresented(self)) {
+      if (!GSAIsBeingPresented(self) && !GSAIsSizeTransition(transition)) {
         return;
       }
     }

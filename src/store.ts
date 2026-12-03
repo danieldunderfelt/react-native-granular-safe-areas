@@ -6,12 +6,19 @@ import {
 } from './device';
 import {
   buildRegions,
+  getBottomBarInset,
+  getSafeAreaFold,
+  getSharedTopBand,
   getSystemControls,
   getTabBarFrame,
   getVerticalBar,
   rectsEqual,
   regionsEqual,
+  safeAreaFoldEqual,
+  sharedTopBandEqual,
   verticalBarBackButtonFrame,
+  type SafeAreaFold,
+  type SharedTopBand,
   type SystemControls,
 } from './geometry';
 import type { HostInstance } from 'react-native';
@@ -49,6 +56,18 @@ export type GranularSafeAreaSnapshot = {
   backButton: BackButtonState | null;
   /** The frame of the currently visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
   tabBarFrame: Rect | null;
+  /**
+   * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up with the system tab bar,
+   * or `null` when unavailable.
+   */
+  bottomBarInset: number | null;
+  /**
+   * Shared top-band geometry when the top safe area only holds a single corner status cluster (e.g. iPhone Duo inner
+   * portrait), or `null` everywhere else.
+   */
+  sharedTopBand: SharedTopBand | null;
+  /** The primary fold or hinge division intersecting the provider, or `null` on non-foldable or un-split displays. */
+  fold: SafeAreaFold | null;
   /** Classified device form factor, posture, and granular safe-area capability. */
   device: SafeAreaDeviceInfo;
   /** `true` while runtime band-avoidance fallback is forced (e.g. after a diagnostic check failure). */
@@ -84,6 +103,9 @@ export class GranularSafeAreaStore {
     systemControls: null,
     backButton: null,
     tabBarFrame: null,
+    bottomBarInset: null,
+    sharedTopBand: null,
+    fold: null,
     device: UNKNOWN_DEVICE,
     fallbackToBands: false,
     version: 0,
@@ -280,14 +302,22 @@ export class GranularSafeAreaStore {
           ]
         : [];
     // Accessories float over the content anywhere, never inside a band, so they're in both lists. When a vertical bar
-    // has no window inset band on its edge (iPhone Duo left Split View), include the back button in `bands` too so
-    // non-granular and scrolling views stay clear of it.
-    const bandBackButtons = backButtonRegions.filter(
-      (region) =>
-        !this.baseBands.some(
-          (band) => band.kind === 'inset' && band.edge === region.edge
-        )
-    );
+    // has no window inset band on its edge (iPhone Duo left Split View), add a full-height column band to `bands` so
+    // non-granular views align with the column while sheets covering the back button still ignore it via `covers`.
+    const bandBackButtons: SafeAreaRegion[] =
+      backButton &&
+      verticalBar &&
+      !this.baseBands.some(
+        (band) => band.kind === 'inset' && band.edge === verticalBar.edge
+      )
+        ? [
+            {
+              kind: 'inset',
+              edge: verticalBar.edge,
+              frame: verticalBar.column,
+            },
+          ]
+        : [];
     const accessories = [...this.accessories.values()];
     const bands =
       bandBackButtons.length + accessories.length > 0
@@ -300,6 +330,9 @@ export class GranularSafeAreaStore {
         : this.baseRegions;
     const device = getDeviceInfo(metrics, { fallbackToBands: fallingBack });
     const tabBarFrame = getTabBarFrame(metrics);
+    const bottomBarInset = getBottomBarInset(metrics);
+    const sharedTopBand = fallingBack ? null : getSharedTopBand(metrics);
+    const fold = getSafeAreaFold(metrics);
 
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
@@ -307,6 +340,16 @@ export class GranularSafeAreaStore {
       JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
     const deviceChanged = !deviceInfoEqual(previous.device, device);
     const tabBarFrameChanged = !rectsEqual(previous.tabBarFrame, tabBarFrame);
+    const bottomBarInsetChanged =
+      previous.bottomBarInset !== bottomBarInset &&
+      (previous.bottomBarInset === null ||
+        bottomBarInset === null ||
+        Math.abs(previous.bottomBarInset - bottomBarInset) >= 0.25);
+    const sharedTopBandChanged = !sharedTopBandEqual(
+      previous.sharedTopBand,
+      sharedTopBand
+    );
+    const foldChanged = !safeAreaFoldEqual(previous.fold, fold);
     const fallbackChanged = previous.fallbackToBands !== fallingBack;
     if (
       !regionsChanged &&
@@ -314,6 +357,9 @@ export class GranularSafeAreaStore {
       !metricsChanged &&
       !deviceChanged &&
       !tabBarFrameChanged &&
+      !bottomBarInsetChanged &&
+      !sharedTopBandChanged &&
+      !foldChanged &&
       !fallbackChanged &&
       backButtonsEqual(previous.backButton, backButton)
     ) {
@@ -334,6 +380,13 @@ export class GranularSafeAreaStore {
         ? previous.backButton
         : backButton,
       tabBarFrame: tabBarFrameChanged ? tabBarFrame : previous.tabBarFrame,
+      bottomBarInset: bottomBarInsetChanged
+        ? bottomBarInset
+        : previous.bottomBarInset,
+      sharedTopBand: sharedTopBandChanged
+        ? sharedTopBand
+        : previous.sharedTopBand,
+      fold: foldChanged ? fold : previous.fold,
       device: deviceChanged ? device : previous.device,
       fallbackToBands: fallingBack,
       version:

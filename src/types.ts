@@ -113,6 +113,18 @@ export type GranularSafeAreaMetrics = {
   idiom?: 'phone' | 'pad';
   /** iOS: the provider's horizontal size class. On an iPad, UIKit puts a tab bar at the top when it's regular. */
   horizontalSizeClass?: 'compact' | 'regular';
+  /**
+   * iOS 27.1+: whether `UIHingeInteraction` reported a hardware hinge on this device. Stays `true` even while folded
+   * closed (including in horizontal-bar mode where `verticalBarEdge` is `null` and `divisions` is empty).
+   */
+  hasHinge?: boolean;
+  /** iOS 27.1+: the hardware hinge's current physical posture from `UIHingeInteraction`, when known. */
+  hingeStatus?: 'closed' | 'partially-open' | 'fully-open';
+  /**
+   * iOS 27.1+: `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` — how far above the bottom edge UIKit
+   * floats a 48 pt bottom bar so it aligns horizontally with the system tab bar. Absent or `0` when unsupported.
+   */
+  bottomBarInset?: number;
   /** Hardware model identifier reported by the native side (e.g. `'iPhone19,4'`, `'Google Pixel 10'`). */
   deviceModel?: string;
   /** OS version reported by the native side (e.g. `'27.2'` on iOS, `'37'` on Android). */

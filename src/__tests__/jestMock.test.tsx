@@ -17,13 +17,17 @@ import {
   SafeAreaAccessory,
   SafeAreaDefaults,
   SafeAreaView,
+  ScrollEdgeBleed,
   SystemBackButton,
+  useBottomBarInset,
   useSafeAreaDevice,
   useSafeAreaDiagnostics,
+  useSafeAreaFold,
   useSafeAreaInsetsFor,
   useSafeAreaStyle,
   useSafeAreaViewInsets,
   useSafeAreaViewStyle,
+  useSharedTopBand,
   useSystemControls,
   useSystemHeaderItems,
   useTabBarEdge,
@@ -557,6 +561,104 @@ describe('useSystemHeaderItems in the Jest mock', () => {
       nextItems!.headerRightItems[0]!.onPress!();
     });
     expect(nextShare).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports maxVerticalItems overflow collapsing in Jest mock', () => {
+    const a = jest.fn();
+    const b = jest.fn();
+    const c = jest.fn();
+    function OverflowScreen() {
+      useSystemHeaderItems({
+        maxVerticalItems: 2,
+        headerRightItems: [
+          { type: 'button', label: 'A', onPress: a },
+          { type: 'button', label: 'B', onPress: b },
+          { type: 'button', label: 'C', onPress: c },
+        ],
+      });
+      return null;
+    }
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    render(<OverflowScreen />);
+    const items = getSystemHeaderItems()!.headerRightItems;
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ type: 'button', label: 'A' });
+    expect(items[1]).toMatchObject({ type: 'menu', label: 'More' });
+    act(() => {
+      items[1]!.menu.items[0].onPress();
+    });
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('new hooks, ScrollEdgeBleed, and provider active prop in Jest mock', () => {
+  it('exposes useBottomBarInset, useSharedTopBand, useSafeAreaFold, ScrollEdgeBleed, and paused providers', () => {
+    const seen = jest.fn();
+    function ExtraProbe() {
+      seen({
+        bottomBarInset: useBottomBarInset(),
+        sharedTopBand: useSharedTopBand(),
+        fold: useSafeAreaFold(),
+      });
+      return null;
+    }
+
+    const portrait = { ...fixtures.iPhoneDuoInnerPortrait, bottomBarInset: 19 };
+    const tree = render(
+      <GranularSafeAreaProvider mock={portrait} active>
+        <ScrollEdgeBleed testID="bleed">
+          <ExtraProbe />
+        </ScrollEdgeBleed>
+      </GranularSafeAreaProvider>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      bottomBarInset: 19,
+      sharedTopBand: { height: 82, left: 0, right: 144 },
+      fold: {
+        frame: { x: 0, y: 455.5, width: 669, height: 40 },
+        orientation: 'horizontal',
+        active: false,
+        placement: 'interior',
+      },
+    });
+    expect(tree.root.findByProps({ testID: 'bleed' })).toBeTruthy();
+
+    // Pausing the provider freezes metrics while inactive, then catches up when active becomes true again.
+    act(() =>
+      tree.update(
+        <GranularSafeAreaProvider
+          mock={fixtures.iPhoneDuoInnerBookFold}
+          active={false}
+        >
+          <ScrollEdgeBleed testID="bleed">
+            <ExtraProbe />
+          </ScrollEdgeBleed>
+        </GranularSafeAreaProvider>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bottomBarInset: 19 })
+    );
+
+    act(() =>
+      tree.update(
+        <GranularSafeAreaProvider mock={fixtures.iPhoneDuoInnerBookFold} active>
+          <ScrollEdgeBleed testID="bleed">
+            <ExtraProbe />
+          </ScrollEdgeBleed>
+        </GranularSafeAreaProvider>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      bottomBarInset: null,
+      sharedTopBand: null,
+      fold: {
+        frame: { x: 455.5, y: 0, width: 40, height: 669 },
+        orientation: 'vertical',
+        active: true,
+        placement: 'interior',
+      },
+    });
   });
 });
 

@@ -29,6 +29,14 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
   NSTimer *_Nullable _watchdog;
   CGSize _lastBoundsSize;
   CGRect _lastFrameInWindow;
+  /// Window trait registration for nested provider views whose own traits can lag or omit `verticalBarEdge` during
+  /// folds or inside split-view inspector columns.
+  __weak UIWindow *_observedWindow;
+  id _Nullable _windowTraitRegistration;
+  /// `UIHingeInteraction` (iOS 27.1+) attached to `_view` to observe authoritative hinge capability and status.
+  id<UIInteraction> _Nullable _hingeInteraction;
+  BOOL _hasHinge;
+  NSString *_Nullable _hingeStatus;
 }
 
 - (instancetype)initWithView:(UIView *)view onChange:(void (^)(NSString *payload))onChange
@@ -48,6 +56,18 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 #endif
       [view registerForTraitChanges:traits withTarget:self action:@selector(refresh)];
     }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+    if (@available(iOS 27.1, *)) {
+      __weak __typeof(self) weakSelf = self;
+      UIHingeInteraction *hinge =
+          [[UIHingeInteraction alloc] initWithUpdateHandler:^(UIHingeInteraction *interaction,
+                                                              UIHingeInteractionUpdate *update) {
+            [weakSelf handleHingeUpdate:update];
+          }];
+      [view addInteraction:hinge];
+      _hingeInteraction = hinge;
+    }
+#endif
     // Anything can have changed while the app was in the background, e.g. a Live Activity started.
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(refresh)
@@ -60,8 +80,82 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 - (void)dealloc
 {
   [NSNotificationCenter.defaultCenter removeObserver:self];
+  [self stopObservingWindowTraits];
+  if (_hingeInteraction != nil) {
+    [_view removeInteraction:_hingeInteraction];
+    _hingeInteraction = nil;
+  }
   [self stopObservingBars];
   [_watchdog invalidate];
+}
+
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+- (void)handleHingeUpdate:(UIHingeInteractionUpdate *)update API_AVAILABLE(ios(27.1))
+{
+  UIView *view = _view;
+  UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
+  if (window == nil) {
+    return;
+  }
+  BOOL hasHinge = _hasHinge || update.hinge != nil;
+  NSString *status = nil;
+  if (update.hinge != nil) {
+    switch (update.hinge.status) {
+      case UIHingeStatusClosed:
+        status = @"closed";
+        break;
+      case UIHingeStatusPartiallyOpen:
+        status = @"partially-open";
+        break;
+      case UIHingeStatusFullyOpen:
+        status = @"fully-open";
+        break;
+      default:
+        status = nil;
+        break;
+    }
+  }
+  BOOL statusChanged = status != _hingeStatus && ![status isEqualToString:_hingeStatus];
+  if (hasHinge == _hasHinge && !statusChanged) {
+    return;
+  }
+  _hasHinge = hasHinge;
+  _hingeStatus = status;
+  GSARecordHingeState(window, _hasHinge, _hingeStatus);
+  [self scheduleUpdate];
+}
+#endif
+
+- (void)observeWindowTraits
+{
+  UIView *view = _view;
+  UIWindow *window = [view isKindOfClass:UIWindow.class] ? nil : view.window;
+  if (window == _observedWindow) {
+    return;
+  }
+  [self stopObservingWindowTraits];
+  _observedWindow = window;
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+  if (@available(iOS 27.1, *)) {
+    if (window != nil) {
+      _windowTraitRegistration =
+          [window registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
+                               withTarget:self
+                                   action:@selector(refresh)];
+    }
+  }
+#endif
+}
+
+- (void)stopObservingWindowTraits
+{
+  if (@available(iOS 17.0, *)) {
+    if (_observedWindow != nil && _windowTraitRegistration != nil) {
+      [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+    }
+  }
+  _observedWindow = nil;
+  _windowTraitRegistration = nil;
 }
 
 #pragma mark - Host callbacks
@@ -69,7 +163,11 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 - (void)viewDidMoveToWindow
 {
   UIView *view = _view;
+  [self observeWindowTraits];
   if (view.window != nil) {
+    if (_hasHinge || _hingeStatus.length > 0) {
+      GSARecordHingeState(view.window, _hasHinge, _hingeStatus);
+    }
     [view setNeedsUpdateConstraints];
     [self refresh];
   } else {
@@ -143,6 +241,7 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
   _barsCache = nil;
   _lastBoundsSize = CGSizeZero;
   _lastFrameInWindow = CGRectZero;
+  [self stopObservingWindowTraits];
   [self stopObservingBars];
   [self setWatchdogRunning:NO];
 }

@@ -31,12 +31,17 @@ describe('getDeviceInfo', () => {
         hasVerticalBar: true,
         verticalBarEdge:
           fixture === fixtures.iPhoneDuoOuterLandscape ? 'left' : 'right',
+        systemColumnEdge:
+          fixture === fixtures.iPhoneDuoOuterLandscape ? 'left' : 'right',
         hasFold: false,
+        hasHinge: true,
         isFoldActive: false,
+        isSplitView: false,
         granularSupported: true,
         model: null,
         systemVersion: null,
         idiom: null,
+        horizontalSizeClass: null,
       });
     }
   });
@@ -125,12 +130,16 @@ describe('getDeviceInfo', () => {
       platform: 'ios',
       hasVerticalBar: false,
       verticalBarEdge: null,
+      systemColumnEdge: null,
       hasFold: false,
+      hasHinge: false,
       isFoldActive: false,
+      isSplitView: false,
       granularSupported: true,
       model: 'iPhone19,2',
       systemVersion: '27.2',
       idiom: 'phone',
+      horizontalSizeClass: null,
     });
 
     expect(
@@ -262,5 +271,70 @@ describe('getDeviceInfo', () => {
     expect(
       deviceInfoEqual(a, getDeviceInfo(parsed, { fallbackToBands: true }))
     ).toBe(false);
+  });
+
+  it('classifies hinge-reported foldables, Split View panes, horizontalSizeClass, and systemColumnEdge', () => {
+    // Closed Duo in horizontal-bar mode (no verticalBarEdge and no divisions, only UIHingeInteraction).
+    expect(
+      getDeviceInfo({
+        ...fixtures.iPhoneDuoOuterPortrait,
+        verticalBarEdge: null,
+        insets: { top: 82, right: 0, bottom: 34, left: 0 },
+        hasHinge: true,
+        hingeStatus: 'closed',
+        horizontalSizeClass: 'compact',
+      })
+    ).toMatchObject({
+      type: 'foldable',
+      posture: 'folded',
+      hasHinge: true,
+      hasFold: false,
+      isFoldActive: false,
+      isSplitView: false,
+      hasVerticalBar: false,
+      systemColumnEdge: null,
+      horizontalSizeClass: 'compact',
+    });
+
+    // Partially-open hinge posture sets half-opened and isFoldActive even before divisions update.
+    expect(
+      getDeviceInfo({
+        ...fixtures.iPhoneDuoInnerLandscape,
+        hasHinge: true,
+        hingeStatus: 'partially-open',
+      })
+    ).toMatchObject({
+      type: 'foldable',
+      posture: 'half-opened',
+      hasHinge: true,
+      isFoldActive: true,
+      systemColumnEdge: 'right',
+      hasVerticalBar: false,
+      verticalBarEdge: null,
+    });
+
+    // Split View panes report isSplitView: true while full-screen inner modes report false.
+    expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitLeft)).toMatchObject({
+      isSplitView: true,
+      horizontalSizeClass: 'compact',
+      systemColumnEdge: 'left',
+      hasHinge: true,
+    });
+    expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitRight)).toMatchObject({
+      isSplitView: true,
+      horizontalSizeClass: 'compact',
+      systemColumnEdge: 'right',
+      hasHinge: true,
+    });
+    expect(getDeviceInfo(fixtures.iPhoneDuoInnerLandscape)).toMatchObject({
+      isSplitView: false,
+      systemColumnEdge: 'right',
+      hasVerticalBar: false,
+    });
+    expect(getDeviceInfo(fixtures.iPhoneDuoInnerPortrait)).toMatchObject({
+      isSplitView: false,
+      systemColumnEdge: null,
+      hasHinge: true,
+    });
   });
 });

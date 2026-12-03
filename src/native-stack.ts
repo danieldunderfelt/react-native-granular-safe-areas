@@ -11,6 +11,7 @@ import type {
 import {
   useSystemHeaderItemsFor,
   type HeaderNavigation,
+  type OverflowMenuOptions,
   type SystemHeaderItemsOptions,
   type SystemHeaderItemsResult,
 } from './systemHeader';
@@ -23,7 +24,7 @@ export type UseSystemHeaderItemsOptions = SystemHeaderItemsOptions<
   navigation?: HeaderNavigation;
 };
 
-export type { SystemHeaderItemsResult };
+export type { OverflowMenuOptions, SystemHeaderItemsResult };
 
 /**
  * Header buttons drawn by the system, for screens with a header of their own (`headerShown: false`).

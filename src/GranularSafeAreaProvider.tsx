@@ -60,6 +60,12 @@ export type GranularSafeAreaProviderProps = ViewProps & {
    * comparing. Defaults to `true`.
    */
   granular?: boolean;
+  /**
+   * When `false`, pauses incoming native metric updates (keeping the last active metrics) so hidden screens or
+   * background tabs don't recompute layouts from detached or obscured view hierarchies. When `active` becomes `true`
+   * again, refreshes metrics from the native view. Defaults to `true`.
+   */
+  active?: boolean;
   /** Draw the regions over the app, to see what views avoid. */
   debug?: boolean;
 };
@@ -87,12 +93,16 @@ export function GranularSafeAreaProvider({
   children,
   mock,
   granular = true,
+  active = true,
   debug = false,
   style,
   onLayout,
   ...rest
 }: GranularSafeAreaProviderProps) {
   const providerRef = useRef<HostInstance | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const wasActiveRef = useRef(active);
   const [store] = useState(
     () =>
       new GranularSafeAreaStore(
@@ -117,10 +127,22 @@ export function GranularSafeAreaProvider({
   }, []);
   useLayoutEffect(measureSelf, [measureSelf]);
 
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
+  useLayoutEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = active;
+    if (active && !wasActive) {
       measureSelf();
       store.invalidateLayout();
+      refreshNativeProvider(providerRef.current);
+    }
+  }, [active, measureSelf, store]);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      if (activeRef.current) {
+        measureSelf();
+        store.invalidateLayout();
+      }
       onLayout?.(event);
     },
     [measureSelf, store, onLayout]
@@ -128,6 +150,7 @@ export function GranularSafeAreaProvider({
 
   const handleMetricsChange = useCallback(
     (event: NativeSyntheticEvent<MetricsChangeEvent>) => {
+      if (!activeRef.current) return;
       const next = parseMetrics(event.nativeEvent.payload);
       if (next) setNativeMetrics(next);
     },

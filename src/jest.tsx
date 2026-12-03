@@ -67,6 +67,8 @@ import {
   safeAreaViewInsets,
   ZERO_INSETS,
   type GranularPlacement,
+  type SafeAreaFold,
+  type SharedTopBand,
   type SystemControls,
 } from './geometry';
 import type { SafeAreaInsetsForOptions } from './hooks';
@@ -82,8 +84,15 @@ import type {
   UseSafeAreaStyleOptions,
   UseSafeAreaViewStyleOptions,
 } from './SafeAreaView';
+import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { flattenStyle, layoutAdjustment, offsetStyle, ownEdges } from './style';
+import {
+  collapseVerticalHeaderItems,
+  isSpacingHeaderItem,
+  verticalHeaderSlotBudget,
+  type OverflowMenuOptions,
+} from './headerOverflow';
 import type {
   SystemBackButtonProps,
   UseSystemBackButtonOptions,
@@ -437,8 +446,27 @@ export function useTabBarFrame(): Rect | null {
   return useSnapshot().tabBarFrame;
 }
 
+export function useBottomBarInset(): number | null {
+  return useSnapshot().bottomBarInset;
+}
+
+export function useSharedTopBand(): SharedTopBand | null {
+  return useSnapshot().sharedTopBand;
+}
+
+export function useSafeAreaFold(): SafeAreaFold | null {
+  return useSnapshot().fold;
+}
+
 export function useSafeAreaDevice(): SafeAreaDeviceInfo {
   return useSnapshot().device;
+}
+
+export function ScrollEdgeBleed({
+  enabled: _enabled,
+  ...props
+}: ScrollEdgeBleedProps) {
+  return <View {...props} />;
 }
 
 export function useSafeAreaDiagnostics(
@@ -551,10 +579,12 @@ export function GranularSafeAreaProvider({
   children,
   mock,
   granular = true,
+  active = true,
 }: {
   children?: ReactNode;
   mock?: GranularSafeAreaMetrics | null;
   granular?: boolean;
+  active?: boolean;
 }) {
   const outer = useStore();
   const inherited = useSyncExternalStore(
@@ -562,15 +592,16 @@ export function GranularSafeAreaProvider({
     () => outer.getSnapshot().metrics
   );
   const metrics = mock ?? inherited;
-  // Created with the metrics, so the first render is already right; changes are published as they come.
+  // Created with the metrics, so the first render is already right; changes are published as they come while active.
   const [store] = useState(() => {
     const created = createStore(null);
     publish(created, metrics, granular);
     return created;
   });
   useLayoutEffect(() => {
+    if (!active) return;
     publish(store, metrics, granular);
-  }, [store, metrics, granular]);
+  }, [store, metrics, granular, active]);
   return (
     <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
   );
@@ -596,6 +627,8 @@ type MockHeaderOptions = {
   headerRightItems?: readonly unknown[];
   headerLeftItems?: readonly unknown[];
   headerBackVisible?: boolean;
+  maxVerticalItems?: number | 'auto';
+  overflowMenu?: OverflowMenuOptions;
   enabled?: boolean;
 };
 
@@ -706,14 +739,39 @@ export function getSystemHeaderItems<
     const entry = headerEntries[i]!;
     if (!isHeaderEntryActive(entry)) continue;
     const { options } = entry;
+    const headerBackVisible = options.headerBackVisible ?? true;
+    const { metrics } = entry.store.getSnapshot();
+    const budget =
+      typeof options.maxVerticalItems === 'number'
+        ? Math.max(1, Math.floor(options.maxVerticalItems))
+        : options.maxVerticalItems === 'auto' && metrics
+          ? verticalHeaderSlotBudget(metrics, headerBackVisible)
+          : null;
+    const leftCollapsed =
+      collapseVerticalHeaderItems(
+        options.headerLeftItems,
+        budget,
+        options.overflowMenu
+      ) ?? [];
+    const leftUsed = leftCollapsed.filter(
+      (item) => !isSpacingHeaderItem(item)
+    ).length;
+    const rightBudget =
+      budget != null && leftUsed > 0 ? Math.max(1, budget - leftUsed) : budget;
+    const rightCollapsed =
+      collapseVerticalHeaderItems(
+        options.headerRightItems,
+        rightBudget,
+        options.overflowMenu
+      ) ?? [];
     return {
-      headerRightItems: (options.headerRightItems ?? []).map((item) =>
+      headerRightItems: rightCollapsed.map((item) =>
         wrapHeaderItem(item as Item)
       ),
-      headerLeftItems: (options.headerLeftItems ?? []).map((item) =>
+      headerLeftItems: leftCollapsed.map((item) =>
         wrapHeaderItem(item as Item)
       ),
-      headerBackVisible: options.headerBackVisible ?? true,
+      headerBackVisible,
     };
   }
   return null;
@@ -735,15 +793,19 @@ export {
   type DiagnosticCheck,
   type DiagnosticCheckStatus,
   type DiagnosticsCheckResult,
+  type OverflowMenuOptions,
   type SafeAreaAccessoryProps,
   type SafeAreaDefaultsOptions,
   type SafeAreaDeviceInfo,
   type SafeAreaDevicePosture,
   type SafeAreaDeviceType,
   type SafeAreaDiagnosticReport,
+  type SafeAreaFold,
   type SafeAreaStyle,
   type SafeAreaUnavailableReason,
   type SafeAreaViewProps,
+  type ScrollEdgeBleedProps,
+  type SharedTopBand,
   type UseSafeAreaDiagnosticsOptions,
   type UseSafeAreaDiagnosticsResult,
   type UseSafeAreaStyleOptions,

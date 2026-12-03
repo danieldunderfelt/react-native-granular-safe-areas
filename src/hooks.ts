@@ -15,6 +15,8 @@ import {
   safeAreaViewInsets,
   ZERO_INSETS,
   type GranularPlacement,
+  type SafeAreaFold,
+  type SharedTopBand,
   type SystemControls,
 } from './geometry';
 import { getDefaultStore } from './defaultStore';
@@ -99,6 +101,42 @@ export function useTabBarFrame(): Rect | null {
     store.subscribe,
     () => store.getSnapshot().tabBarFrame
   );
+}
+
+/**
+ * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up horizontally with the
+ * system tab bar (`edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom`), or `null` when unavailable.
+ * Re-renders only when the value changes.
+ */
+export function useBottomBarInset(): number | null {
+  const store = useGranularSafeAreaStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().bottomBarInset
+  );
+}
+
+/**
+ * When the top safe-area band only holds a single corner status cluster (as on the iPhone Duo inner display in
+ * portrait, or folded in horizontal-bar mode), returns `{ height, left, right }` describing where a custom top bar can
+ * share that band alongside the status cluster. `null` everywhere else (regular iPhones, iPads, vertical-bar modes).
+ * Re-renders only when the shared top band changes.
+ */
+export function useSharedTopBand(): SharedTopBand | null {
+  const store = useGranularSafeAreaStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().sharedTopBand
+  );
+}
+
+/**
+ * The primary display fold or hinge dividing or bordering the nearest provider (`frame`, `orientation`, `active`,
+ * `placement`), or `null` on non-foldable or un-split displays. Re-renders only when the fold state changes.
+ */
+export function useSafeAreaFold(): SafeAreaFold | null {
+  const store = useGranularSafeAreaStore();
+  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().fold);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { fixtures } from '../fixtures';
-import { buildRegions } from '../geometry';
+import { buildRegions, safeAreaViewInsets } from '../geometry';
 import { GranularSafeAreaStore, type BackButtonRegistration } from '../store';
 
 const duo = fixtures.iPhoneDuoOuterPortraitWithTabBar;
@@ -182,7 +182,7 @@ describe('GranularSafeAreaStore', () => {
       expect(store.getSnapshot().backButton?.frame.y).toBe(290);
     });
 
-    it('includes the back button region in bands too on left Split View where there is no left inset band', () => {
+    it('adds a full-height left column band in bands on left Split View when back button is active, while sheets still ignore it', () => {
       const { store } = makeStore();
       const leftSplit = fixtures.iPhoneDuoInnerSplitLeft;
       store.publish(buildRegions(leftSplit), leftSplit);
@@ -202,14 +202,61 @@ describe('GranularSafeAreaStore', () => {
         width: 48,
         height: 48,
       });
-      const expectedRegion = {
+      expect(snapshot.regions).toContainEqual({
         kind: 'controls',
         edge: 'left',
         frame: { x: 0, y: 24, width: 84, height: 48 },
         owner: store.backButtonOwnerId,
-      };
-      expect(snapshot.regions).toContainEqual(expectedRegion);
-      expect(snapshot.bands).toContainEqual(expectedRegion);
+      });
+      expect(snapshot.bands).toContainEqual({
+        kind: 'inset',
+        edge: 'left',
+        frame: { x: 0, y: 0, width: 84, height: 669 },
+      });
+
+      // Non-granular views anywhere in the screen align to the 84 pt column, while a sheet above the back button gets 0.
+      const splitBounds = { width: leftSplit.width, height: leftSplit.height };
+      expect(
+        safeAreaViewInsets(
+          { x: 0, y: 200, width: 469, height: 100 },
+          {
+            regions: snapshot.regions,
+            bands: snapshot.bands,
+            bounds: splitBounds,
+            edges: ['left'],
+          }
+        ).left
+      ).toBe(84);
+      expect(
+        safeAreaViewInsets(
+          { x: 0, y: 200, width: 469, height: 100 },
+          {
+            regions: snapshot.regions,
+            bands: snapshot.bands,
+            bounds: splitBounds,
+            edges: ['left'],
+            covers: () => false,
+          }
+        ).left
+      ).toBe(0);
+    });
+  });
+
+  it('publishes bottomBarInset, sharedTopBand, and fold snapshots', () => {
+    const { store } = makeStore();
+    const portrait = { ...fixtures.iPhoneDuoInnerPortrait, bottomBarInset: 20 };
+    store.publish(buildRegions(portrait), portrait);
+    expect(store.getSnapshot().bottomBarInset).toBe(20);
+    expect(store.getSnapshot().sharedTopBand).toEqual({
+      height: 82,
+      left: 0,
+      right: 144,
+    });
+    expect(store.getSnapshot().fold).toEqual({
+      frame: { x: 0, y: 455.5, width: 669, height: 40 },
+      orientation: 'horizontal',
+      active: false,
+      placement: 'interior',
     });
   });
 

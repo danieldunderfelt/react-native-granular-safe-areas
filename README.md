@@ -410,10 +410,29 @@ or floating tab platter) in provider/window coordinates, or `null` when none is 
 floating UI or bottom padding directly against a bottom tab bar (`height - frame.y`) instead of hardcoding portrait
 heights.
 
+`useBottomBarInset()` returns UIKit's `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` on iOS 27.1+ (or
+`null` elsewhere) — how far above the bottom edge UIKit floats a 48 pt bottom bar so a custom composer or action bar
+aligns horizontally with the system tab bar.
+
+`useSharedTopBand()` returns `{ height, left, right }` when the top safe-area band only holds a single corner status
+cluster (such as the iPhone Duo inner display in portrait, or folded in horizontal-bar mode), or `null` everywhere else.
+In granular mode, a short header level with that corner status cluster automatically moves sideways past the cluster
+instead of losing the full 82 pt top band, while taller views stay below it.
+
+`useSafeAreaFold()` returns `{ frame, orientation, active, placement }` for the primary display fold or hinge dividing
+or bordering the provider (e.g. `'interior'` for full-screen book/tabletop folds, or `'left'`/`'right'` in Split View),
+or `null` when none is present. When `'fold'` is included in `avoid`, views evaluate folds against the remaining usable
+box after subtracting side/vertical bands and move along the fold's perpendicular axis into the wider half.
+
+`ScrollEdgeBleed` wraps a `ScrollView` / `FlatList` inside a column padded away from the iPhone Duo's vertical bar. On
+iOS 27.1+, it widens the underlying `UIScrollView` under the vertical bar while keeping its content inside the safe
+area, so UIKit's scroll-edge blur and scroll indicator extend cleanly under the glass bar (matching Apple's system
+apps). No-op on other devices and platforms.
+
 `useSafeAreaDevice()` exposes the classified device type (`'phone'`, `'tablet'`, `'foldable'`, `'desktop'`, `'web'`,
-or `'unknown'`), posture (`'standard'`, `'folded'`, `'unfolded'`, `'half-opened'`, `'windowed'`), `hasVerticalBar` and
-`verticalBarEdge`, native hardware/OS identifiers (`model`, `systemVersion`), and `granularSupported`. It only
-re-renders when those values change:
+or `'unknown'`), posture (`'standard'`, `'folded'`, `'unfolded'`, `'half-opened'`, `'windowed'`), `hasVerticalBar`,
+`verticalBarEdge`, `systemColumnEdge`, `hasHinge`, `isSplitView`, `horizontalSizeClass`, native hardware/OS identifiers
+(`model`, `systemVersion`), and `granularSupported`. It only re-renders when those values change:
 
 ```tsx
 const { hasVerticalBar, verticalBarEdge } = useSafeAreaDevice();
@@ -554,6 +573,8 @@ shows changes, and handlers always call the latest code. The back button pops th
 | --- | --- | --- |
 | `headerRightItems`, `headerLeftItems` | | The items, as for `unstable_headerRightItems` and `unstable_headerLeftItems` |
 | `headerBackVisible` | `true` | Show UIKit's back button where there's a screen to go back to |
+| `maxVerticalItems` | | Cap interactive items before collapsing extras into an overflow menu; `'auto'` computes the stable column capacity from the column height, status cluster, back button, and vertical tab bar |
+| `overflowMenu` | `{ label: 'More', icon: ellipsis }` | Customizes the overflow menu button created by `maxVerticalItems` |
 | `fallback` | `{ headerShown: false }` | The screen's header options where the system has no place for its controls |
 | `enabled` | `true` | `false` always uses `fallback` |
 | `navigation` | the screen's | The navigation object to set the options on |

@@ -4,6 +4,7 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { metricsFromInsets, ZERO_INSETS } from './geometry';
 import type { NativeProps as AnchorProps } from './specs/GranularSafeAreaAnchorNativeComponent';
 import type NativeView from './specs/GranularSafeAreaViewNativeComponent';
+import type { NativeProps as ScrollEdgeBleedProps } from './specs/GranularScrollEdgeBleedNativeComponent';
 import type { EdgeInsets, GranularSafeAreaMetrics, ScrollAxes } from './types';
 import type { NativeProps } from './specs/GranularSafeAreaProviderViewNativeComponent';
 
@@ -40,6 +41,14 @@ export { BackButtonStandIn } from './BackButtonStandIn';
 
 /** No native view yet: `SafeAreaView` measures itself from JS. */
 export const NativeSafeAreaView: typeof NativeView | null = null;
+
+/** iOS-only vertical-bar scroll-edge bleed; plain `<View>` on web and other platforms. */
+export function NativeScrollEdgeBleedView({
+  enabled: _enabled,
+  ...props
+}: ScrollEdgeBleedProps) {
+  return <View {...props} />;
+}
 
 /** Whether {@link subscribeToScroll} reports anything: on the web, not on other platforms without a native side. */
 export const canTrackScrollFromJS = Platform.OS === 'web';

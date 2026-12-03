@@ -20,9 +20,12 @@ export {
 
 // Insets for a position you describe, the regions themselves, device detection, and the strip the system puts its controls in.
 export {
+  useBottomBarInset,
   useSafeAreaDevice,
+  useSafeAreaFold,
   useSafeAreaInsetsFor,
   useSafeAreaRegions,
+  useSharedTopBand,
   useSystemControls,
   useTabBarEdge,
   useTabBarFrame,
@@ -33,6 +36,9 @@ export type {
   SafeAreaDevicePosture,
   SafeAreaDeviceType,
 } from './device';
+
+// Widens a scroll view under the iPhone Duo's vertical bar so scroll-edge blurs and indicators reach the screen edge.
+export { ScrollEdgeBleed, type ScrollEdgeBleedProps } from './ScrollEdgeBleed';
 
 // The system back button, for screens with a custom header.
 export {
@@ -70,7 +76,12 @@ export {
   type UseSafeAreaDiagnosticsResult,
 } from './diagnostics';
 
-export type { GranularPlacement, SystemControls } from './geometry';
+export type {
+  GranularPlacement,
+  SafeAreaFold,
+  SharedTopBand,
+  SystemControls,
+} from './geometry';
 export type {
   EdgeMode,
   EdgeRecord,

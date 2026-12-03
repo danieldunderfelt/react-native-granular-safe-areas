@@ -1,7 +1,19 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { getVerticalBar } from './geometry';
+import {
+  collapseVerticalHeaderItems,
+  isSpacingHeaderItem,
+  verticalHeaderSlotBudget,
+  type OverflowMenuOptions,
+} from './headerOverflow';
 import { useGranularSafeAreaStore } from './hooks';
+
+export {
+  collapseVerticalHeaderItems,
+  verticalHeaderSlotBudget,
+  type OverflowMenuOptions,
+};
 
 /** What the hook needs from a navigation object: React Navigation's and Expo Router's both have it. */
 export type HeaderNavigation = { setOptions(options: object): void };
@@ -19,6 +31,15 @@ export type SystemHeaderItemsOptions<Item, Options> = {
    * React Navigation's `usePreventRemove` to intercept it.
    */
   headerBackVisible?: boolean;
+  /**
+   * Maximum number of interactive items to show in the vertical bar before collapsing excess items into an overflow
+   * menu (an ellipsis `UIMenu` button). Pass a positive integer for a fixed cap, or `'auto'` to compute the stable
+   * vertical-bar slot capacity from the column height, status cluster, back button, and vertical tab bar so items never
+   * collide with the tab bar in compact orientations. Omit to pass all items through unchanged.
+   */
+  maxVerticalItems?: number | 'auto';
+  /** Customizes the overflow menu button created when `maxVerticalItems` collapses excess items. */
+  overflowMenu?: OverflowMenuOptions;
   /**
    * The screen's header options where the system has no place for its controls (everywhere except the iPhone Duo
    * closed, or open in landscape). Defaults to `{ headerShown: false }`: your own header.
@@ -100,21 +121,56 @@ export function useSystemHeaderItemsFor<Item, Options>(
     headerRightItems,
     headerLeftItems,
     headerBackVisible = true,
+    maxVerticalItems,
+    overflowMenu,
     fallback,
     enabled = true,
   }: SystemHeaderItemsOptions<Item, Options>
 ): SystemHeaderItemsResult {
+  const store = useGranularSafeAreaStore();
   const hasVerticalBar = useHasVerticalBar();
   const shown = enabled && hasVerticalBar;
+  const autoBudget = useSyncExternalStore(store.subscribe, () => {
+    if (maxVerticalItems !== 'auto') return null;
+    const { metrics, fallbackToBands } = store.getSnapshot();
+    if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return null;
+    return verticalHeaderSlotBudget(metrics, headerBackVisible);
+  });
+
+  const budget =
+    typeof maxVerticalItems === 'number'
+      ? Math.max(1, Math.floor(maxVerticalItems))
+      : maxVerticalItems === 'auto'
+        ? autoBudget
+        : null;
+  const effectiveLeftItems = shown
+    ? collapseVerticalHeaderItems(headerLeftItems, budget, overflowMenu)
+    : headerLeftItems;
+  const leftUsed = effectiveLeftItems
+    ? effectiveLeftItems.filter((item) => !isSpacingHeaderItem(item)).length
+    : 0;
+  const rightBudget =
+    budget != null && leftUsed > 0 ? Math.max(1, budget - leftUsed) : budget;
+  const effectiveRightItems = shown
+    ? collapseVerticalHeaderItems(headerRightItems, rightBudget, overflowMenu)
+    : headerRightItems;
 
   // The latest items and fallback, for handlers called after they were set. The header is only set again when what
   // it shows changes, so inline items and handlers don't set it on every render.
-  const latest = useRef({ headerRightItems, headerLeftItems, fallback });
-  useLayoutEffect(() => {
-    latest.current = { headerRightItems, headerLeftItems, fallback };
+  const latest = useRef({
+    headerRightItems: effectiveRightItems,
+    headerLeftItems: effectiveLeftItems,
+    fallback,
   });
-  const rightKey = shapeKey(headerRightItems);
-  const leftKey = shapeKey(headerLeftItems);
+  useLayoutEffect(() => {
+    latest.current = {
+      headerRightItems: effectiveRightItems,
+      headerLeftItems: effectiveLeftItems,
+      fallback,
+    };
+  });
+  const rightKey = shapeKey(effectiveRightItems);
+  const leftKey = shapeKey(effectiveLeftItems);
   const fallbackKey = shapeKey(fallback);
 
   // Whether the screen has the native header now, so it can be taken off when the hook goes away.

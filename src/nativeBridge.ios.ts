@@ -11,6 +11,9 @@ import ProviderView, {
   type NativeProps as ProviderProps,
 } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import NativeView from './specs/GranularSafeAreaViewNativeComponent';
+import ScrollEdgeBleedView, {
+  type NativeProps as ScrollEdgeBleedProps,
+} from './specs/GranularScrollEdgeBleedNativeComponent';
 import NativeGranularSafeAreas from './specs/NativeGranularSafeAreas';
 import type { GranularSafeAreaMetrics, ScrollAxes } from './types';
 
@@ -33,6 +36,13 @@ function FallbackAnchorView({
   return createElement(View, props);
 }
 
+function FallbackScrollEdgeBleedView({
+  enabled: _enabled,
+  ...props
+}: ScrollEdgeBleedProps) {
+  return createElement(View, props);
+}
+
 export const NativeProviderView = isNativeModuleAvailable
   ? ProviderView
   : FallbackProviderView;
@@ -42,6 +52,10 @@ export const AnchorView = isNativeModuleAvailable
 /** Measures itself natively, and follows its own position when it's dynamic. */
 export const NativeSafeAreaView: typeof NativeView | null =
   isNativeModuleAvailable ? NativeView : null;
+/** Widens a child `UIScrollView` under the iPhone Duo's vertical bar while keeping its content inside the safe area. */
+export const NativeScrollEdgeBleedView = isNativeModuleAvailable
+  ? ScrollEdgeBleedView
+  : FallbackScrollEdgeBleedView;
 
 /** The system back button is drawn natively, by its anchor, in its own screen. */
 export const nativeHostsBackButton = isNativeModuleAvailable;

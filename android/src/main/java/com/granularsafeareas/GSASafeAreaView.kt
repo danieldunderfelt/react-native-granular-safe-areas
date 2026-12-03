@@ -417,8 +417,12 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
 
   /**
    * How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps, as left,
-   * top, right, bottom. `computeElementInsets` in geometry.ts. Regions hugging an `ignored` edge (a scrolling edge) are
-   * skipped.
+   * top, right, bottom. `computeElementInsets` in geometry.ts and `GSAInsetsForElement` in GSASafeAreaView.mm. Regions
+   * hugging an `ignored` edge (a scrolling edge) are skipped.
+   *
+   * Evaluated in two passes: edge-hugging and corner regions first, then floating/fold regions (`edge == 0`) against
+   * the remaining inner box so a fold chooses the wider usable half after subtracting side/vertical insets and
+   * respects fold axis constraints (`side == 1`: vertical axis only, `side == 2`: horizontal axis only).
    */
   private fun insetsFor(element: RectF, visible: RectF, list: List<Region>, ignored: Int): RectF {
     val out = RectF()
@@ -426,8 +430,14 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     val el = RectF(element)
     if (!el.intersect(visible)) return out
     val need = FloatArray(4)
+    var hasFloating = false
     for (region in list) {
-      if (!region.covers || (region.edge != 0 && ignored and (1 shl (region.edge - 1)) != 0)) continue
+      if (!region.covers) continue
+      if (region.edge == 0) {
+        hasFloating = true
+        continue
+      }
+      if (ignored and (1 shl (region.edge - 1)) != 0) continue
       val f = region.frame
       if (!(el.left < f.right && f.left < el.right && el.top < f.bottom && f.top < el.bottom)) continue
       // Top, right, bottom, left.
@@ -435,27 +445,65 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       need[1] = el.right - f.left
       need[2] = el.bottom - f.top
       need[3] = f.right - el.left
-      var best = -1
-      if (region.side != 0 && region.edge != 0) {
-        // A corner region: away from its edge, unless that takes more than half of the view; then away from its side.
-        val e = region.edge - 1
-        val side = region.side - 1
-        val size = if (e == 0 || e == 2) el.height() else el.width()
-        val edgeAllowed = edges and (1 shl e) != 0
-        // A scrolling edge isn't a way out: the scroll view's content inset handles it.
-        val sideAllowed = edges and (1 shl side) != 0 && ignored and (1 shl side) == 0
-        best =
+      val e = region.edge - 1
+      val edgeAllowed = edges and (1 shl e) != 0
+      val best =
+          if (region.side != 0) {
+            // A corner region: away from its edge, unless that takes more than half of the view; then away from its side.
+            val side = region.side - 1
+            val size = if (e == 0 || e == 2) el.height() else el.width()
+            // A scrolling edge isn't a way out: the scroll view's content inset handles it.
+            val sideAllowed = edges and (1 shl side) != 0 && ignored and (1 shl side) == 0
             when {
               edgeAllowed && need[e] <= size / 2 -> e
               sideAllowed -> side
               edgeAllowed -> e
               else -> -1
             }
-      } else {
-        for (i in 0 until 4) {
-          if ((region.edge != 0 && region.edge != i + 1) || edges and (1 shl i) == 0) continue
-          if (best < 0 || need[i] < need[best]) best = i
-        }
+          } else if (edgeAllowed) {
+            e
+          } else {
+            -1
+          }
+      when (best) {
+        0 -> out.top = max(out.top, need[0])
+        1 -> out.right = max(out.right, need[1])
+        2 -> out.bottom = max(out.bottom, need[2])
+        3 -> out.left = max(out.left, need[3])
+      }
+    }
+    if (!hasFloating) return out
+    val innerNeed = FloatArray(4)
+    for (region in list) {
+      if (!region.covers || region.edge != 0) continue
+      val ix = el.left + out.left
+      val iy = el.top + out.top
+      val imaxX = el.right - out.right
+      val imaxY = el.bottom - out.bottom
+      if (imaxX <= ix || imaxY <= iy) break
+      val f = region.frame
+      if (!(ix < f.right && f.left < imaxX && iy < f.bottom && f.top < imaxY)) continue
+      need[0] = f.bottom - el.top
+      need[1] = el.right - f.left
+      need[2] = el.bottom - f.top
+      need[3] = f.right - el.left
+      innerNeed[0] = f.bottom - iy
+      innerNeed[1] = imaxX - f.left
+      innerNeed[2] = imaxY - f.top
+      innerNeed[3] = f.right - ix
+      // `side == 1`: vertical axis only (horizontal fold); `side == 2`: horizontal axis only (vertical fold);
+      // `side == 0`: any edge.
+      val allowedAxis =
+          when (region.side) {
+            1 -> TOP or BOTTOM
+            2 -> LEFT or RIGHT
+            else -> TOP or RIGHT or BOTTOM or LEFT
+          }
+      val candidateBits = edges and allowedAxis and ignored.inv()
+      var best = -1
+      for (i in 0 until 4) {
+        if (candidateBits and (1 shl i) == 0) continue
+        if (best < 0 || innerNeed[i] < innerNeed[best]) best = i
       }
       when (best) {
         0 -> out.top = max(out.top, need[0])

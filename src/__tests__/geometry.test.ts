@@ -3,8 +3,12 @@ import {
   activeEdges,
   buildRegions,
   computeElementInsets,
+  DEFAULT_AVOID,
   edgeMask,
   edgeModes,
+  getBottomBarInset,
+  getSafeAreaFold,
+  getSharedTopBand,
   getSystemControls,
   getTabBarEdge,
   getTabBarFrame,
@@ -1585,14 +1589,39 @@ describe('iPhone Duo inner display Split View', () => {
         frame: { x: 0, y: 483, width: 84, height: 162 },
       },
     ]);
-    // Same in band mode (`granular: false`), so scrolling lists clear the left vertical tab bar.
+    // In band mode (`granular: false`), emit a full-height left column band so non-granular top/middle views align
+    // with the column, while sheets over the tabs still ignore it via `covers`.
     const tabBands = buildRegions(leftWithTabs, { granular: false });
-    expect(tabBands).toEqual(tabRegions);
+    expect(tabBands).toEqual([
+      {
+        kind: 'inset',
+        edge: 'bottom',
+        frame: { x: 0, y: 635, width: 469, height: 34 },
+      },
+      {
+        kind: 'inset',
+        edge: 'left',
+        frame: { x: 0, y: 0, width: 84, height: 669 },
+      },
+    ]);
 
     const splitBounds = {
       width: leftWithTabs.width,
       height: leftWithTabs.height,
     };
+    // Non-granular top header aligns with the left vertical column (`left: 84`), matching system apps in Split View.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 469, height: 60 },
+        {
+          regions: tabRegions,
+          bands: tabBands,
+          bounds: splitBounds,
+          granular: false,
+          edges: ['top', 'left', 'right'],
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 84 });
     // Floating bottom bar clears the home indicator (bottom: 34) and moves right past the left tab bar (left: 84).
     expect(
       safeAreaViewInsets(
@@ -1773,5 +1802,278 @@ describe('iPhone Duo inner display Split View', () => {
       hasBars: true,
       free: [{ x: 385, y: 124, width: 84, height: 359 }],
     });
+  });
+});
+
+describe('top-band corner status refinement and getSharedTopBand', () => {
+  it('refines the iPhone Duo inner portrait top-right status cluster in granular mode', () => {
+    const portrait = fixtures.iPhoneDuoInnerPortrait;
+    const regions = buildRegions(portrait);
+    const bands = buildRegions(portrait, { granular: false });
+
+    expect(regions).toEqual([
+      {
+        kind: 'status',
+        edge: 'top',
+        side: 'right',
+        frame: { x: 525, y: 0, width: 144, height: 82 },
+      },
+      {
+        kind: 'inset',
+        edge: 'bottom',
+        frame: { x: 0, y: 917, width: 669, height: 34 },
+      },
+    ]);
+    // Band mode keeps the whole top band.
+    expect(bands[0]).toEqual({
+      kind: 'inset',
+      edge: 'top',
+      frame: { x: 0, y: 0, width: 669, height: 82 },
+    });
+    expect(getSharedTopBand(portrait)).toEqual({
+      height: 82,
+      left: 0,
+      right: 144,
+    });
+
+    const pBounds = { width: portrait.width, height: portrait.height };
+    // Short granular header level with the status cluster moves horizontally past it (top: 0, right: 144).
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 56 },
+        { regions, bands, bounds: pBounds, granular: true }
+      )
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    // Tall granular view (whole screen) still moves down below the 82 pt top cluster.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 951 },
+        { regions, bands, bounds: pBounds, granular: true }
+      )
+    ).toEqual({ top: 82, right: 0, bottom: 34, left: 0 });
+    // Non-granular header keeps standard top: 82.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 56 },
+        { regions, bands, bounds: pBounds, granular: false }
+      )
+    ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
+  });
+
+  it('refines folded Duo horizontal-bar mode (ignoring nested camera occlusion) and left-corner clusters', () => {
+    const foldedHorizontalBars: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterPortrait,
+      insets: { top: 82, right: 0, bottom: 34, left: 0 },
+      verticalBarEdge: null,
+      barRegionInsets: null,
+      occlusions: [
+        { x: 400, y: 29, width: 37, height: 37, active: true },
+        { x: 266, y: 0, width: 200, height: 82, active: true },
+      ],
+    };
+    expect(getSharedTopBand(foldedHorizontalBars)).toEqual({
+      height: 82,
+      left: 0,
+      right: 200,
+    });
+    expect(buildRegions(foldedHorizontalBars)[0]).toEqual({
+      kind: 'status',
+      edge: 'top',
+      side: 'right',
+      frame: { x: 266, y: 0, width: 200, height: 82 },
+    });
+
+    const leftCluster: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoInnerPortrait,
+      occlusions: [{ x: 0, y: 0, width: 144, height: 82, active: true }],
+    };
+    expect(getSharedTopBand(leftCluster)).toEqual({
+      height: 82,
+      left: 144,
+      right: 0,
+    });
+    expect(buildRegions(leftCluster)[0]).toEqual({
+      kind: 'status',
+      edge: 'top',
+      side: 'left',
+      frame: { x: 0, y: 0, width: 144, height: 82 },
+    });
+  });
+
+  it('returns null on regular iPhones, iPads, vertical-bar Duo modes, and when another top occlusion sits outside the corner', () => {
+    expect(getSharedTopBand(null)).toBeNull();
+    expect(getSharedTopBand(fixtures.iPhone18ProPortrait)).toBeNull();
+    expect(getSharedTopBand(fixtures.iPadProFullScreen)).toBeNull();
+    expect(getSharedTopBand(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
+    expect(getSharedTopBand(fixtures.iPhoneDuoInnerLandscape)).toBeNull();
+    expect(
+      getSharedTopBand({
+        ...fixtures.iPhoneDuoInnerPortrait,
+        occlusions: [
+          { x: 525, y: 0, width: 144, height: 82, active: true },
+          { x: 20, y: 12, width: 37, height: 37, active: true },
+        ],
+      })
+    ).toBeNull();
+  });
+});
+
+describe('two-pass fold avoidance, getSafeAreaFold, getBottomBarInset, and availableSlots', () => {
+  it('moves a wide bottom bar horizontally to the wider half on a vertical book fold (never top)', () => {
+    const foldMetrics = fixtures.iPhoneDuoInnerBookFold;
+    const regions = buildRegions(foldMetrics);
+    const bands = buildRegions(foldMetrics, { granular: false });
+    const foldBounds = { width: foldMetrics.width, height: foldMetrics.height };
+    const avoidWithFold = [...DEFAULT_AVOID, 'fold'] as const;
+
+    // Right vertical bar takes 84 pt, so left half (0..455.5 = 455.5 pt) is wider than right half (495.5..867 = 371.5 pt).
+    const bottomBar = { x: 0, y: 580, width: 951, height: 89 };
+    expect(
+      safeAreaViewInsets(bottomBar, {
+        regions,
+        bands,
+        bounds: foldBounds,
+        avoid: avoidWithFold,
+      })
+    ).toEqual({ top: 0, right: 495.5, bottom: 34, left: 0 });
+
+    // Mirror: with a left 84 pt band instead of right, the right half (495.5..951 = 455.5 pt) is wider.
+    const leftBarFold: GranularSafeAreaMetrics = {
+      ...foldMetrics,
+      insets: { top: 0, right: 0, bottom: 34, left: 84 },
+      verticalBarEdge: 'leading',
+      occlusions: [{ x: 0, y: 0, width: 84, height: 124, active: true }],
+      barRegionInsets: { top: 124, right: 861, bottom: 34, left: 6 },
+    };
+    expect(
+      safeAreaViewInsets(bottomBar, {
+        regions: buildRegions(leftBarFold),
+        bands: buildRegions(leftBarFold, { granular: false }),
+        bounds: foldBounds,
+        avoid: avoidWithFold,
+      })
+    ).toEqual({ top: 0, right: 0, bottom: 34, left: 495.5 });
+  });
+
+  it('constrains horizontal folds to vertical edges and encodes fold axis in trackedRegions', () => {
+    const tabletop: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoInnerPortrait,
+      divisions: [{ x: 0, y: 455.5, width: 669, height: 40, active: true }],
+    };
+    const regions = buildRegions(tabletop);
+    const bands = buildRegions(tabletop, { granular: false });
+    // Top band is 82 pt, bottom band is 34 pt -> bottom half (495.5..917 = 421.5 pt) is taller than top half (82..455.5 = 373.5 pt).
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 951 },
+        {
+          regions,
+          bands,
+          bounds: { width: tabletop.width, height: tabletop.height },
+          avoid: [...DEFAULT_AVOID, 'fold'],
+        }
+      )
+    ).toEqual({ top: 495.5, right: 0, bottom: 34, left: 0 });
+
+    expect(
+      trackedRegions(buildRegions(fixtures.iPhoneDuoInnerBookFold), {
+        avoid: ['fold'],
+      })
+    ).toEqual([expect.objectContaining({ edge: 0, side: 2 })]);
+    expect(trackedRegions(regions, { avoid: ['fold'] })).toEqual([
+      expect.objectContaining({ edge: 0, side: 1 }),
+    ]);
+  });
+
+  it('does not double-count an edge-hugging fold already covered by a side inset band', () => {
+    const rightSplitActiveFold: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoInnerSplitRight,
+      divisions: [{ x: 455.5, y: 0, width: 13.5, height: 669, active: true }],
+    };
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 469, height: 669 },
+        {
+          regions: buildRegions(rightSplitActiveFold),
+          bands: buildRegions(rightSplitActiveFold, { granular: false }),
+          bounds: { width: 469, height: 669 },
+          avoid: [...DEFAULT_AVOID, 'fold'],
+        }
+      )
+    ).toEqual({ top: 0, right: 84, bottom: 34, left: 0 });
+  });
+
+  it('reports fold geometry and placement through getSafeAreaFold', () => {
+    expect(getSafeAreaFold(null)).toBeNull();
+    expect(getSafeAreaFold(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
+    expect(getSafeAreaFold(fixtures.iPhoneDuoInnerLandscape)).toEqual({
+      frame: { x: 455.5, y: 0, width: 40, height: 669 },
+      orientation: 'vertical',
+      active: false,
+      placement: 'interior',
+    });
+    expect(getSafeAreaFold(fixtures.iPhoneDuoInnerBookFold)).toEqual({
+      frame: { x: 455.5, y: 0, width: 40, height: 669 },
+      orientation: 'vertical',
+      active: true,
+      placement: 'interior',
+    });
+    expect(getSafeAreaFold(fixtures.iPhoneDuoInnerPortrait)).toEqual({
+      frame: { x: 0, y: 455.5, width: 669, height: 40 },
+      orientation: 'horizontal',
+      active: false,
+      placement: 'interior',
+    });
+    expect(getSafeAreaFold(fixtures.iPhoneDuoInnerSplitLeft)).toEqual({
+      frame: { x: 455.5, y: 0, width: 13.5, height: 669 },
+      orientation: 'vertical',
+      active: false,
+      placement: 'right',
+    });
+    expect(getSafeAreaFold(fixtures.iPhoneDuoInnerSplitRight)).toEqual({
+      frame: { x: 0, y: 0, width: 13.5, height: 669 },
+      orientation: 'vertical',
+      active: false,
+      placement: 'left',
+    });
+  });
+
+  it('parses and reports bottomBarInset, hasHinge, hingeStatus, and SystemControls.availableSlots', () => {
+    const enriched = parseMetrics(
+      JSON.stringify({
+        ...fixtures.iPhoneDuoOuterPortraitWithTabBar,
+        hasHinge: true,
+        hingeStatus: 'closed',
+        bottomBarInset: 21,
+      })
+    )!;
+    expect(enriched.hasHinge).toBe(true);
+    expect(enriched.hingeStatus).toBe('closed');
+    expect(enriched.bottomBarInset).toBe(21);
+    expect(getBottomBarInset(enriched)).toBe(21);
+    expect(getBottomBarInset(fixtures.pixel10Portrait)).toBeNull();
+
+    // Preserved and shifted in metricsForSubrect.
+    const bottomAlignedSub = metricsForSubrect(enriched, {
+      x: 0,
+      y: 100,
+      width: 466,
+      height: 578,
+    });
+    expect(bottomAlignedSub.bottomBarInset).toBe(21);
+    expect(bottomAlignedSub.hasHinge).toBe(true);
+    expect(bottomAlignedSub.hingeStatus).toBe('closed');
+    const topHalfSub = metricsForSubrect(enriched, {
+      x: 0,
+      y: 0,
+      width: 466,
+      height: 400,
+    });
+    expect(getBottomBarInset(topHalfSub)).toBeNull();
+
+    // SystemControls reports availableSlots and bottomBarInset.
+    const controls = getSystemControls(enriched)!;
+    expect(controls.availableSlots).toBe(5);
+    expect(controls.bottomBarInset).toBe(21);
   });
 });

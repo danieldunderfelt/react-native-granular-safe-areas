@@ -3,6 +3,9 @@
 export {
   buildRegions,
   computeElementInsets,
+  getBottomBarInset,
+  getSafeAreaFold,
+  getSharedTopBand,
   getSystemControls,
   getTabBarEdge,
   getTabBarFrame,
@@ -14,7 +17,9 @@ export {
   type BuildRegionsOptions,
   type ElementInsetsOptions,
   type GranularPlacement,
+  type SafeAreaFold,
   type SafeAreaViewInsetsOptions,
+  type SharedTopBand,
   type SystemControls,
 } from './geometry';
 export {
