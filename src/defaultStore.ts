@@ -15,7 +15,7 @@ import type { GranularSafeAreaMetrics, Rect } from './types';
 let defaultStore: GranularSafeAreaStore | null = null;
 
 /**
- * The store for views outside any `GranularSafeAreaProvider`: the app's window, as a provider covering the whole
+ * The store for views outside any `SafeAreaScope`: the app's window, as a provider covering the whole
  * window would see it. It starts with the window's metrics as they are when it's created, so the first frame is
  * already right, and follows them from then on.
  */

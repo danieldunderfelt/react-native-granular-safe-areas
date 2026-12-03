@@ -9,6 +9,7 @@ import {
   getBottomBarInset,
   getSafeAreaFold,
   getSharedTopBand,
+  getSystemBars,
   getSystemControls,
   getTabBarEdge,
   getTabBarFrame,
@@ -24,6 +25,10 @@ import {
   trackedRegions,
   verticalBarBackButtonFrame,
   withoutMargins,
+  bottomBarInsetEqual,
+  systemBarsEqual,
+  systemControlsEqual,
+  systemTabBarEqual,
 } from '../geometry';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from '../types';
@@ -2071,9 +2076,99 @@ describe('two-pass fold avoidance, getSafeAreaFold, getBottomBarInset, and avail
     });
     expect(getBottomBarInset(topHalfSub)).toBeNull();
 
-    // SystemControls reports availableSlots and bottomBarInset.
+    // SystemControls reports availableSlots; bottomBarInset lives on SystemBars, not on the controls strip.
     const controls = getSystemControls(enriched)!;
     expect(controls.availableSlots).toBe(5);
-    expect(controls.bottomBarInset).toBe(21);
+    expect(controls).not.toHaveProperty('bottomBarInset');
+    expect(getSystemBars(enriched).bottomBarInset).toBe(21);
+  });
+
+  it('marks the fold active while the hinge is partially open, matching the half-opened posture', () => {
+    const flat = fixtures.iPhoneDuoInnerPortrait;
+    expect(getSafeAreaFold(flat)?.active).toBe(false);
+    const halfOpen: GranularSafeAreaMetrics = {
+      ...flat,
+      hingeStatus: 'partially-open',
+    };
+    expect(getSafeAreaFold(halfOpen)).toMatchObject({
+      orientation: 'horizontal',
+      placement: 'interior',
+      active: true,
+    });
+    // An active division stays active whatever the hinge says.
+    const activeDivision: GranularSafeAreaMetrics = {
+      ...flat,
+      hingeStatus: 'fully-open',
+      divisions: flat.divisions.map((d) => ({ ...d, active: true })),
+    };
+    expect(getSafeAreaFold(activeDivision)?.active).toBe(true);
+  });
+});
+
+describe('getSystemBars', () => {
+  it('is a bottom tab bar edge and nothing else without metrics', () => {
+    expect(getSystemBars(null)).toEqual({
+      tabBar: { edge: 'bottom', frame: null },
+      bottomBarInset: null,
+      sharedTopBand: null,
+      controls: null,
+    });
+  });
+
+  it('combines the tab bar, bottom bar inset, shared top band and controls strip', () => {
+    const closed = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
+    expect(closed.tabBar).toEqual({
+      edge: getTabBarEdge(fixtures.iPhoneDuoOuterPortraitWithTabBar),
+      frame: getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithTabBar),
+    });
+    expect(closed.tabBar.edge).toBe('right');
+    expect(closed.controls).toEqual(
+      getSystemControls(fixtures.iPhoneDuoOuterPortraitWithTabBar)
+    );
+    expect(closed.sharedTopBand).toBeNull();
+    expect(closed.bottomBarInset).toBeNull();
+
+    const inner = getSystemBars(fixtures.iPhoneDuoInnerPortrait);
+    expect(inner.tabBar).toEqual({ edge: 'bottom', frame: null });
+    expect(inner.controls).toBeNull();
+    expect(inner.sharedTopBand).toEqual(
+      getSharedTopBand(fixtures.iPhoneDuoInnerPortrait)
+    );
+
+    const iPhone = getSystemBars(fixtures.iPhone18ProPortrait);
+    expect(iPhone).toEqual({
+      tabBar: { edge: 'bottom', frame: null },
+      bottomBarInset: null,
+      sharedTopBand: null,
+      controls: null,
+    });
+  });
+
+  it('adds extra controls of your own to the strip', () => {
+    const metrics = fixtures.iPhoneDuoOuterPortrait;
+    const without = getSystemBars(metrics).controls!;
+    const extra = { x: 394, y: 400, width: 48, height: 48 };
+    const withExtra = getSystemBars(metrics, [extra]).controls!;
+    expect(withExtra.occupied.length).toBe(without.occupied.length + 1);
+    expect(withExtra.availableSlots).toBeLessThan(without.availableSlots);
+  });
+
+  it('compares system bars by value', () => {
+    const a = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
+    const b = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
+    expect(a).not.toBe(b);
+    expect(systemBarsEqual(a, b)).toBe(true);
+    expect(systemTabBarEqual(a.tabBar, b.tabBar)).toBe(true);
+    expect(systemControlsEqual(a.controls, b.controls)).toBe(true);
+    expect(systemControlsEqual(a.controls, null)).toBe(false);
+    expect(systemControlsEqual(null, null)).toBe(true);
+    expect(bottomBarInsetEqual(21, 21.1)).toBe(true);
+    expect(bottomBarInsetEqual(21, 22)).toBe(false);
+    expect(bottomBarInsetEqual(null, 21)).toBe(false);
+    const c = getSystemBars(fixtures.iPhoneDuoOuterLandscape);
+    expect(systemBarsEqual(a, c)).toBe(false);
+    expect(
+      systemTabBarEqual(a.tabBar, { edge: a.tabBar.edge, frame: null })
+    ).toBe(a.tabBar.frame === null);
   });
 });

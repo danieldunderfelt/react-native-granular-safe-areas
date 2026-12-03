@@ -1,15 +1,18 @@
+// Diagnostics: draw the regions, check that granular safe areas work on a device, and report when they don't.
+//
+//   import { useSafeAreaDiagnostics } from 'react-native-granular-safe-areas/diagnostics';
 import { getDiagnosticsJSON } from './nativeBridge';
 
+export { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 export {
   checkDiagnostics,
   type CheckDiagnosticsOptions,
   type DiagnosticCheck,
   type DiagnosticCheckStatus,
-  type DiagnosticsCheckResult,
+  type SafeAreaDiagnosticReport,
 } from './diagnosticsCheck';
 export {
   useSafeAreaDiagnostics,
-  type SafeAreaDiagnosticReport,
   type UseSafeAreaDiagnosticsOptions,
   type UseSafeAreaDiagnosticsResult,
 } from './diagnosticsHook';

@@ -5,21 +5,17 @@ import {
   type SafeAreaDeviceInfo,
 } from './device';
 import {
+  bottomBarInsetEqual,
   buildRegions,
-  getBottomBarInset,
-  getSafeAreaFold,
-  getSharedTopBand,
-  getSystemControls,
-  getTabBarFrame,
+  getSystemBars,
   getVerticalBar,
   rectsEqual,
   regionsEqual,
-  safeAreaFoldEqual,
   sharedTopBandEqual,
+  systemControlsEqual,
+  systemTabBarEqual,
   verticalBarBackButtonFrame,
-  type SafeAreaFold,
-  type SharedTopBand,
-  type SystemControls,
+  type SystemBars,
 } from './geometry';
 import type { HostInstance } from 'react-native';
 import { createOwnerId } from './owners';
@@ -50,25 +46,15 @@ export type GranularSafeAreaSnapshot = {
   bands: readonly SafeAreaRegion[];
   /** The raw platform metrics the regions were built from. `null` until the provider has been measured. */
   metrics: GranularSafeAreaMetrics | null;
-  /** The strip where the system puts its controls (the iPhone Duo's vertical bar), including the back button. */
-  systemControls: SystemControls | null;
+  /**
+   * The system chrome: the tab bar, the bottom bar line, the shared top band and the controls strip (including the
+   * back button). Each part keeps its reference while it doesn't change, and so does the whole while none does. While
+   * falling back to bands, `controls` and `sharedTopBand` are `null`.
+   */
+  systemBars: SystemBars;
   /** The back button shown in the vertical bar, if any. */
   backButton: BackButtonState | null;
-  /** The frame of the currently visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
-  tabBarFrame: Rect | null;
-  /**
-   * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up with the system tab bar,
-   * or `null` when unavailable.
-   */
-  bottomBarInset: number | null;
-  /**
-   * Shared top-band geometry when the top safe area only holds a single corner status cluster (e.g. iPhone Duo inner
-   * portrait), or `null` everywhere else.
-   */
-  sharedTopBand: SharedTopBand | null;
-  /** The primary fold or hinge division intersecting the provider, or `null` on non-foldable or un-split displays. */
-  fold: SafeAreaFold | null;
-  /** Classified device form factor, posture, and granular safe-area capability. */
+  /** Classified device form factor, posture, fold, and granular safe-area capability. */
   device: SafeAreaDeviceInfo;
   /** `true` while runtime band-avoidance fallback is forced (e.g. after a diagnostic check failure). */
   fallbackToBands: boolean;
@@ -100,12 +86,8 @@ export class GranularSafeAreaStore {
     regions: [],
     bands: [],
     metrics: null,
-    systemControls: null,
+    systemBars: getSystemBars(null),
     backButton: null,
-    tabBarFrame: null,
-    bottomBarInset: null,
-    sharedTopBand: null,
-    fold: null,
     device: UNKNOWN_DEVICE,
     fallbackToBands: false,
     version: 0,
@@ -178,7 +160,7 @@ export class GranularSafeAreaStore {
     this.update(this.snapshot.metrics);
   }
 
-  /** Whether this store is driven by `<GranularSafeAreaProvider mock={...}>` rather than live native metrics. */
+  /** Whether this store is driven by `<SafeAreaScope mock={...}>` rather than live native metrics. */
   get isMocked(): boolean {
     return this.mocked;
   }
@@ -329,39 +311,35 @@ export class GranularSafeAreaStore {
         ? [...this.baseRegions, ...backButtonRegions, ...accessories]
         : this.baseRegions;
     const device = getDeviceInfo(metrics, { fallbackToBands: fallingBack });
-    const tabBarFrame = getTabBarFrame(metrics);
-    const bottomBarInset = getBottomBarInset(metrics);
-    const sharedTopBand = fallingBack ? null : getSharedTopBand(metrics);
-    const fold = getSafeAreaFold(metrics);
+    const computed = getSystemBars(
+      metrics,
+      backButton ? [backButton.frame] : []
+    );
+    const systemBars = stableSystemBars(previous.systemBars, {
+      ...computed,
+      sharedTopBand: fallingBack ? null : computed.sharedTopBand,
+      controls: fallingBack ? null : computed.controls,
+    });
 
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
     const metricsChanged =
       JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
     const deviceChanged = !deviceInfoEqual(previous.device, device);
-    const tabBarFrameChanged = !rectsEqual(previous.tabBarFrame, tabBarFrame);
-    const bottomBarInsetChanged =
-      previous.bottomBarInset !== bottomBarInset &&
-      (previous.bottomBarInset === null ||
-        bottomBarInset === null ||
-        Math.abs(previous.bottomBarInset - bottomBarInset) >= 0.25);
-    const sharedTopBandChanged = !sharedTopBandEqual(
-      previous.sharedTopBand,
-      sharedTopBand
-    );
-    const foldChanged = !safeAreaFoldEqual(previous.fold, fold);
+    const systemBarsChanged = systemBars !== previous.systemBars;
     const fallbackChanged = previous.fallbackToBands !== fallingBack;
+    const backButtonChanged = !backButtonsEqual(
+      previous.backButton,
+      backButton
+    );
     if (
       !regionsChanged &&
       !bandsChanged &&
       !metricsChanged &&
       !deviceChanged &&
-      !tabBarFrameChanged &&
-      !bottomBarInsetChanged &&
-      !sharedTopBandChanged &&
-      !foldChanged &&
+      !systemBarsChanged &&
       !fallbackChanged &&
-      backButtonsEqual(previous.backButton, backButton)
+      !backButtonChanged
     ) {
       return;
     }
@@ -369,24 +347,8 @@ export class GranularSafeAreaStore {
       regions: regionsChanged ? regions : previous.regions,
       bands: bandsChanged ? bands : previous.bands,
       metrics,
-      systemControls: fallingBack
-        ? null
-        : metricsChanged || regionsChanged || fallbackChanged
-          ? metrics
-            ? getSystemControls(metrics, backButton ? [backButton.frame] : [])
-            : null
-          : previous.systemControls,
-      backButton: backButtonsEqual(previous.backButton, backButton)
-        ? previous.backButton
-        : backButton,
-      tabBarFrame: tabBarFrameChanged ? tabBarFrame : previous.tabBarFrame,
-      bottomBarInset: bottomBarInsetChanged
-        ? bottomBarInset
-        : previous.bottomBarInset,
-      sharedTopBand: sharedTopBandChanged
-        ? sharedTopBand
-        : previous.sharedTopBand,
-      fold: foldChanged ? fold : previous.fold,
+      systemBars,
+      backButton: backButtonChanged ? backButton : previous.backButton,
       device: deviceChanged ? device : previous.device,
       fallbackToBands: fallingBack,
       version:
@@ -413,4 +375,35 @@ function backButtonsEqual(
     a.accessibilityLabel === b.accessibilityLabel &&
     rectsEqual(a.frame, b.frame)
   );
+}
+
+/** `next`, with every part that equals `previous`'s taken from `previous`, and `previous` itself if they all do. */
+function stableSystemBars(previous: SystemBars, next: SystemBars): SystemBars {
+  const tabBar = systemTabBarEqual(previous.tabBar, next.tabBar)
+    ? previous.tabBar
+    : next.tabBar;
+  const bottomBarInset = bottomBarInsetEqual(
+    previous.bottomBarInset,
+    next.bottomBarInset
+  )
+    ? previous.bottomBarInset
+    : next.bottomBarInset;
+  const sharedTopBand = sharedTopBandEqual(
+    previous.sharedTopBand,
+    next.sharedTopBand
+  )
+    ? previous.sharedTopBand
+    : next.sharedTopBand;
+  const controls = systemControlsEqual(previous.controls, next.controls)
+    ? previous.controls
+    : next.controls;
+  if (
+    tabBar === previous.tabBar &&
+    bottomBarInset === previous.bottomBarInset &&
+    sharedTopBand === previous.sharedTopBand &&
+    controls === previous.controls
+  ) {
+    return previous;
+  }
+  return { tabBar, bottomBarInset, sharedTopBand, controls };
 }

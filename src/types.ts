@@ -17,7 +17,7 @@ export type { Edge, EdgeInsets, EdgeMode, EdgeRecord, Edges, Rect };
  * - `controls`: controls drawn over the app: UIKit's navigation, tab and tool bars and the iPhone Duo's vertical bar
  *   items, the window controls of an iPad window, the window buttons of an Android caption bar, the system back
  *   button. They follow the bars as they grow, shrink, appear and disappear.
- * - `accessory`: app UI floating over the content, marked with `SafeAreaAccessory`: a boarding pass button, a mini
+ * - `accessory`: app UI floating over the content, marked with `<SafeAreaView accessory>`: a boarding pass button, a mini
  *   player, a tab bar drawn in JS.
  * - `fold`: an active fold or hinge of a foldable display.
  * - `inset`: a whole safe-area inset band the platform didn't break down further, avoided as a whole, like a regular
@@ -159,7 +159,18 @@ export type AndroidInsetSources = {
  *   sized by its content. On iOS it's applied natively, in the same frame.
  * - `none`: nothing is applied; read the insets with `onInsetsChange`.
  */
-export type GranularSafeAreaMode = 'padding' | 'margin' | 'offset' | 'none';
+export type SafeAreaMode = 'padding' | 'margin' | 'offset' | 'none';
+
+/**
+ * What a `SafeAreaView` avoids, and whether it follows itself as it moves.
+ *
+ * - `false` (default): the whole inset band on each edge it overlaps, like a regular safe area.
+ * - `true`: only the regions it overlaps where it's laid out (the status cluster, a camera, a bar). For fixed UI.
+ * - `'dynamic'`: follows the view as it moves, and avoids only the regions it overlaps right now: a badge on a
+ *   scrolling card moves in while it passes the OS UI. On iOS the view follows itself natively, in the same frame as
+ *   whatever moved it; `offset` is applied natively too, while `padding` and `margin` follow a frame or two later.
+ */
+export type SafeAreaGranularMode = boolean | 'dynamic';
 
 /** Options shared by `SafeAreaView` and `useSafeAreaInsetsFor`. */
 export type GranularInsetsOptions = {
@@ -168,15 +179,9 @@ export type GranularInsetsOptions = {
   /** Extra clearance between the element and a region, in points. Defaults to 0. */
   spacing?: number;
   /**
-   * Avoid only the regions the element overlaps where it's laid out (the status cluster, a camera, a bar), instead of
-   * the whole inset band on each edge it overlaps. For fixed UI. In a scroll view, where the element's position along
-   * the scroll axis isn't fixed, it avoids whole bands anyway; use `dynamic` there. Defaults to `false`.
-   */
-  granular?: boolean;
-  /**
    * Keep avoiding regions on a scroll view's scrolling edges (`left`/`right` in a horizontal scroll view,
    * `top`/`bottom` in a vertical scroll view) instead of leaving them to the scroll view's content inset. Useful for
-   * cards in a horizontal carousel that should avoid a side column. For `dynamic` views whose active `edges` all lie
+   * cards in a horizontal carousel that should avoid a side column. For `granular="dynamic"` views whose active `edges` all lie
    * on the scrolling axis (e.g. `edges={['right']}` in a horizontal carousel), scrolling edges are avoided
    * automatically. Defaults to `false`.
    */

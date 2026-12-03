@@ -24,7 +24,7 @@ import {
   withoutMargins,
   ZERO_INSETS,
 } from './geometry';
-import { measureRect } from './GranularSafeAreaProvider';
+import { measureRect } from './measure';
 import { useGranularSafeAreaStore } from './hooks';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
@@ -39,20 +39,24 @@ import type {
   EdgeInsets,
   EdgeMode,
   GranularInsetsOptions,
-  GranularSafeAreaMode,
   Rect,
+  SafeAreaMode,
   SafeAreaRegionKind,
   ScrollAxes,
 } from './types';
 
 export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
-  underlying?: boolean;
-  /** A `SafeAreaAccessory`: it reports where it's drawn, for the region it takes. */
+  /** Avoid only the regions the element overlaps, instead of whole bands. */
+  granular: boolean;
+  /** Follow the element as it moves. Implies `granular`. */
+  dynamic: boolean;
+  /** Also avoid app UI drawn beneath the element. */
+  avoidUnderlying?: boolean;
+  /** An accessory (`<SafeAreaView accessory>`): it reports where it's drawn, for the region it takes. */
   accessory?: AccessoryOptions;
   /** Memoized: a new object measures again. */
   modes: Readonly<Record<Edge, EdgeMode>>;
-  mode: GranularSafeAreaMode;
-  dynamic: boolean;
+  mode: SafeAreaMode;
   /** From `ScrollView.Context`, where the platform has it. */
   scroll: ScrollAxes | null;
   style: StyleProp<ViewStyle>;
@@ -80,10 +84,10 @@ export function useMeasuredSafeArea({
   mode,
   avoid,
   spacing = 0,
-  granular = false,
+  granular,
   dynamic,
   avoidScrollingEdges = false,
-  underlying = false,
+  avoidUnderlying = false,
   scroll,
   style,
   onLayout,
@@ -152,7 +156,9 @@ export function useMeasuredSafeArea({
     const covers = (owner: number) => {
       const other = store.getAccessoryNode(owner);
       if (!other || !node) return true;
-      return underlying ? !areRelated(other, node) : isDrawnAbove(other, node);
+      return avoidUnderlying
+        ? !areRelated(other, node)
+        : isDrawnAbove(other, node);
     };
     const next = safeAreaViewInsets(rect, {
       regions,
@@ -225,7 +231,7 @@ export function useMeasuredSafeArea({
     tracking,
     mode,
     scroll,
-    underlying,
+    avoidUnderlying,
     accessory,
   ]);
 

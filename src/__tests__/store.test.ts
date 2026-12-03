@@ -242,22 +242,100 @@ describe('GranularSafeAreaStore', () => {
     });
   });
 
-  it('publishes bottomBarInset, sharedTopBand, and fold snapshots', () => {
+  it('publishes system bars and the device fold', () => {
     const { store } = makeStore();
+    expect(store.getSnapshot().systemBars).toEqual({
+      tabBar: { edge: 'bottom', frame: null },
+      bottomBarInset: null,
+      sharedTopBand: null,
+      controls: null,
+    });
     const portrait = { ...fixtures.iPhoneDuoInnerPortrait, bottomBarInset: 20 };
     store.publish(buildRegions(portrait), portrait);
-    expect(store.getSnapshot().bottomBarInset).toBe(20);
-    expect(store.getSnapshot().sharedTopBand).toEqual({
+    const { systemBars, device } = store.getSnapshot();
+    expect(systemBars.bottomBarInset).toBe(20);
+    expect(systemBars.sharedTopBand).toEqual({
       height: 82,
       left: 0,
       right: 144,
     });
-    expect(store.getSnapshot().fold).toEqual({
+    expect(systemBars.tabBar).toEqual({ edge: 'bottom', frame: null });
+    expect(systemBars.controls).toBeNull();
+    expect(device.fold).toEqual({
       frame: { x: 0, y: 455.5, width: 669, height: 40 },
       orientation: 'horizontal',
       active: false,
       placement: 'interior',
     });
+    expect(store.getSnapshot()).not.toHaveProperty('fold');
+    expect(store.getSnapshot()).not.toHaveProperty('systemControls');
+  });
+
+  it('keeps system bars and each of their parts the same objects while they do not change', () => {
+    const { store } = makeStore();
+    const withTabBar = fixtures.iPhoneDuoOuterPortraitWithTabBar;
+    store.publish(buildRegions(withTabBar), withTabBar);
+    const first = store.getSnapshot().systemBars;
+    expect(first.controls).not.toBeNull();
+    expect(first.tabBar.edge).toBe('right');
+
+    // Same metrics, new objects: nothing changes.
+    const copy = JSON.parse(JSON.stringify(withTabBar));
+    store.publish(buildRegions(copy), copy);
+    expect(store.getSnapshot().systemBars).toBe(first);
+
+    // Only the bottom bar inset changes: the other parts stay the same objects.
+    const inset = { ...withTabBar, bottomBarInset: 21 };
+    store.publish(buildRegions(inset), inset);
+    const second = store.getSnapshot().systemBars;
+    expect(second).not.toBe(first);
+    expect(second.bottomBarInset).toBe(21);
+    expect(second.tabBar).toBe(first.tabBar);
+    expect(second.controls).toBe(first.controls);
+    expect(second.sharedTopBand).toBe(first.sharedTopBand);
+
+    // A change below the epsilon is no change.
+    const nudged = { ...withTabBar, bottomBarInset: 21.1 };
+    store.publish(buildRegions(nudged), nudged);
+    expect(store.getSnapshot().systemBars).toBe(second);
+
+    // A back button joins the controls strip, but leaves the tab bar alone.
+    const id = store.createBackButtonId();
+    store.registerBackButton(id, {
+      onPress: jest.fn(),
+      icon: 'back',
+      accessibilityLabel: 'Back',
+      enabled: true,
+      inWindow: true,
+    });
+    const third = store.getSnapshot().systemBars;
+    expect(third.controls).not.toBe(second.controls);
+    expect(third.controls!.occupied.length).toBeGreaterThan(
+      second.controls!.occupied.length
+    );
+    expect(third.tabBar).toBe(second.tabBar);
+  });
+
+  it('keeps the tab bar and bottom bar inset but drops controls and the shared top band while falling back to bands', () => {
+    const { store } = makeStore();
+    const withTabBar = {
+      ...fixtures.iPhoneDuoOuterPortraitWithTabBar,
+      bottomBarInset: 21,
+    };
+    store.publish(buildRegions(withTabBar), withTabBar);
+    const before = store.getSnapshot().systemBars;
+    store.setFallbackToBands(true);
+    const during = store.getSnapshot().systemBars;
+    expect(during.controls).toBeNull();
+    expect(during.sharedTopBand).toBeNull();
+    expect(during.tabBar).toBe(before.tabBar);
+    expect(during.bottomBarInset).toBe(21);
+
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    store.publish(buildRegions(inner), inner);
+    expect(store.getSnapshot().systemBars.sharedTopBand).toBeNull();
+    store.setFallbackToBands(false);
+    expect(store.getSnapshot().systemBars.sharedTopBand).not.toBeNull();
   });
 
   it('stops notifying after unsubscribing', () => {
@@ -300,7 +378,7 @@ describe('GranularSafeAreaStore', () => {
         granularSupported: true,
       });
       expect(store.getSnapshot().backButton).not.toBeNull();
-      expect(store.getSnapshot().systemControls).not.toBeNull();
+      expect(store.getSnapshot().systemBars.controls).not.toBeNull();
 
       listener.mockClear();
       store.setFallbackToBands(true);
@@ -312,7 +390,7 @@ describe('GranularSafeAreaStore', () => {
         'accessory',
       ]);
       expect(store.getSnapshot().backButton).toBeNull();
-      expect(store.getSnapshot().systemControls).toBeNull();
+      expect(store.getSnapshot().systemBars.controls).toBeNull();
       expect(store.getSnapshot().device.granularSupported).toBe(false);
 
       // Re-setting the same value is a no-op.
@@ -330,7 +408,7 @@ describe('GranularSafeAreaStore', () => {
         'accessory',
       ]);
       expect(store.getSnapshot().backButton?.owner).toBe(id);
-      expect(store.getSnapshot().systemControls).not.toBeNull();
+      expect(store.getSnapshot().systemBars.controls).not.toBeNull();
       expect(store.getSnapshot().device.granularSupported).toBe(true);
     });
   });

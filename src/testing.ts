@@ -3,24 +3,21 @@
 export {
   buildRegions,
   computeElementInsets,
-  getBottomBarInset,
-  getSafeAreaFold,
-  getSharedTopBand,
+  getSystemBars,
   getSystemControls,
-  getTabBarEdge,
-  getTabBarFrame,
   metricsForSubrect,
   metricsFromInsets,
   placementToRect,
   safeAreaViewInsets,
-  usesVerticalBarForControls,
   type BuildRegionsOptions,
   type ElementInsetsOptions,
   type GranularPlacement,
   type SafeAreaFold,
   type SafeAreaViewInsetsOptions,
   type SharedTopBand,
+  type SystemBars,
   type SystemControls,
+  type SystemTabBar,
 } from './geometry';
 export {
   getDeviceInfo,
@@ -39,7 +36,7 @@ export {
   type CheckDiagnosticsOptions,
   type DiagnosticCheck,
   type DiagnosticCheckStatus,
-  type DiagnosticsCheckResult,
+  type SafeAreaDiagnosticReport,
 } from './diagnosticsCheck';
 export { parseMetrics } from './metrics';
 export { fixtures, type FixtureName } from './fixtures';

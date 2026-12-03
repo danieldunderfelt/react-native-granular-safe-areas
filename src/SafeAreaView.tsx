@@ -34,7 +34,7 @@ import {
   ZERO_INSETS,
   type TrackedRegion,
 } from './geometry';
-import { measureRect } from './GranularSafeAreaProvider';
+import { measureRect } from './measure';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
 import { useGranularSafeAreaStore } from './hooks';
@@ -59,12 +59,28 @@ import type {
   EdgeMode,
   Edges,
   GranularInsetsOptions,
-  GranularSafeAreaMode,
+  SafeAreaGranularMode,
+  SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
 } from './types';
 
-export type SafeAreaViewProps = ViewProps &
+/** What a `SafeAreaView` hands a function child: its insets, and a way to combine them with a style of your own. */
+export type SafeAreaRenderContext = {
+  /** The view's insets: zero until measured, in `offset` mode, and wherever nothing needs avoiding. */
+  insets: EdgeInsets;
+  /**
+   * Combines the insets with `baseStyle`, like `useParentSafeArea(baseStyle, options).style`: the padding (or margin)
+   * to put after `baseStyle`, respecting the view's edge modes, shorthands and right-to-left layouts. `null` when
+   * nothing changes.
+   */
+  style: (
+    baseStyle?: StyleProp<ViewStyle>,
+    options?: ParentSafeAreaStyleOptions
+  ) => ViewStyle | null;
+};
+
+export type SafeAreaViewProps = Omit<ViewProps, 'children'> &
   GranularInsetsOptions & {
     ref?: Ref<HostInstance>;
     /**
@@ -74,42 +90,52 @@ export type SafeAreaViewProps = ViewProps &
      */
     edges?: Edges;
     /** How the insets are applied: `padding` (default), `margin`, `offset` or `none`. */
-    mode?: GranularSafeAreaMode;
+    mode?: SafeAreaMode;
+    /**
+     * What the view avoids:
+     *
+     * - `false` (default): the whole inset band on each edge it overlaps, like a regular safe area. A band runs the
+     *   full length of its edge, so the view stays clear of the OS UI wherever it moves along it.
+     * - `true`: only the regions it overlaps where it's laid out: a header next to the iPhone Duo's status cluster
+     *   moves in, a button in the free stretch of the column stays at the edge. In a scroll view, where its position
+     *   along the scroll axis isn't fixed, it avoids whole bands anyway.
+     * - `'dynamic'`: follows the view as it moves and avoids only the regions it overlaps right now: a badge on a
+     *   scrolling card moves in while it passes the OS UI. On iOS the view follows itself natively, in the same frame
+     *   as whatever moved it (scrolling, layout, gestures, transitions, Reanimated, Animated). `offset` is applied
+     *   natively too; `padding` and `margin` change layout, so they follow a frame or two later.
+     */
+    granular?: SafeAreaGranularMode;
     /**
      * Keep the content at least this far from what it avoids, wherever the padding lives. On each edge the view gets
-     * the larger of its own padding (or margin) and the overlap plus `gap`, so the content ends up `gap` from the OS
-     * UI whether the view or its parent owns the padding, and a view clear of everything keeps its own padding.
+     * the larger of its own padding (or margin) and the overlap plus `spacing`, so the content ends up `spacing` from
+     * the OS UI whether the view or its parent owns the padding, and a view clear of everything keeps its own padding.
      *
-     * It's `spacing` with every additive edge made `'maximum'`. Prefer it to `spacing` for views with padding of their
-     * own. Defaults to none.
+     * With `edges` as a list (or left out), every edge becomes `'maximum'`; edge modes given as an object
+     * (`{ right: 'additive' }`) are kept, so an additive edge gets its own padding plus the overlap plus `spacing`.
+     * Defaults to 0.
      */
-    gap?: number;
-    /**
-     * Follow the view as it moves, and avoid only the regions it overlaps right now: a badge on a scrolling card
-     * moves in while it passes the OS UI. Movement is a design decision, so it's opt-in. Implies `granular`.
-     *
-     * On iOS the view follows itself natively, in the same frame as whatever moved it: scrolling, layout, gestures,
-     * screen transitions, Reanimated and Animated. `offset` is applied natively too; `padding` and `margin` change
-     * layout, so they follow a frame or two later. Defaults to `false`.
-     */
-    dynamic?: boolean;
+    spacing?: number;
     /**
      * Also avoid app UI drawn beneath the view: bars and accessories of the screen under a sheet or overlay. By default
      * a view only avoids what's drawn on top of it, so a sheet's content ignores the tab bar it covers. Set this for a
      * transparent overlay that should keep clear of it anyway, such as a toast that sits above the tab bar.
      */
-    underlying?: boolean;
+    avoidUnderlying?: boolean;
+    /**
+     * Makes the view app UI floating over the content that other views avoid where it's drawn on top of them: a
+     * boarding pass button, a mini player, a tab bar you draw yourself. Content in the same screen moves clear of it,
+     * while a sheet or modal on top of it ignores it. `true` belongs it to the screen edge it's closest to; pass an
+     * edge to say which one content beneath it moves away from.
+     */
+    accessory?: boolean | Edge;
     /** Called with the view's insets, once measured and whenever they change. */
     onInsetsChange?: (insets: EdgeInsets) => void;
+    /**
+     * The view's content. A function gets the view's insets and a `style` helper, for content that applies them
+     * itself, such as a list's `contentContainerStyle`.
+     */
+    children?: ReactNode | ((context: SafeAreaRenderContext) => ReactNode);
   };
-
-export type SafeAreaAccessoryProps = SafeAreaViewProps & {
-  /**
-   * The edge the accessory belongs to: content beneath it moves away from that edge to clear it. Defaults to the
-   * screen edge it's closest to.
-   */
-  edge?: Edge;
-};
 
 /**
  * A drop-in for react-native-safe-area-context's `SafeAreaView` that measures where it is and insets itself only as
@@ -117,44 +143,55 @@ export type SafeAreaAccessoryProps = SafeAreaViewProps & {
  * and app UI drawn on top of it (bars, accessories). A sheet or modal is drawn on top of the screen beneath it, so its
  * content ignores that screen's tab bar.
  *
- * - By default it avoids the whole inset band on each edge it overlaps, like a regular safe area. A band runs the
- *   full length of its edge, so the view stays clear of the OS UI wherever it moves along it, such as down a list.
- * - `granular` avoids only the regions it overlaps where it's laid out: a header next to the iPhone Duo's status
- *   cluster moves in, a button in the free stretch of the column stays at the edge.
- * - `dynamic` follows the view as it moves and avoids only what it overlaps right now.
+ * - By default it avoids the whole inset band on each edge it overlaps, like a regular safe area.
+ * - `granular` avoids only the regions it overlaps where it's laid out.
+ * - `granular="dynamic"` follows the view as it moves and avoids only what it overlaps right now.
+ * - `accessory` makes it app UI that other views avoid.
+ *
+ * ```tsx
+ * <SafeAreaView accessory granular mode="offset" style={styles.boardingPass}>
+ *   <BoardingPassButton />
+ * </SafeAreaView>
+ * ```
  *
  * It measures when it mounts, when its layout changes and when the OS UI changes. In a scroll view, the edges it
  * scrolls towards are left to the scroll view's content inset. Its children can read its insets with
- * `useSafeAreaViewInsets`.
+ * `useParentSafeArea`, or take them as a function child.
  */
 export function SafeAreaView(props: SafeAreaViewProps) {
-  return <SafeAreaViewImpl {...useResolvedProps(props)} />;
+  const { accessory, ...rest } = useResolvedProps(props);
+  return (
+    <SafeAreaViewImpl {...rest} accessory={useAccessoryOption(accessory)} />
+  );
 }
 
 /**
- * App UI floating over the content, such as a boarding pass button, a mini player, or a tab bar you draw yourself. It's
- * a `SafeAreaView` (so it keeps clear of the OS UI itself), and other views avoid it where it's drawn on top of them:
- * content in the same screen moves clear of it, while a sheet or modal on top of it ignores it.
- *
- * ```tsx
- * <SafeAreaAccessory granular mode="offset" style={styles.boardingPass}>
- *   <BoardingPassButton />
- * </SafeAreaAccessory>
- * ```
+ * The accessory options for an `accessory` prop: an owner id made once for the component, and the edge. `undefined`
+ * when it isn't an accessory, so turning it off takes its region out of the store.
  */
-export function SafeAreaAccessory({ edge, ...props }: SafeAreaAccessoryProps) {
+export function useAccessoryOption(
+  accessory: boolean | Edge | undefined
+): AccessoryOptions | undefined {
   const [owner] = useState(createOwnerId);
-  const accessory = useMemo(() => ({ owner, edge }), [owner, edge]);
-  return (
-    <SafeAreaViewImpl {...useResolvedProps(props)} accessory={accessory} />
+  const enabled = accessory !== undefined && accessory !== false;
+  const edge = typeof accessory === 'string' ? accessory : undefined;
+  return useMemo(
+    () => (enabled ? { owner, edge } : undefined),
+    [enabled, owner, edge]
   );
+}
+
+/** `granular` as the native view and the measurements take it. */
+export function granularFlags(granular: SafeAreaGranularMode | undefined) {
+  const dynamic = granular === 'dynamic';
+  return { granular: granular === true || dynamic, dynamic };
 }
 
 const SafeAreaDefaultsContext = createContext<SafeAreaDefaultsOptions>({});
 SafeAreaDefaultsContext.displayName = 'SafeAreaDefaultsContext';
 
 /**
- * Defaults for every `SafeAreaView`, `SafeAreaAccessory`, `AnimatedSafeAreaView` and `useSafeAreaStyle` inside it. A
+ * Defaults for every `SafeAreaView`, `AnimatedSafeAreaView` and `useSafeAreaStyle` inside it. A
  * view's own props win; nested defaults add to the ones around them. It only sets props: it measures nothing and isn't
  * a provider.
  *
@@ -185,12 +222,12 @@ export function SafeAreaDefaults({
 }
 
 /**
- * The props a view goes by: its own, then the nearest `SafeAreaDefaults`, with `gap` turned into what it means
- * (`spacing`, and `'maximum'` for every additive edge).
+ * The props a view goes by: its own, then the nearest `SafeAreaDefaults`, with `spacing` making listed edges
+ * `'maximum'`.
  */
 export function useResolvedProps<P extends SafeAreaDefaultsOptions>(
   props: P
-): Omit<P, 'gap'> {
+): P {
   return resolveSafeAreaProps(props, useContext(SafeAreaDefaultsContext));
 }
 
@@ -209,69 +246,74 @@ const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
 );
 SafeAreaViewInsetsContext.displayName = 'SafeAreaViewInsetsContext';
 
-/**
- * The insets of the nearest `SafeAreaView` (or `SafeAreaAccessory`) around the component, for content that applies
- * them itself, such as a list in a sheet:
- *
- * ```tsx
- * <SafeAreaView mode="none" edges={['bottom']} style={{ flex: 1 }}>
- *   <List /> // const { bottom } = useSafeAreaViewInsets(); contentContainerStyle={{ paddingBottom: bottom }}
- * </SafeAreaView>
- * ```
- *
- * The view measures its own box, so its insets fit what's around the list: in a sheet only the home indicator, in a
- * tab screen the tab bar and any accessories too. Zero outside a `SafeAreaView`, and for one in `offset` mode, which
- * moves as a whole.
- *
- * When the content also has padding of its own, `useSafeAreaViewStyle(styles.content)` combines them for you,
- * respecting the enclosing view's `gap`, `maximum` and `additive` edges, shorthands (`paddingHorizontal`) and RTL.
- */
-export function useSafeAreaViewInsets(): EdgeInsets {
-  return useContext(SafeAreaViewInsetsContext).insets;
-}
-
-export type UseSafeAreaViewStyleOptions = {
+export type ParentSafeAreaStyleOptions = {
   /**
    * Edges to apply from the enclosing `SafeAreaView`. Defaults to the enclosing view's own edge modes (including
-   * `'maximum'` from its `gap`). Pass `edges` to pick a subset or override `'additive'` / `'maximum'`.
+   * `'maximum'` from its `spacing`). Pass `edges` to pick a subset or override `'additive'` / `'maximum'`.
    */
   edges?: Edges;
   /** Whether to apply the insets as `'padding'` (default) or `'margin'`. */
   mode?: 'padding' | 'margin';
 };
 
+export type ParentSafeArea = {
+  /** The enclosing `SafeAreaView`'s insets. Zero outside one, and for one in `offset` mode, which moves as a whole. */
+  insets: EdgeInsets;
+  /** The padding (or margin) that applies them on top of `style`. Put it after `style`. `null` when nothing changes. */
+  style: ViewStyle | null;
+};
+
 /**
- * Combines the nearest `SafeAreaView`'s insets with a component's own `style`, for content that applies the insets
- * itself — such as a `ScrollView` or `FlatList`'s `contentContainerStyle`:
+ * The insets of the nearest `SafeAreaView` around the component, and a style that applies them on top of the
+ * component's own, for content that applies them itself — such as a `ScrollView` or `FlatList`'s
+ * `contentContainerStyle`:
  *
  * ```tsx
- * <SafeAreaView mode="none" edges={['right', 'bottom']} gap={16} style={{ flex: 1 }}>
+ * <SafeAreaView mode="none" edges={['right', 'bottom']} spacing={16} style={{ flex: 1 }}>
  *   <TripList />
  * </SafeAreaView>
  *
  * function TripList() {
- *   const safeArea = useSafeAreaViewStyle(styles.content);
- *   return <FlatList contentContainerStyle={[styles.content, safeArea]} ... />;
+ *   const safeArea = useParentSafeArea(styles.content);
+ *   return <FlatList contentContainerStyle={[styles.content, safeArea.style]} ... />;
  * }
  * ```
  *
- * Respects the enclosing view's `gap`, `'maximum'` / `'additive'` edge modes, shorthands (`paddingHorizontal`,
- * `paddingStart`, `paddingEnd`) and right-to-left layouts. Returns `null` when nothing changes.
+ * The view measures its own box, so its insets fit what's around the list: in a sheet only the home indicator, in a
+ * tab screen the tab bar and any accessories too. The style respects the enclosing view's `spacing`, `'maximum'` /
+ * `'additive'` edge modes, shorthands (`paddingHorizontal`, `paddingStart`, `paddingEnd`) and right-to-left layouts.
  */
-export function useSafeAreaViewStyle(
+export function useParentSafeArea(
   style?: StyleProp<ViewStyle>,
-  options?: UseSafeAreaViewStyleOptions
-): ViewStyle | null {
+  options?: ParentSafeAreaStyleOptions
+): ParentSafeArea {
   const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  const mode = options?.mode ?? 'padding';
+  return {
+    insets,
+    style: parentStyle(insets, modes, style, options),
+  };
+}
+
+function parentStyle(
+  insets: EdgeInsets,
+  modes: Readonly<Record<Edge, EdgeMode>>,
+  style: StyleProp<ViewStyle> | undefined,
+  options: ParentSafeAreaStyleOptions | undefined
+): ViewStyle | null {
   const resolvedModes =
     options?.edges !== undefined ? edgeModes(options.edges) : modes;
-  return layoutAdjustment(style, insets, mode, resolvedModes, true).style;
+  return layoutAdjustment(
+    style,
+    insets,
+    options?.mode ?? 'padding',
+    resolvedModes,
+    true
+  ).style;
 }
 
 export type { SafeAreaDefaultsOptions };
 
-export type ImplProps = SafeAreaViewProps & {
+export type ImplProps = Omit<SafeAreaViewProps, 'accessory'> & {
   accessory?: AccessoryOptions;
   /**
    * `useSafeAreaStyle`'s probe: what to take out of its measurement, as margins, because the insets moved the view it
@@ -318,9 +360,8 @@ export type NativeSafeAreaOptions = Pick<
   | 'avoid'
   | 'spacing'
   | 'granular'
-  | 'dynamic'
   | 'avoidScrollingEdges'
-  | 'underlying'
+  | 'avoidUnderlying'
   | 'onInsetsChange'
   | 'accessory'
   | 'ref'
@@ -359,14 +400,14 @@ export function useNativeSafeArea({
   edges,
   avoid,
   spacing = 0,
-  granular = false,
-  dynamic = false,
+  granular: granularMode,
   avoidScrollingEdges = false,
-  underlying = false,
+  avoidUnderlying: underlying = false,
   onInsetsChange,
   accessory,
   ref: forwardedRef,
 }: NativeSafeAreaOptions): NativeSafeArea {
+  const { granular, dynamic } = granularFlags(granularMode);
   const store = useGranularSafeAreaStore();
   const modes = useEdgeModes(edges);
   const avoidKey = (avoid ?? DEFAULT_AVOID).join(',');
@@ -496,9 +537,8 @@ function NativeBackedSafeAreaView({
   avoid,
   spacing,
   granular,
-  dynamic,
   avoidScrollingEdges,
-  underlying,
+  avoidUnderlying,
   onInsetsChange,
   accessory,
   correction,
@@ -513,9 +553,8 @@ function NativeBackedSafeAreaView({
     avoid,
     spacing,
     granular,
-    dynamic,
     avoidScrollingEdges,
-    underlying,
+    avoidUnderlying,
     onInsetsChange,
     accessory,
     ref,
@@ -565,10 +604,9 @@ function MeasuredSafeAreaView({
   mode = 'padding',
   avoid,
   spacing,
-  granular,
-  dynamic = false,
+  granular: granularMode,
   avoidScrollingEdges = false,
-  underlying = false,
+  avoidUnderlying = false,
   onInsetsChange,
   accessory,
   correction,
@@ -581,6 +619,7 @@ function MeasuredSafeAreaView({
   const store = useGranularSafeAreaStore();
   const modes = useEdgeModes(edges);
   const scroll = useScrollViewAxes();
+  const { granular, dynamic } = granularFlags(granularMode);
   useAccessoryCleanup(store, accessory);
   const measured = useMeasuredSafeArea({
     modes,
@@ -590,7 +629,7 @@ function MeasuredSafeAreaView({
     granular,
     dynamic,
     avoidScrollingEdges,
-    underlying,
+    avoidUnderlying,
     scroll,
     style,
     onLayout,
@@ -616,6 +655,7 @@ function MeasuredSafeAreaView({
   );
 }
 
+/** Hands a view's insets to its children: through `useParentSafeArea`, and to a function child. */
 export function ChildInsets({
   insets,
   modes = DEFAULT_INSETS_CONTEXT.modes,
@@ -623,12 +663,20 @@ export function ChildInsets({
 }: {
   insets: EdgeInsets;
   modes?: Readonly<Record<Edge, EdgeMode>>;
-  children?: ReactNode;
+  children?: SafeAreaViewProps['children'];
 }) {
   const value = useMemo(() => ({ insets, modes }), [insets, modes]);
+  const render = useMemo(
+    (): SafeAreaRenderContext => ({
+      insets,
+      style: (baseStyle, options) =>
+        parentStyle(insets, modes, baseStyle, options),
+    }),
+    [insets, modes]
+  );
   return (
     <SafeAreaViewInsetsContext.Provider value={value}>
-      {children}
+      {typeof children === 'function' ? children(render) : children}
     </SafeAreaViewInsetsContext.Provider>
   );
 }
@@ -655,12 +703,10 @@ export type UseSafeAreaStyleOptions = Pick<
   | 'edges'
   | 'mode'
   | 'granular'
-  | 'dynamic'
   | 'avoidScrollingEdges'
   | 'avoid'
   | 'spacing'
-  | 'gap'
-  | 'underlying'
+  | 'avoidUnderlying'
   | 'onInsetsChange'
 > & {
   /**
@@ -733,7 +779,8 @@ export function useSafeAreaStyle(
   const correction =
     mode === 'margin'
       ? adjustment!.added
-      : mode === 'offset' && (measure.dynamic || !NativeSafeAreaView)
+      : mode === 'offset' &&
+          (measure.granular === 'dynamic' || !NativeSafeAreaView)
         ? { top: dy, right: -dx, bottom: -dy, left: dx }
         : ZERO_INSETS;
   const correctionKey = EDGES.map((edge) => correction[edge]).join(',');

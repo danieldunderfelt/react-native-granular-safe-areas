@@ -528,6 +528,45 @@ describe('checkDiagnostics', () => {
     expect(failing.reason).toBe('vertical-bar-controls-missing');
     expect(failing.device.granularSupported).toBe(false);
   });
+
+  it('returns a full SafeAreaDiagnosticReport with a summary, failed checks, fallback and timestamp', () => {
+    const passing = checkDiagnostics(duoHeaderItemsDiagnostics());
+    expect(passing.summary).toBe('Granular safe areas verified on iOS.');
+    expect(passing.failedChecks).toEqual([]);
+    expect(passing.fallbackToBands).toBe(false);
+    expect(new Date(passing.timestamp).toISOString()).toBe(passing.timestamp);
+    expect(passing.regions.length).toBeGreaterThan(0);
+    expect(passing).not.toHaveProperty('diagnostics');
+
+    const missingControls = duoTabsDiagnostics();
+    missingControls.windows[0]!.metrics!.systemBars = [];
+    missingControls.windows[0]!.bars!.views = [];
+    const failing = checkDiagnostics(missingControls);
+    expect(failing.ok).toBe(false);
+    expect(failing.fallbackToBands).toBe(true);
+    expect(failing.failedChecks.length).toBeGreaterThan(0);
+    expect(failing.failedChecks.every((c) => c.status === 'fail')).toBe(true);
+    expect(failing.failedChecks).toEqual(
+      failing.checks.filter((c) => c.status === 'fail')
+    );
+    expect(failing.summary).toBe(
+      failing.failedChecks.map((c) => c.message).join(' ')
+    );
+
+    const nothing = checkDiagnostics(null);
+    expect(nothing).toMatchObject({
+      ok: false,
+      fallbackToBands: true,
+      summary: 'No native diagnostics available.',
+      failedChecks: [
+        {
+          id: 'diagnostics',
+          status: 'fail',
+          message: 'No native diagnostics available.',
+        },
+      ],
+    });
+  });
 });
 
 describe('detectMetricsFallback and dev warnings', () => {
@@ -719,10 +758,11 @@ describe('detectMetricsFallback and dev warnings', () => {
     expect(ok.device).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      hasVerticalBar: true,
       verticalBarEdge: 'left',
+      isSplitView: true,
       granularSupported: true,
     });
+    expect(ok.device.fold).toMatchObject({ placement: 'right' });
     expect(ok.checks.find((c) => c.id === 'vertical-bar-status')).toMatchObject(
       {
         status: 'pass',

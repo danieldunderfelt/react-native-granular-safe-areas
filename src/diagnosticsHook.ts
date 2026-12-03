@@ -6,39 +6,17 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { AppState, Platform } from 'react-native';
-import { getDeviceInfo, type SafeAreaDeviceInfo } from './device';
-import { checkDiagnostics, type DiagnosticCheck } from './diagnosticsCheck';
+import { getDeviceInfo } from './device';
 import {
-  warnGranularUnavailable,
-  type SafeAreaUnavailableReason,
-} from './fallback';
+  checkDiagnostics,
+  platformName,
+  type DiagnosticCheck,
+  type SafeAreaDiagnosticReport,
+} from './diagnosticsCheck';
+import { warnGranularUnavailable } from './fallback';
 import { useGranularSafeAreaStore } from './hooks';
 import { getDiagnosticsJSON, isNativeModuleAvailable } from './nativeBridge';
 import type { GranularSafeAreaMetrics } from './types';
-
-/** Structured, JSON-serializable report produced by `useSafeAreaDiagnostics()` for logging or telemetry (e.g. Datadog). */
-export type SafeAreaDiagnosticReport = {
-  /** `true` when granular safe areas passed all checks (or on platforms without a native bridge, such as web). */
-  ok: boolean;
-  /** Primary machine-readable failure code when `ok` is `false`, or `null` when passing. */
-  reason: SafeAreaUnavailableReason | null;
-  /** Short human-readable summary of the check outcome. */
-  summary: string;
-  /** Platform the check ran on. */
-  platform: 'ios' | 'android' | 'web' | 'unknown';
-  /** Classified device type, posture, hardware/OS metadata, and granular capability flags. */
-  device: SafeAreaDeviceInfo;
-  /** `true` when band-avoidance fallback is active on the store (or on platforms that only use bands). */
-  fallbackToBands: boolean;
-  /** Individual checks run against the native state, in order. */
-  checks: DiagnosticCheck[];
-  /** Subset of `checks` with `status === 'fail'`, ready to attach to external logging attributes. */
-  failedChecks: DiagnosticCheck[];
-  /** ISO-8601 timestamp when the check completed. */
-  timestamp: string;
-  /** Raw payload from `getDiagnostics()`, only populated when `includeDiagnostics: true`. */
-  diagnostics?: Record<string, unknown> | null;
-};
 
 export type UseSafeAreaDiagnosticsOptions = {
   /**
@@ -99,12 +77,6 @@ function metricsSignature(metrics: GranularSafeAreaMetrics | null): string {
     metrics.reservedRegionsSupported ? '1' : '0',
     metrics.divisions.length,
   ].join(':');
-}
-
-function platformName(platform: 'ios' | 'android' | 'web' | 'unknown'): string {
-  if (platform === 'ios') return 'iOS';
-  if (platform === 'android') return 'Android';
-  return platform;
 }
 
 /**
@@ -194,6 +166,7 @@ export function useSafeAreaDiagnostics(
         summary: 'Mock safe-area metrics active; native diagnostics skipped.',
         platform: initialSnapshot.device.platform,
         device: initialSnapshot.device,
+        regions: [...initialSnapshot.regions],
         fallbackToBands: initialSnapshot.fallbackToBands,
         checks: [],
         failedChecks: [],
@@ -215,6 +188,7 @@ export function useSafeAreaDiagnostics(
           'Web uses CSS safe-area bands; native granular diagnostics do not apply.',
         platform: 'web',
         device: initialSnapshot.device,
+        regions: [...initialSnapshot.regions],
         fallbackToBands: true,
         checks: [],
         failedChecks: [],
@@ -252,6 +226,7 @@ export function useSafeAreaDiagnostics(
           platform: runtimePlatform,
           fallbackToBands: true,
         }),
+        regions: [],
         fallbackToBands: true,
         checks: [check],
         failedChecks: [check],
@@ -291,6 +266,7 @@ export function useSafeAreaDiagnostics(
           platform: runtimePlatform,
           fallbackToBands: autoFallback ? true : latest.fallbackToBands,
         }),
+        regions: [],
         fallbackToBands: autoFallback ? true : latest.fallbackToBands,
         checks: [check],
         failedChecks: [check],
@@ -310,7 +286,6 @@ export function useSafeAreaDiagnostics(
       metrics: latest.metrics,
       regions: latest.regions,
     });
-    const failedChecks = result.checks.filter((c) => c.status === 'fail');
 
     if (mountedRef.current && runId === runIdRef.current && autoFallback) {
       if (!result.ok) {
@@ -325,19 +300,10 @@ export function useSafeAreaDiagnostics(
     const effectiveFallback = autoFallback
       ? !result.ok
       : store.getSnapshot().fallbackToBands;
-    const summary = result.ok
-      ? `Granular safe areas verified on ${platformName(result.platform)}.`
-      : failedChecks.map((c) => c.message).join(' ') ||
-        'Granular safe-area diagnostics failed.';
     const next: SafeAreaDiagnosticReport = {
-      ok: result.ok,
-      reason: result.reason,
-      summary,
-      platform: result.platform,
-      device: result.device,
+      ...result,
+      regions: result.regions ?? [],
       fallbackToBands: effectiveFallback,
-      checks: result.checks,
-      failedChecks,
       timestamp,
       ...(includeDiagnostics ? { diagnostics: raw } : {}),
     };

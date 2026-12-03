@@ -9,34 +9,31 @@ import {
   activeEdges,
   DEFAULT_AVOID,
   edgeModes,
-  getTabBarEdge,
   insetsEqual,
   placementToRect,
   safeAreaViewInsets,
   ZERO_INSETS,
   type GranularPlacement,
-  type SafeAreaFold,
-  type SharedTopBand,
-  type SystemControls,
+  type SystemBars,
 } from './geometry';
 import { getDefaultStore } from './defaultStore';
 import { GranularSafeAreaContext } from './context';
+import { useStoreSelector } from './selector';
 import type { SafeAreaDeviceInfo } from './device';
-import type { GranularSafeAreaStore } from './store';
+import type { GranularSafeAreaSnapshot, GranularSafeAreaStore } from './store';
 import type {
   Edge,
   EdgeInsets,
   Edges,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
-  Rect,
   SafeAreaRegion,
   SafeAreaRegionKind,
 } from './types';
 
 /**
- * The store of the nearest `GranularSafeAreaProvider`, or else the app's window's: no provider is needed, one only
- * scopes a part of the app (a mock device, a custom overlay).
+ * The store of the nearest `SafeAreaScope`, or else the app's window's: no scope is needed, one only scopes a part of
+ * the app (a mock device, a custom overlay).
  */
 export function useGranularSafeAreaStore(): GranularSafeAreaStore {
   return useContext(GranularSafeAreaContext) ?? getDefaultStore();
@@ -51,105 +48,67 @@ export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
   );
 }
 
-/**
- * The strip along one edge where the system puts its controls and yours may join, or `null` where there isn't one:
- * the iPhone Duo's vertical bar (closed, or open in landscape). What's in it, where it's free, the size of the system's
- * items and the line they're centered on, for laying out controls of your own there. Re-renders when it changes.
- */
-export function useSystemControls(): SystemControls | null {
-  const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().systemControls
-  );
+function pickDevice(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.device;
+}
+
+function pickSystemBars(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.systemBars;
 }
 
 /**
- * The edge the system puts a tab bar on here, whether or not the app shows one: where UIKit actually laid out its
- * visible tab bar when present, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed),
- * the top of an iPad window of regular width, and the bottom everywhere else (including the Duo open in landscape and
- * portrait). For a tab bar of your own that should sit where the system's would, or to know which way is "past the
- * tab bar". Re-renders when it changes, such as when the Duo opens.
+ * The current device: its form factor (`type`), `posture`, `platform`, whether granular safe areas are supported and
+ * active here, the edge of the iPhone Duo's vertical bar, the fold or hinge, whether it's a Split View half, and the
+ * native model and OS version. Re-renders only when any of these change.
  *
- * To keep floating UI clear of whichever tab bar there is, you don't need it: a `granular` `SafeAreaView` already
- * avoids UIKit's tab bar wherever it is, and your own if it's a `SafeAreaAccessory`.
- */
-export function useTabBarEdge(): Edge {
-  const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(store.subscribe, () =>
-    getTabBarEdge(store.getSnapshot().metrics)
-  );
-}
-
-/**
- * The frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the nearest provider's
- * coordinates, or `null` when no tab bar is visible (for example on a pushed screen with the tab bar hidden, with JS
- * tabs, or outside iOS). Re-renders only when the tab bar appears, disappears, moves, or resizes.
- *
- * Use this to position floating UI tightly above a bottom tab bar without hardcoding portrait heights:
+ * Pass a selector to re-render only when the part you use changes (compared shallowly by default):
  *
  * ```tsx
- * const { height } = useSafeAreaFrame();
- * const tabBarFrame = useTabBarFrame();
- * const tabBarEdge = useTabBarEdge();
- * const bottomOffset = tabBarFrame && tabBarEdge === 'bottom' ? height - tabBarFrame.y : insets.bottom;
+ * const halfOpened = useSafeAreaDevice((device) => device.posture === 'half-opened');
  * ```
  */
-export function useTabBarFrame(): Rect | null {
+export function useSafeAreaDevice(): SafeAreaDeviceInfo;
+export function useSafeAreaDevice<T>(
+  selector: (device: SafeAreaDeviceInfo) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T;
+export function useSafeAreaDevice<T>(
+  selector?: (device: SafeAreaDeviceInfo) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T | SafeAreaDeviceInfo {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().tabBarFrame
-  );
+  return useStoreSelector(store, pickDevice, selector, isEqual);
 }
 
 /**
- * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up horizontally with the
- * system tab bar (`edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom`), or `null` when unavailable.
- * Re-renders only when the value changes.
+ * The system chrome around the app, in the nearest provider's coordinates:
+ *
+ * - `tabBar`: the edge the system puts a tab bar on here (whether or not the app shows one), and the frame of the
+ *   UIKit tab bar it shows, if any.
+ * - `bottomBarInset`: iOS 27.1+, how far above the bottom edge UIKit floats a bottom bar so it lines up with the
+ *   system tab bar.
+ * - `sharedTopBand`: where a custom top bar can share the top band with a single corner status cluster.
+ * - `controls`: the strip along one edge where the system puts its controls and yours may join (the iPhone Duo's
+ *   vertical bar, an Android caption bar): what's in it, where it's free, the size of its items and their center line.
+ *
+ * Re-renders only when one of them changes. Pass a selector to re-render only when the part you use changes
+ * (compared shallowly by default):
+ *
+ * ```tsx
+ * const { edge, inset } = useSystemBars((bars) => ({ edge: bars.tabBar.edge, inset: bars.bottomBarInset }));
+ * ```
  */
-export function useBottomBarInset(): number | null {
+export function useSystemBars(): SystemBars;
+export function useSystemBars<T>(
+  selector: (bars: SystemBars) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T;
+export function useSystemBars<T>(
+  selector?: (bars: SystemBars) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T | SystemBars {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().bottomBarInset
-  );
-}
-
-/**
- * When the top safe-area band only holds a single corner status cluster (as on the iPhone Duo inner display in
- * portrait, or folded in horizontal-bar mode), returns `{ height, left, right }` describing where a custom top bar can
- * share that band alongside the status cluster. `null` everywhere else (regular iPhones, iPads, vertical-bar modes).
- * Re-renders only when the shared top band changes.
- */
-export function useSharedTopBand(): SharedTopBand | null {
-  const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().sharedTopBand
-  );
-}
-
-/**
- * The primary display fold or hinge dividing or bordering the nearest provider (`frame`, `orientation`, `active`,
- * `placement`), or `null` on non-foldable or un-split displays. Re-renders only when the fold state changes.
- */
-export function useSafeAreaFold(): SafeAreaFold | null {
-  const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().fold);
-}
-
-/**
- * The current device's form factor (`'phone'`, `'tablet'`, `'foldable'`, `'desktop'`, `'web'`, or `'unknown'`),
- * posture (`'standard'`, `'folded'`, `'unfolded'`, `'half-opened'`, `'windowed'`), native hardware/OS identifiers, and
- * whether granular safe areas are currently supported and active. Re-renders only when any of these fields change.
- */
-export function useSafeAreaDevice(): SafeAreaDeviceInfo {
-  const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().device
-  );
+  return useStoreSelector(store, pickSystemBars, selector, isEqual);
 }
 
 /** The raw platform metrics of the nearest provider. Re-renders whenever they change. */
@@ -164,6 +123,11 @@ export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
 const WHOLE_PROVIDER: GranularPlacement = {};
 
 export type SafeAreaInsetsForOptions = GranularInsetsOptions & {
+  /**
+   * Avoid only the regions the element overlaps at the placement (the status cluster, a camera, a bar), instead of the
+   * whole inset band on each edge it overlaps. Defaults to `false`.
+   */
+  granular?: boolean;
   /** Edges the element may be pushed in from. Defaults to all four. */
   edges?: Edges;
   /**

@@ -3,20 +3,18 @@ import type {
   Edge,
   EdgeMode,
   Edges,
-  GranularSafeAreaMode,
+  SafeAreaGranularMode,
+  SafeAreaMode,
   SafeAreaRegionKind,
 } from './types';
 
 /** The options `SafeAreaDefaults` can set for the views inside it. */
 export type SafeAreaDefaultsOptions = {
   edges?: Edges;
-  mode?: GranularSafeAreaMode;
-  granular?: boolean;
+  mode?: SafeAreaMode;
+  granular?: SafeAreaGranularMode;
   avoid?: readonly SafeAreaRegionKind[];
   spacing?: number;
-  gap?: number;
-  underlying?: boolean;
-  avoidScrollingEdges?: boolean;
 };
 
 const DEFAULT_KEYS = [
@@ -25,9 +23,6 @@ const DEFAULT_KEYS = [
   'granular',
   'avoid',
   'spacing',
-  'gap',
-  'underlying',
-  'avoidScrollingEdges',
 ] as const satisfies readonly (keyof SafeAreaDefaultsOptions)[];
 
 /** `defaults` on top of `parent`: nested `SafeAreaDefaults` add to the ones around them. */
@@ -43,25 +38,30 @@ export function mergeDefaults(
 }
 
 /**
- * The props a view goes by: its own, then `defaults` for the ones it leaves out, with `gap` turned into what it means:
- * `spacing` (the larger of the two), and `'maximum'` for every additive edge, so the view's own padding counts towards
- * the gap.
+ * The props a view goes by: its own, then `defaults` for the ones it leaves out.
+ *
+ * With `spacing`, every additive edge becomes `'maximum'`, so the view gets the larger of its own padding (or margin)
+ * and the overlap plus `spacing`: its content ends up `spacing` from the OS UI whether the view or its parent owns the
+ * padding, and a view clear of everything keeps its own padding. Edge modes given explicitly as an object
+ * (`{ right: 'additive' }`) are kept as they are.
  */
 export function resolveSafeAreaProps<P extends SafeAreaDefaultsOptions>(
   props: P,
   defaults: SafeAreaDefaultsOptions
-): Omit<P, 'gap'> {
+): P {
   const merged: Record<string, unknown> = { ...props };
   for (const name of DEFAULT_KEYS) {
     if (merged[name] === undefined && defaults[name] !== undefined) {
       merged[name] = defaults[name];
     }
   }
-  const { gap, ...rest } = merged as P;
-  if (gap === undefined || gap <= 0) return rest;
-  const edges: Record<Edge, EdgeMode> = { ...edgeModes(rest.edges) };
+  const resolved = merged as P;
+  const { spacing, edges } = resolved;
+  if (spacing === undefined || spacing <= 0) return resolved;
+  if (edges !== undefined && !Array.isArray(edges)) return resolved;
+  const modes: Record<Edge, EdgeMode> = { ...edgeModes(edges) };
   for (const edge of EDGES) {
-    if (edges[edge] === 'additive') edges[edge] = 'maximum';
+    if (modes[edge] === 'additive') modes[edge] = 'maximum';
   }
-  return { ...rest, edges, spacing: Math.max(rest.spacing ?? 0, gap) };
+  return { ...resolved, edges: modes };
 }

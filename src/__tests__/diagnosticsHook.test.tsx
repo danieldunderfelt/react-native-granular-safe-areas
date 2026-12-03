@@ -41,6 +41,7 @@ import {
   type UseSafeAreaDiagnosticsOptions,
   type UseSafeAreaDiagnosticsResult,
 } from '../diagnosticsHook';
+import { checkDiagnostics } from '../diagnosticsCheck';
 import { resetDevWarnings } from '../fallback';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
@@ -206,6 +207,20 @@ describe('useSafeAreaDiagnostics', () => {
     expect(onIssue).not.toHaveBeenCalled();
     expect(onCheck).toHaveBeenCalledTimes(1);
     expect(warn).not.toHaveBeenCalled();
+
+    // The same SafeAreaDiagnosticReport as checkDiagnostics, with the regions it built.
+    const report = hook.current.report!;
+    const checked = checkDiagnostics(diag, {
+      metrics: store.getSnapshot().metrics,
+      regions: store.getSnapshot().regions,
+    });
+    expect(Object.keys(report).sort()).toEqual(Object.keys(checked).sort());
+    expect(report.regions).toEqual(checked.regions);
+    expect(report.regions.length).toBeGreaterThan(0);
+    expect(report.summary).toBe(checked.summary);
+    expect(report.failedChecks).toEqual([]);
+    expect(report.fallbackToBands).toBe(false);
+    expect(report.device).toHaveProperty('fold');
   });
 
   it('falls back to whole bands, warns in __DEV__, and reports to onIssue when bar controls are missing', async () => {
@@ -254,6 +269,8 @@ describe('useSafeAreaDiagnostics', () => {
     });
     expect(report.failedChecks).toHaveLength(1);
     expect(report.failedChecks[0]!.id).toBe('vertical-bar-controls');
+    expect(Array.isArray(report.regions)).toBe(true);
+    expect(report.fallbackToBands).toBe(true);
     expect('diagnostics' in report).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]![0]).toContain('Falling back to band avoidance.');
@@ -349,6 +366,8 @@ describe('useSafeAreaDiagnostics', () => {
 
     expect(hook.current.report?.ok).toBe(false);
     expect(hook.current.report?.reason).toBe('native-unavailable');
+    expect(hook.current.report?.regions).toEqual([]);
+    expect(hook.current.report?.failedChecks).toHaveLength(1);
     expect(hook.current.fallbackActive).toBe(true);
     expect(onIssue).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -366,6 +385,9 @@ describe('useSafeAreaDiagnostics', () => {
       await Promise.resolve();
     });
     expect(webHook.current.report?.ok).toBe(true);
+    expect(webHook.current.report?.regions).toEqual([
+      ...store.getSnapshot().regions,
+    ]);
     expect(onIssue).not.toHaveBeenCalled();
 
     // Mocked provider on iOS

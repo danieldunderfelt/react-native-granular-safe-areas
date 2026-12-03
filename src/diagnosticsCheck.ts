@@ -36,18 +36,42 @@ export type DiagnosticCheck = {
   message: string;
 };
 
-export type DiagnosticsCheckResult = {
-  /** `true` when no check failed. Warnings do not fail the check. */
+/**
+ * The outcome of a diagnostic check, from `checkDiagnostics()` and `useSafeAreaDiagnostics()`. Structured and
+ * JSON-serializable, for logging or telemetry (e.g. Datadog, Sentry).
+ */
+export type SafeAreaDiagnosticReport = {
+  /** `true` when no check failed (or on platforms without a native bridge, such as web). Warnings do not fail it. */
   ok: boolean;
   /** Primary machine-readable failure code when `ok` is `false`, or `null` when passing. */
   reason: SafeAreaUnavailableReason | null;
-  /** The platform the diagnostics came from, or `'unknown'` when missing or unrecognized. */
-  platform: 'ios' | 'android' | 'unknown';
-  /** Classified device form factor, posture, hardware/OS metadata, and granular support. */
+  /** Short human-readable summary of the check outcome. */
+  summary: string;
+  /** Platform the diagnostics came from, or `'unknown'` when missing or unrecognized. */
+  platform: 'ios' | 'android' | 'web' | 'unknown';
+  /** Classified device type, posture, fold, hardware/OS metadata, and granular support. */
   device: SafeAreaDeviceInfo;
-  /** The regions built from the primary window's metrics in the diagnostics payload. */
+  /** The regions built from the primary window's metrics in the diagnostics payload. Empty when there are none. */
   regions: SafeAreaRegion[];
+  /** `true` when band-avoidance fallback is (or should be) active: whenever a check fails, or the platform only uses bands. */
+  fallbackToBands: boolean;
   /** Individual checks run against the diagnostics, in order. */
+  checks: DiagnosticCheck[];
+  /** Subset of `checks` with `status === 'fail'`, ready to attach to external logging attributes. */
+  failedChecks: DiagnosticCheck[];
+  /** ISO-8601 timestamp when the check completed. */
+  timestamp: string;
+  /** Raw payload from `getDiagnostics()`, only populated by `useSafeAreaDiagnostics({ includeDiagnostics: true })`. */
+  diagnostics?: Record<string, unknown> | null;
+};
+
+/** What each platform's checks find, before it's summarized into a report. */
+type CheckOutcome = {
+  ok: boolean;
+  reason: SafeAreaUnavailableReason | null;
+  platform: 'ios' | 'android' | 'unknown';
+  device: SafeAreaDeviceInfo;
+  regions: SafeAreaRegion[];
   checks: DiagnosticCheck[];
 };
 
@@ -71,7 +95,41 @@ export type CheckDiagnosticsOptions = {
 export function checkDiagnostics(
   diagnostics: Record<string, unknown> | null | undefined,
   options: CheckDiagnosticsOptions = {}
-): DiagnosticsCheckResult {
+): SafeAreaDiagnosticReport {
+  return toReport(checkOutcome(diagnostics, options));
+}
+
+/** A report of `outcome`: its summary, its failed checks, and a timestamp. */
+function toReport(outcome: CheckOutcome): SafeAreaDiagnosticReport {
+  const failedChecks = outcome.checks.filter(
+    (check) => check.status === 'fail'
+  );
+  const summary = outcome.ok
+    ? `Granular safe areas verified on ${platformName(outcome.platform)}.`
+    : failedChecks.map((check) => check.message).join(' ') ||
+      'Granular safe-area diagnostics failed.';
+  return {
+    ...outcome,
+    summary,
+    fallbackToBands: !outcome.ok,
+    failedChecks,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/** A platform's name for people. */
+export function platformName(
+  platform: 'ios' | 'android' | 'web' | 'unknown'
+): string {
+  if (platform === 'ios') return 'iOS';
+  if (platform === 'android') return 'Android';
+  return platform;
+}
+
+function checkOutcome(
+  diagnostics: Record<string, unknown> | null | undefined,
+  options: CheckDiagnosticsOptions
+): CheckOutcome {
   if (!isObject(diagnostics)) {
     return {
       ok: false,
@@ -145,7 +203,7 @@ function checkIOSDiagnostics(
   raw: Json,
   liveMetrics: GranularSafeAreaMetrics | null | undefined,
   liveRegions: readonly SafeAreaRegion[] | undefined
-): DiagnosticsCheckResult {
+): CheckOutcome {
   const checks: DiagnosticCheck[] = [];
   const device = isObject(raw.device) ? raw.device : null;
   const sdk = isObject(raw.sdk) ? raw.sdk : null;
@@ -437,7 +495,7 @@ function checkAndroidDiagnostics(
   raw: Json,
   liveMetrics: GranularSafeAreaMetrics | null | undefined,
   liveRegions: readonly SafeAreaRegion[] | undefined
-): DiagnosticsCheckResult {
+): CheckOutcome {
   const checks: DiagnosticCheck[] = [];
   const rawDevice = typeof raw.device === 'string' ? raw.device : null;
   const rawSdk = typeof raw.sdk === 'number' ? String(raw.sdk) : null;
@@ -599,7 +657,7 @@ function checkMetricsSync(
   }
 
   if (liveRegions) {
-    // Exclude JS-owned regions (SafeAreaAccessory, SystemBackButton), which aren't in raw window metrics.
+    // Exclude JS-owned regions (accessories, SystemBackButton), which aren't in raw window metrics.
     const systemOnly = liveRegions.filter(
       (r) => r.kind !== 'accessory' && (r.owner === undefined || r.owner >= 0)
     );

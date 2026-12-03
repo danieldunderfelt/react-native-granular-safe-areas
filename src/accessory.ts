@@ -2,7 +2,7 @@ import { nearestEdge } from './geometry';
 import type { GranularSafeAreaStore } from './store';
 import type { Edge, Rect, SafeAreaRegion } from './types';
 
-/** What a `SafeAreaAccessory` adds to a `SafeAreaView`: the owner id its region carries, and the edge it belongs to. */
+/** What `accessory` adds to a `SafeAreaView`: the owner id its region carries, and the edge it belongs to. */
 export type AccessoryOptions = { owner: number; edge: Edge | undefined };
 
 /** The region an accessory drawn at `frame` (in the provider's coordinates) takes. */

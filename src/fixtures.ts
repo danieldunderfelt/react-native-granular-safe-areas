@@ -1,7 +1,7 @@
 import type { GranularSafeAreaMetrics } from './types';
 
 /**
- * Recorded metrics for previews and tests. Pass one to `<GranularSafeAreaProvider mock={...}>` to lay out for a device
+ * Recorded metrics for previews and tests. Pass one to `<SafeAreaScope mock={...}>` to lay out for a device
  * you don't have, including on the web.
  *
  * The iPhone Duo closed (outer display) values were recorded on the iPhone Duo simulator (iOS 27.2). Values not marked

@@ -1,34 +1,45 @@
-// Everything from react-native-safe-area-context, so one import covers all safe-area needs. `SafeAreaView` below takes
-// precedence over its own.
-export * from 'react-native-safe-area-context';
-
-// A granular drop-in for react-native-safe-area-context's SafeAreaView, and app UI other views avoid.
+// The drop-ins from react-native-safe-area-context, so one import covers all safe-area needs. `SafeAreaView` below is
+// a granular drop-in for its own.
 export {
-  SafeAreaAccessory,
+  initialWindowMetrics,
+  SafeAreaProvider,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
+  type Edge,
+  type EdgeInsets,
+  type EdgeMode,
+  type EdgeRecord,
+  type Edges,
+  type Metrics,
+  type Rect,
+  type SafeAreaProviderProps,
+} from 'react-native-safe-area-context';
+
+// A granular drop-in for react-native-safe-area-context's SafeAreaView (also for app UI other views avoid), defaults
+// for the views inside a part of the app, and the insets of the view around a component.
+export {
   SafeAreaDefaults,
   SafeAreaView,
+  useParentSafeArea,
   useSafeAreaStyle,
-  useSafeAreaViewInsets,
-  useSafeAreaViewStyle,
-  type SafeAreaAccessoryProps,
+  type ParentSafeArea,
+  type ParentSafeAreaStyleOptions,
   type SafeAreaDefaultsOptions,
+  type SafeAreaRenderContext,
   type SafeAreaStyle,
   type SafeAreaViewProps,
   type UseSafeAreaStyleOptions,
-  type UseSafeAreaViewStyleOptions,
 } from './SafeAreaView';
 
-// Insets for a position you describe, the regions themselves, device detection, and the strip the system puts its controls in.
+// Optional: a part of the app with its own measurements, a mocked device, or defaults.
+export { SafeAreaScope, type SafeAreaScopeProps } from './SafeAreaScope';
+
+// Insets for a position you describe, the regions themselves, the device, and the system chrome around the app.
 export {
-  useBottomBarInset,
   useSafeAreaDevice,
-  useSafeAreaFold,
   useSafeAreaInsetsFor,
   useSafeAreaRegions,
-  useSharedTopBand,
-  useSystemControls,
-  useTabBarEdge,
-  useTabBarFrame,
+  useSystemBars,
   type SafeAreaInsetsForOptions,
 } from './hooks';
 export type {
@@ -40,55 +51,36 @@ export type {
 // Widens a scroll view under the iPhone Duo's vertical bar so scroll-edge blurs and indicators reach the screen edge.
 export { ScrollEdgeBleed, type ScrollEdgeBleedProps } from './ScrollEdgeBleed';
 
-// The system back button, for screens with a custom header.
+// The system's own controls, for screens with a custom header: its back button, and its header items.
 export {
   SystemBackButton,
-  useSystemBackButton,
   type SystemBackButtonIcon,
   type SystemBackButtonProps,
-  type UseSystemBackButtonOptions,
-  type UseSystemBackButtonResult,
 } from './SystemBackButton';
-
-// Optional: recorded devices, debugging, comparing, and scoping a custom overlay.
 export {
-  GranularSafeAreaProvider,
-  type GranularSafeAreaProviderProps,
-} from './GranularSafeAreaProvider';
-export {
-  GranularSafeAreaDebugOverlay,
-  type GranularSafeAreaDebugOverlayProps,
-} from './GranularSafeAreaDebugOverlay';
-export { fixtures, type FixtureName } from './fixtures';
+  useSystemHeaderItems,
+  type HeaderNavigation,
+  type OverflowMenuOptions,
+  type SystemHeaderItem,
+  type UseSystemHeaderItemsOptions,
+  type UseSystemHeaderItemsResult,
+} from './systemHeader';
 
 export { refreshSafeAreas } from './refresh';
-export {
-  checkDiagnostics,
-  getDiagnostics,
-  useSafeAreaDiagnostics,
-  type CheckDiagnosticsOptions,
-  type DiagnosticCheck,
-  type DiagnosticCheckStatus,
-  type DiagnosticsCheckResult,
-  type SafeAreaDiagnosticReport,
-  type SafeAreaUnavailableReason,
-  type UseSafeAreaDiagnosticsOptions,
-  type UseSafeAreaDiagnosticsResult,
-} from './diagnostics';
 
 export type {
   GranularPlacement,
   SafeAreaFold,
   SharedTopBand,
+  SystemBars,
   SystemControls,
+  SystemTabBar,
 } from './geometry';
 export type {
-  EdgeMode,
-  EdgeRecord,
-  Edges,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
-  GranularSafeAreaMode,
+  SafeAreaGranularMode,
+  SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
   ScrollAxes,

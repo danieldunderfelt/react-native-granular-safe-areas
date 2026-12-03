@@ -1,7 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { useSyncExternalStore } from 'react';
 import { useGranularSafeAreaStore } from './hooks';
-import type { GranularSafeAreaStore } from './store';
 import type { SafeAreaRegionKind } from './types';
 
 const COLORS: Record<SafeAreaRegionKind, string> = {
@@ -13,24 +12,16 @@ const COLORS: Record<SafeAreaRegionKind, string> = {
   fold: 'rgba(52, 199, 89, 0.4)',
 };
 
-export type GranularSafeAreaDebugOverlayProps = {
-  /** The store to draw. Defaults to the nearest provider's, or the window's. */
-  store?: GranularSafeAreaStore;
-};
-
 /**
  * Draws the regions on top of everything around it, labelled with their kinds, and a caption with how many there are,
  * so it shows even where there's nothing to avoid. It ignores touches.
  *
- * `<GranularSafeAreaProvider debug>` draws one in the provider. Without a provider, render it last in the root view
- * of the app, which fills the window, where the regions are measured. Native sheets and modals are drawn above it;
- * render one in them too.
+ * It draws the nearest `SafeAreaScope`'s regions; `<SafeAreaScope debug>` draws one in the scope. Without a scope,
+ * render it last in the root view of the app, which fills the window, where the regions are measured. Native sheets
+ * and modals are drawn above it; render one in them too.
  */
-export function GranularSafeAreaDebugOverlay({
-  store: given,
-}: GranularSafeAreaDebugOverlayProps) {
-  const nearest = useGranularSafeAreaStore();
-  const store = given ?? nearest;
+export function SafeAreaDebugOverlay() {
+  const store = useGranularSafeAreaStore();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { regions, metrics } = snapshot;
   return (

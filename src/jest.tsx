@@ -1,24 +1,27 @@
 // A stand-in for the library in Jest tests, where there's no native side:
 //
 //   jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
+//   jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
+//   jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
 //
 // By default it's a device with nothing to avoid: views render as plain `View`s with no insets, hooks return no regions
 // and zero insets, and the system back button shows your own. Give it recorded metrics to test a layout such as the
 // iPhone Duo's, for one subtree or for the whole test:
 //
-//   <GranularSafeAreaProvider mock={fixtures.iPhoneDuoOuterPortrait}>…</GranularSafeAreaProvider>
+//   <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>…</SafeAreaScope>
 //   mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait); // from 'react-native-granular-safe-areas/jest'
 //
-// Then the hooks compute what they would on that device (regions, system controls, `useSafeAreaInsetsFor`,
-// `useTabBarEdge`), `SafeAreaView`, `SafeAreaAccessory`, `SafeAreaDefaults`, `useSafeAreaStyle`,
-// `useSafeAreaViewInsets` and `useSafeAreaViewStyle` apply the mocked metrics' band insets (supporting `padding`,
-// `margin`, `offset`, `none`, `gap` and `onInsetsChange`), and `SystemBackButton` hides your button where the system
-// shows its own, rendering a pressable stand-in with the test ID `SystemBackButton` that calls the `onPress` of the
-// screen that would get it, and carries its `icon` and the SF Symbol the system would draw (`systemImage`).
+// Then the hooks compute what they would on that device (regions, `useSystemBars`, `useSafeAreaDevice`,
+// `useSafeAreaInsetsFor`), `SafeAreaView`, `AnimatedSafeAreaView`, `SafeAreaDefaults`, `useSafeAreaStyle` and
+// `useParentSafeArea` apply the mocked metrics' band insets (supporting `padding`, `margin`, `offset`, `none`,
+// `spacing`, function children and `onInsetsChange`), and `SystemBackButton` hides your button where the system shows
+// its own, rendering a pressable stand-in with the test ID `SystemBackButton` that calls the `onPress` of the screen
+// that would get it, and carries its `icon` and the SF Symbol the system would draw (`systemImage`).
 // `useSystemHeaderItems` returns `shown`, and `getSystemHeaderItems()` gives the items the system would show, to check
-// and press.
+// and press. Inside `<SafeAreaScope mock>`, react-native-safe-area-context's `useSafeAreaInsets()` and
+// `useSafeAreaFrame()` follow the mock too.
 //
-// Everything from react-native-safe-area-context comes through as is; mock it as its README says.
+// The drop-ins from react-native-safe-area-context come through as they are; mock that library as its README says.
 import {
   createContext,
   useContext,
@@ -42,7 +45,7 @@ import {
   type CheckDiagnosticsOptions,
   type DiagnosticCheck,
   type DiagnosticCheckStatus,
-  type DiagnosticsCheckResult,
+  type SafeAreaDiagnosticReport,
 } from './diagnosticsCheck';
 import type {
   SafeAreaDeviceInfo,
@@ -50,17 +53,15 @@ import type {
   SafeAreaDeviceType,
 } from './device';
 import type {
-  SafeAreaDiagnosticReport,
   UseSafeAreaDiagnosticsOptions,
   UseSafeAreaDiagnosticsResult,
 } from './diagnosticsHook';
 import type { SafeAreaUnavailableReason } from './fallback';
-import { fixtures } from './fixtures';
+import { fixtures, type FixtureName } from './fixtures';
 import {
   activeEdges,
   buildRegions,
   edgeModes,
-  getTabBarEdge,
   getVerticalBar,
   insetsEqual,
   placementToRect,
@@ -69,22 +70,29 @@ import {
   type GranularPlacement,
   type SafeAreaFold,
   type SharedTopBand,
+  type SystemBars,
   type SystemControls,
+  type SystemTabBar,
 } from './geometry';
 import type { SafeAreaInsetsForOptions } from './hooks';
+import { MockSafeAreaContext } from './mockContext';
+import type { AnimatedSafeAreaViewProps } from './reanimated';
 import {
   mergeDefaults,
   resolveSafeAreaProps,
   type SafeAreaDefaultsOptions,
 } from './resolveProps';
 import type {
-  SafeAreaAccessoryProps,
+  ParentSafeArea,
+  ParentSafeAreaStyleOptions,
+  SafeAreaRenderContext,
   SafeAreaStyle,
   SafeAreaViewProps,
   UseSafeAreaStyleOptions,
-  UseSafeAreaViewStyleOptions,
 } from './SafeAreaView';
+import type { SafeAreaScopeProps } from './SafeAreaScope';
 import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
+import { useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { flattenStyle, layoutAdjustment, offsetStyle, ownEdges } from './style';
 import {
@@ -94,22 +102,44 @@ import {
   type OverflowMenuOptions,
 } from './headerOverflow';
 import type {
+  SystemBackButtonIcon,
   SystemBackButtonProps,
   UseSystemBackButtonOptions,
   UseSystemBackButtonResult,
 } from './SystemBackButton';
 import type {
+  HeaderItemOf,
+  HeaderNavigation,
+  NavigationOptionsOf,
+  SystemHeaderItem,
+  UseSystemHeaderItemsOptions,
+  UseSystemHeaderItemsResult,
+} from './systemHeader';
+import type {
   Edge,
   EdgeInsets,
   EdgeMode,
+  Edges,
+  GranularInsetsOptions,
   GranularSafeAreaMetrics,
-  GranularSafeAreaMode,
-  Rect,
+  SafeAreaGranularMode,
+  SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
+  ScrollAxes,
 } from './types';
 
-export * from 'react-native-safe-area-context';
+// The same drop-ins from react-native-safe-area-context as the main entry.
+export {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
+  type EdgeRecord,
+  type Metrics,
+  type Rect,
+  type SafeAreaProviderProps,
+} from 'react-native-safe-area-context';
 export { fixtures };
 
 function createStore(metrics: GranularSafeAreaMetrics | null) {
@@ -138,7 +168,7 @@ const defaultStore = createStore(null);
 const KEPT_SPACE = { opacity: 0 };
 
 /**
- * Lays out every hook and component outside a `GranularSafeAreaProvider` for these metrics, such as one of `fixtures`,
+ * Lays out every hook and component outside a `SafeAreaScope` for these metrics, such as one of `fixtures`,
  * until it's called again. `null` goes back to a device with nothing to avoid; call that in `afterEach`.
  */
 export function mockSafeAreaMetrics(metrics: GranularSafeAreaMetrics | null) {
@@ -213,7 +243,7 @@ function computeBandInsets(
     edges: readonly Edge[];
     avoid?: readonly SafeAreaRegionKind[];
     spacing?: number;
-    mode?: GranularSafeAreaMode;
+    mode?: SafeAreaMode;
     style?: StyleProp<ViewStyle>;
   }
 ): EdgeInsets {
@@ -221,7 +251,7 @@ function computeBandInsets(
   let rect = placementToRect({}, metrics);
   if (mode === 'margin' && style) {
     // On device, a view's own margin sits outside its laid-out box, so the overlap is measured from inside it.
-    // Shrinking the simulated box by the view's own margin gives the exact same result here (including `gap`).
+    // Shrinking the simulated box by the view's own margin gives the exact same result here (including `spacing`).
     const own = ownEdges(flattenStyle(style), 'margin');
     const left = typeof own.left.value === 'number' ? own.left.value : 0;
     const top = typeof own.top.value === 'number' ? own.top.value : 0;
@@ -293,15 +323,34 @@ function stripViewProps({
   avoid: _avoid,
   spacing: _spacing,
   granular: _granular,
-  dynamic: _dynamic,
   avoidScrollingEdges: _avoidScrollingEdges,
-  underlying: _underlying,
+  avoidUnderlying: _avoidUnderlying,
+  accessory: _accessory,
   onInsetsChange: _onInsetsChange,
+  children: _children,
   ...props
-}: Omit<SafeAreaViewProps, 'gap'>): ViewProps {
+}: SafeAreaViewProps): ViewProps {
   return props;
 }
 
+function parentStyle(
+  insets: EdgeInsets,
+  modes: Readonly<Record<Edge, EdgeMode>>,
+  style: StyleProp<ViewStyle> | undefined,
+  options: ParentSafeAreaStyleOptions | undefined
+): ViewStyle | null {
+  const resolvedModes =
+    options?.edges !== undefined ? edgeModes(options.edges) : modes;
+  return layoutAdjustment(
+    style,
+    insets,
+    options?.mode ?? 'padding',
+    resolvedModes,
+    true
+  ).style;
+}
+
+/** As on the device, with the mocked metrics' band insets. `accessory` adds no region here. */
 export function SafeAreaView(props: SafeAreaViewProps) {
   const resolved = resolveSafeAreaProps(
     props,
@@ -325,35 +374,55 @@ export function SafeAreaView(props: SafeAreaViewProps) {
     ]
   );
   const viewProps = stripViewProps(resolved);
+  const content =
+    typeof children === 'function'
+      ? children({
+          insets: contextValue.insets,
+          style: (baseStyle, options) =>
+            parentStyle(
+              contextValue.insets,
+              contextValue.modes,
+              baseStyle,
+              options
+            ),
+        } satisfies SafeAreaRenderContext)
+      : children;
   return (
     <View {...viewProps} style={adjusted ? [style, adjusted] : style}>
       <SafeAreaViewInsetsContext.Provider value={contextValue}>
-        {children}
+        {content}
       </SafeAreaViewInsetsContext.Provider>
     </View>
   );
 }
 
-export function SafeAreaAccessory({
-  edge: _edge,
-  ...props
-}: SafeAreaAccessoryProps) {
-  return <SafeAreaView {...props} />;
-}
-
-export function useSafeAreaViewInsets(): EdgeInsets {
-  return useContext(SafeAreaViewInsetsContext).insets;
-}
-
-export function useSafeAreaViewStyle(
+export function useParentSafeArea(
   style?: StyleProp<ViewStyle>,
-  options?: UseSafeAreaViewStyleOptions
-): ViewStyle | null {
+  options?: ParentSafeAreaStyleOptions
+): ParentSafeArea {
   const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  const mode = options?.mode ?? 'padding';
-  const resolvedModes =
-    options?.edges !== undefined ? edgeModes(options.edges) : modes;
-  return layoutAdjustment(style, insets, mode, resolvedModes, true).style;
+  return { insets, style: parentStyle(insets, modes, style, options) };
+}
+
+/**
+ * `AnimatedSafeAreaView` from `/reanimated`: a `SafeAreaView` that also writes its insets to `insets` (a shared value,
+ * or anything with a `value`), with no animation.
+ */
+export function AnimatedSafeAreaView({
+  transition: _transition,
+  insets: shared,
+  onInsetsChange,
+  ...props
+}: AnimatedSafeAreaViewProps) {
+  return (
+    <SafeAreaView
+      {...props}
+      onInsetsChange={(next) => {
+        if (shared) shared.value = next;
+        onInsetsChange?.(next);
+      }}
+    />
+  );
 }
 
 const EMPTY_PROBE: ReactElement = <></>;
@@ -434,32 +503,36 @@ export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
   return useSnapshot().regions;
 }
 
-export function useSystemControls(): SystemControls | null {
-  return useSnapshot().systemControls;
+function pickDevice(snapshot: { device: SafeAreaDeviceInfo }) {
+  return snapshot.device;
 }
 
-export function useTabBarEdge(): Edge {
-  return getTabBarEdge(useSnapshot().metrics);
+function pickSystemBars(snapshot: { systemBars: SystemBars }) {
+  return snapshot.systemBars;
 }
 
-export function useTabBarFrame(): Rect | null {
-  return useSnapshot().tabBarFrame;
+export function useSafeAreaDevice(): SafeAreaDeviceInfo;
+export function useSafeAreaDevice<T>(
+  selector: (device: SafeAreaDeviceInfo) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T;
+export function useSafeAreaDevice<T>(
+  selector?: (device: SafeAreaDeviceInfo) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T | SafeAreaDeviceInfo {
+  return useStoreSelector(useStore(), pickDevice, selector, isEqual);
 }
 
-export function useBottomBarInset(): number | null {
-  return useSnapshot().bottomBarInset;
-}
-
-export function useSharedTopBand(): SharedTopBand | null {
-  return useSnapshot().sharedTopBand;
-}
-
-export function useSafeAreaFold(): SafeAreaFold | null {
-  return useSnapshot().fold;
-}
-
-export function useSafeAreaDevice(): SafeAreaDeviceInfo {
-  return useSnapshot().device;
+export function useSystemBars(): SystemBars;
+export function useSystemBars<T>(
+  selector: (bars: SystemBars) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T;
+export function useSystemBars<T>(
+  selector?: (bars: SystemBars) => T,
+  isEqual?: (a: T, b: T) => boolean
+): T | SystemBars {
+  return useStoreSelector(useStore(), pickSystemBars, selector, isEqual);
 }
 
 export function ScrollEdgeBleed({
@@ -472,7 +545,7 @@ export function ScrollEdgeBleed({
 export function useSafeAreaDiagnostics(
   options: UseSafeAreaDiagnosticsOptions = {}
 ): UseSafeAreaDiagnosticsResult {
-  const { device, fallbackToBands } = useSnapshot();
+  const { device, fallbackToBands, regions } = useSnapshot();
   const checkNow = (): Promise<SafeAreaDiagnosticReport> => {
     const report: SafeAreaDiagnosticReport = {
       ok: true,
@@ -480,6 +553,7 @@ export function useSafeAreaDiagnostics(
       summary: 'Jest mock active; native diagnostics skipped.',
       platform: device.platform,
       device,
+      regions: [...regions],
       fallbackToBands,
       checks: [],
       failedChecks: [],
@@ -496,7 +570,7 @@ export function useSafeAreaDiagnostics(
  * As on the device: the most recently mounted enabled one is shown where the mocked metrics have a place for it. Every
  * mounted screen counts as showing; use `enabled` for one that isn't.
  */
-export function useSystemBackButton({
+function useSystemBackButton({
   onPress,
   enabled = true,
   icon = 'back',
@@ -548,6 +622,14 @@ export function SystemBackButton({
   ...options
 }: SystemBackButtonProps) {
   const { shown, button } = useSystemBackButton(options);
+  if (typeof children === 'function') {
+    return (
+      <>
+        {button}
+        {children(shown)}
+      </>
+    );
+  }
   if (keepSpace) {
     return (
       <>
@@ -572,20 +654,17 @@ export function SystemBackButton({
 }
 
 /**
- * Lays out what's inside for `mock`, or else for the metrics around it. Its other props are ignored, as there's
- * nothing to measure.
+ * Lays out what's inside for `mock`, or else for the metrics around it, with `defaults` for the views inside. With
+ * `mock`, react-native-safe-area-context's hooks inside follow it too. Its other props are ignored, as there's nothing
+ * to measure.
  */
-export function GranularSafeAreaProvider({
+export function SafeAreaScope({
   children,
   mock,
-  granular = true,
+  refine = true,
   active = true,
-}: {
-  children?: ReactNode;
-  mock?: GranularSafeAreaMetrics | null;
-  granular?: boolean;
-  active?: boolean;
-}) {
+  defaults,
+}: SafeAreaScopeProps) {
   const outer = useStore();
   const inherited = useSyncExternalStore(
     outer.subscribe,
@@ -595,15 +674,22 @@ export function GranularSafeAreaProvider({
   // Created with the metrics, so the first render is already right; changes are published as they come while active.
   const [store] = useState(() => {
     const created = createStore(null);
-    publish(created, metrics, granular);
+    publish(created, metrics, refine);
     return created;
   });
   useLayoutEffect(() => {
     if (!active) return;
-    publish(store, metrics, granular);
-  }, [store, metrics, granular, active]);
+    publish(store, metrics, refine);
+  }, [store, metrics, refine, active]);
+  const content = defaults ? (
+    <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
+  ) : (
+    children
+  );
   return (
-    <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+    <StoreContext.Provider value={store}>
+      <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+    </StoreContext.Provider>
   );
 }
 
@@ -642,16 +728,16 @@ type HeaderEntry = {
 const headerEntries: HeaderEntry[] = [];
 
 /**
- * `useSystemHeaderItems` from `/native-stack` and `/expo-router`: `shown` where the mocked metrics have a vertical bar.
- * It leaves the screen's options alone and needs no navigation; read what the system would show with
- * `getSystemHeaderItems()`. Map those entries here too:
- *
- *   jest.mock('react-native-granular-safe-areas/native-stack', () => require('react-native-granular-safe-areas/jest'));
- *   jest.mock('react-native-granular-safe-areas/expo-router', () => require('react-native-granular-safe-areas/jest'));
+ * `shown` where the mocked metrics have a vertical bar. It leaves the screen's options alone (`navigation` isn't
+ * touched); read what the system would show with `getSystemHeaderItems()`.
  */
-export function useSystemHeaderItems(options: MockHeaderOptions = {}): {
-  shown: boolean;
-} {
+export function useSystemHeaderItems<Nav extends HeaderNavigation>(
+  _navigation: Nav,
+  options: UseSystemHeaderItemsOptions<
+    HeaderItemOf<NavigationOptionsOf<Nav>>,
+    NavigationOptionsOf<Nav>
+  > = {}
+): UseSystemHeaderItemsResult {
   const store = useStore();
   const { metrics, fallbackToBands } = useSnapshot();
   const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
@@ -777,7 +863,8 @@ export function getSystemHeaderItems<
   return null;
 }
 
-export function GranularSafeAreaDebugOverlay() {
+/** `SafeAreaDebugOverlay` from `/diagnostics`: draws nothing. */
+export function SafeAreaDebugOverlay() {
   return null;
 }
 
@@ -789,25 +876,50 @@ export function getDiagnostics(): Promise<Record<string, unknown> | null> {
 
 export {
   checkDiagnostics,
+  type AnimatedSafeAreaViewProps,
   type CheckDiagnosticsOptions,
   type DiagnosticCheck,
   type DiagnosticCheckStatus,
-  type DiagnosticsCheckResult,
+  type Edge,
+  type EdgeInsets,
+  type EdgeMode,
+  type Edges,
+  type FixtureName,
+  type GranularInsetsOptions,
+  type GranularPlacement,
+  type GranularSafeAreaMetrics,
+  type HeaderNavigation,
   type OverflowMenuOptions,
-  type SafeAreaAccessoryProps,
+  type ParentSafeArea,
+  type ParentSafeAreaStyleOptions,
   type SafeAreaDefaultsOptions,
   type SafeAreaDeviceInfo,
   type SafeAreaDevicePosture,
   type SafeAreaDeviceType,
   type SafeAreaDiagnosticReport,
   type SafeAreaFold,
+  type SafeAreaGranularMode,
+  type SafeAreaInsetsForOptions,
+  type SafeAreaMode,
+  type SafeAreaRegion,
+  type SafeAreaRegionKind,
+  type SafeAreaRenderContext,
+  type SafeAreaScopeProps,
   type SafeAreaStyle,
   type SafeAreaUnavailableReason,
   type SafeAreaViewProps,
+  type ScrollAxes,
   type ScrollEdgeBleedProps,
   type SharedTopBand,
+  type SystemBackButtonIcon,
+  type SystemBackButtonProps,
+  type SystemBars,
+  type SystemControls,
+  type SystemHeaderItem,
+  type SystemTabBar,
   type UseSafeAreaDiagnosticsOptions,
   type UseSafeAreaDiagnosticsResult,
   type UseSafeAreaStyleOptions,
-  type UseSafeAreaViewStyleOptions,
+  type UseSystemHeaderItemsOptions,
+  type UseSystemHeaderItemsResult,
 };

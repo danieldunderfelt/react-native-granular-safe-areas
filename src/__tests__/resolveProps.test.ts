@@ -8,7 +8,12 @@ import {
   ZERO_INSETS,
 } from '../geometry';
 import { parseMetrics } from '../metrics';
-import { mergeDefaults, resolveSafeAreaProps } from '../resolveProps';
+import {
+  mergeDefaults,
+  resolveSafeAreaProps,
+  type SafeAreaDefaultsOptions,
+} from '../resolveProps';
+import type { Edges } from '../types';
 import { layoutAdjustment } from '../style';
 
 jest.mock('react-native', () => ({
@@ -41,30 +46,87 @@ describe('resolveSafeAreaProps', () => {
     });
   });
 
-  it('turns gap into spacing, with additive edges taking the larger value', () => {
+  it('makes listed edges maximum with spacing, so the view keeps the larger of its own padding and the overlap plus spacing', () => {
     expect(
-      resolveSafeAreaProps({ edges: ['top', 'right'], gap: 16 }, {})
+      resolveSafeAreaProps({ edges: ['top', 'right'], spacing: 16 }, {})
     ).toEqual({
       edges: { top: 'maximum', right: 'maximum', bottom: 'off', left: 'off' },
       spacing: 16,
     });
-    expect(
-      resolveSafeAreaProps(
-        { edges: { right: 'additive', top: 'off' }, gap: 8, spacing: 12 },
-        {}
-      )
-    ).toMatchObject({
-      edges: { top: 'off', right: 'maximum', bottom: 'off', left: 'off' },
-      spacing: 12,
+    // Edges left out: all four.
+    expect(resolveSafeAreaProps({ spacing: 8 }, {})).toEqual({
+      edges: {
+        top: 'maximum',
+        right: 'maximum',
+        bottom: 'maximum',
+        left: 'maximum',
+      },
+      spacing: 8,
     });
   });
 
-  it('takes gap from the defaults too', () => {
+  it('keeps edge modes given explicitly as an object', () => {
     expect(
-      resolveSafeAreaProps({ edges: ['right'] }, { gap: 16 })
-    ).toMatchObject({
-      edges: { right: 'maximum' },
+      resolveSafeAreaProps(
+        { edges: { right: 'additive', top: 'off' }, spacing: 12 },
+        {}
+      )
+    ).toEqual({
+      edges: { right: 'additive', top: 'off' },
+      spacing: 12,
+    });
+    expect(
+      resolveSafeAreaProps({ spacing: 12 }, { edges: { left: 'additive' } })
+    ).toEqual({ edges: { left: 'additive' }, spacing: 12 });
+  });
+
+  it('leaves edges alone without spacing', () => {
+    expect(resolveSafeAreaProps({ edges: ['right'] }, {})).toEqual({
+      edges: ['right'],
+    });
+    expect(resolveSafeAreaProps({ edges: ['right'], spacing: 0 }, {})).toEqual({
+      edges: ['right'],
+      spacing: 0,
+    });
+    expect(resolveSafeAreaProps({}, {})).toEqual({});
+  });
+
+  it('takes spacing and granular from the defaults too', () => {
+    expect(
+      resolveSafeAreaProps(
+        { edges: ['right'] },
+        { spacing: 16, granular: 'dynamic' }
+      )
+    ).toEqual({
+      edges: { top: 'off', right: 'maximum', bottom: 'off', left: 'off' },
       spacing: 16,
+      granular: 'dynamic',
+    });
+    // The view's own props win.
+    expect(
+      resolveSafeAreaProps(
+        { granular: false, spacing: 4 },
+        { granular: 'dynamic', spacing: 16 }
+      )
+    ).toMatchObject({ granular: false, spacing: 4 });
+  });
+
+  it('only defaults edges, mode, granular, avoid and spacing', () => {
+    const defaults = {
+      edges: ['left'],
+      mode: 'margin',
+      granular: true,
+      avoid: ['status'],
+      spacing: 0,
+      avoidScrollingEdges: true,
+      avoidUnderlying: true,
+    } as const;
+    expect(resolveSafeAreaProps({}, defaults as never)).toEqual({
+      edges: ['left'],
+      mode: 'margin',
+      granular: true,
+      avoid: ['status'],
+      spacing: 0,
     });
   });
 
@@ -72,22 +134,22 @@ describe('resolveSafeAreaProps', () => {
     expect(
       mergeDefaults(
         { edges: ['left', 'right'], granular: true },
-        { granular: false, gap: 8 }
+        { granular: 'dynamic', spacing: 8 }
       )
-    ).toEqual({ edges: ['left', 'right'], granular: false, gap: 8 });
+    ).toEqual({ edges: ['left', 'right'], granular: 'dynamic', spacing: 8 });
   });
 });
 
-describe('gap, wherever the padding lives', () => {
+describe('spacing, wherever the padding lives', () => {
   const duo = fixtures.iPhoneDuoOuterPortrait;
   const regions = buildRegions(duo);
   const bands = buildRegions(duo, { granular: false });
   const contentEnd = (
     element: { x: number; width: number },
     ownPadding: number,
-    gap: number
+    spacing: number
   ) => {
-    const props = resolveSafeAreaProps({ edges: ['right'], gap }, {});
+    const props = resolveSafeAreaProps({ edges: ['right'], spacing }, {});
     const inset = safeAreaViewInsets(
       { ...element, y: 50, height: 44 },
       {
@@ -95,11 +157,17 @@ describe('gap, wherever the padding lives', () => {
         bands,
         granular: true,
         edges: ['right'],
-        spacing: (props as { spacing?: number }).spacing,
+        spacing: props.spacing,
         bounds: duo,
       }
     ).right;
-    return element.x + element.width - Math.max(ownPadding, inset);
+    const padding = layoutAdjustment(
+      { paddingRight: ownPadding },
+      { top: 0, right: inset, bottom: 0, left: 0 },
+      'padding',
+      edgeModes(props.edges)
+    ).style?.paddingRight as number | undefined;
+    return element.x + element.width - (padding ?? ownPadding);
   };
 
   it('keeps the content the same distance from the status cluster', () => {
@@ -107,28 +175,62 @@ describe('gap, wherever the padding lives', () => {
     expect(contentEnd({ x: 0, width: 466 }, 16, 16)).toBe(382 - 16);
     // The parent owns it: the view starts 16 pt in and has none.
     expect(contentEnd({ x: 16, width: 434 }, 0, 16)).toBe(382 - 16);
+    // Clear of everything: the view keeps its own padding.
+    expect(contentEnd({ x: 0, width: 300 }, 16, 16)).toBe(300 - 16);
   });
 
-  it('keeps the view’s box gap pt away from the column with mode="margin" and settles stably', () => {
+  it("adds spacing on top of the view's own padding on an edge given explicitly as additive", () => {
+    const inset = safeAreaViewInsets(
+      { x: 0, y: 50, width: 466, height: 44 },
+      {
+        regions,
+        bands,
+        granular: true,
+        edges: ['right'],
+        spacing: 16,
+        bounds: duo,
+      }
+    ).right;
+    expect(inset).toBe(84 + 16);
+    const additive = resolveSafeAreaProps<SafeAreaDefaultsOptions>(
+      { edges: { right: 'additive' }, spacing: 16 },
+      {}
+    );
+    const maximum = resolveSafeAreaProps<SafeAreaDefaultsOptions>(
+      { edges: ['right'], spacing: 16 },
+      {}
+    );
+    const paddingFor = (edges: Edges | undefined) =>
+      layoutAdjustment(
+        { paddingRight: 16 },
+        { top: 0, right: inset, bottom: 0, left: 0 },
+        'padding',
+        edgeModes(edges)
+      ).style?.paddingRight;
+    expect(paddingFor(additive.edges)).toBe(16 + 100);
+    expect(paddingFor(maximum.edges)).toBe(100);
+  });
+
+  it('keeps the view’s box spacing pt away from the column with mode="margin" and settles stably', () => {
     const simulateMargin = ({
       ownMargin,
       parentPadding = 0,
-      gap,
+      spacing: clearance,
       edges = ['right'] as const,
     }: {
       ownMargin: number;
       parentPadding?: number;
-      gap?: number;
+      spacing?: number;
       edges?:
         | readonly ('top' | 'right' | 'bottom' | 'left')[]
         | { right: 'maximum' | 'additive' };
     }) => {
       const resolved = resolveSafeAreaProps(
-        { edges: edges as any, mode: 'margin' as const, gap },
+        { edges: edges as any, mode: 'margin' as const, spacing: clearance },
         {}
       );
       const modes = edgeModes(resolved.edges);
-      const spacing = (resolved as { spacing?: number }).spacing ?? 0;
+      const spacing = resolved.spacing ?? 0;
       let added = ZERO_INSETS;
       let boxEnd = duo.width - parentPadding - ownMargin;
 
@@ -163,29 +265,29 @@ describe('gap, wherever the padding lives', () => {
       return { boxEnd, addedRight: added.right };
     };
 
-    // View owns marginRight: 16 with gap: 16 -> ends at 382 - 16 = 366 (16 pt away from column).
-    expect(simulateMargin({ ownMargin: 16, gap: 16 })).toEqual({
+    // View owns marginRight: 16 with spacing: 16 -> ends at 382 - 16 = 366 (16 pt away from column).
+    expect(simulateMargin({ ownMargin: 16, spacing: 16 })).toEqual({
       boxEnd: 382 - 16,
       addedRight: 84,
     });
-    // Parent owns paddingRight: 16, view has no margin, gap: 16 -> same 366.
+    // Parent owns paddingRight: 16, view has no margin, spacing: 16 -> same 366.
     expect(
-      simulateMargin({ ownMargin: 0, parentPadding: 16, gap: 16 })
+      simulateMargin({ ownMargin: 0, parentPadding: 16, spacing: 16 })
     ).toEqual({
       boxEnd: 382 - 16,
       addedRight: 84,
     });
-    // Own margin already clears column slightly (6 pt away), gap: 16 -> pushed 10 pt further to 366.
-    expect(simulateMargin({ ownMargin: 90, gap: 16 })).toEqual({
+    // Own margin already clears column slightly (6 pt away), spacing: 16 -> pushed 10 pt further to 366.
+    expect(simulateMargin({ ownMargin: 90, spacing: 16 })).toEqual({
       boxEnd: 382 - 16,
       addedRight: 10,
     });
-    // Own margin already further than gap: 16 -> keeps its own 120 pt margin.
-    expect(simulateMargin({ ownMargin: 120, gap: 16 })).toEqual({
+    // Own margin already further than spacing: 16 -> keeps its own 120 pt margin.
+    expect(simulateMargin({ ownMargin: 120, spacing: 16 })).toEqual({
       boxEnd: 466 - 120,
       addedRight: 0,
     });
-    // Without gap, even with maximum edge mode, box ends at 382 and never overlaps the column.
+    // Without spacing, even with maximum edge mode, box ends at 382 and never overlaps the column.
     expect(
       simulateMargin({ ownMargin: 16, edges: { right: 'maximum' } })
     ).toEqual({

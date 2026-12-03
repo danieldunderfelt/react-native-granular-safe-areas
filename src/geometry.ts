@@ -619,7 +619,10 @@ export function getSafeAreaFold(
   });
   const chosen = valid.find((d) => d.active) ?? valid[0];
   if (!chosen) return null;
-  const { frame, active } = chosen;
+  const { frame } = chosen;
+  // A half-open hinge is active even where the division itself doesn't say so, so `fold.active` always agrees with
+  // the device's `'half-opened'` posture.
+  const active = chosen.active || metrics.hingeStatus === 'partially-open';
   const orientation: 'vertical' | 'horizontal' =
     frame.width > frame.height ? 'horizontal' : 'vertical';
   const tolerance = 1;
@@ -1107,11 +1110,6 @@ export type SystemControls = {
    * desktop caption bars; `false` on the Duo open in landscape where the strip holds only the status cluster).
    */
   hasBars: boolean;
-  /**
-   * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up with the system tab bar,
-   * or `null` when unavailable.
-   */
-  bottomBarInset: number | null;
 };
 
 /** Inter-item gap between system control capsules in a vertical bar or caption bar. */
@@ -1187,7 +1185,59 @@ export function getSystemControls(
     start: bar.top,
     cameras: bar.cameras,
     hasBars: bar.acceptsControls,
+  };
+}
+
+/** The system tab bar: the edge the system puts one on here, and where UIKit draws the one it shows, if any. */
+export type SystemTabBar = {
+  /**
+   * The edge the system puts a tab bar on here, whether or not the app shows one: where UIKit actually laid out its
+   * visible tab bar, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed), the top of an
+   * iPad window of regular width, and the bottom everywhere else.
+   */
+  edge: Edge;
+  /** The frame of the visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
+  frame: Rect | null;
+};
+
+/** The system chrome around the app: the tab bar, the bottom bar line, the shared top band and the controls strip. */
+export type SystemBars = {
+  tabBar: SystemTabBar;
+  /**
+   * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up with the system tab bar,
+   * or `null` when unavailable.
+   */
+  bottomBarInset: number | null;
+  /**
+   * Where a custom top bar can share the top safe-area band alongside a single corner status cluster (the iPhone Duo
+   * inner display in portrait, or folded in horizontal-bar mode), or `null` everywhere else.
+   */
+  sharedTopBand: SharedTopBand | null;
+  /** The strip where the system puts its controls (the iPhone Duo's vertical bar, an Android caption bar), or `null`. */
+  controls: SystemControls | null;
+};
+
+const NO_SYSTEM_BARS: SystemBars = Object.freeze({
+  tabBar: Object.freeze({ edge: 'bottom' as Edge, frame: null }),
+  bottomBarInset: null,
+  sharedTopBand: null,
+  controls: null,
+});
+
+/**
+ * The system chrome where these metrics are. `extra` adds controls of your own to the controls strip, such as the
+ * system back button. Without metrics: a bottom tab bar edge and nothing else.
+ */
+export function getSystemBars(
+  metrics: GranularSafeAreaMetrics | null,
+  extra: readonly Rect[] = []
+): SystemBars {
+  if (!metrics) return NO_SYSTEM_BARS;
+  return {
+    tabBar: { edge: getTabBarEdge(metrics), frame: getTabBarFrame(metrics) },
     bottomBarInset: getBottomBarInset(metrics),
+    sharedTopBand: getSharedTopBand(metrics),
+    controls: getSystemControls(metrics, extra),
   };
 }
 
@@ -1840,5 +1890,52 @@ export function safeAreaFoldEqual(
     a.active === b.active &&
     a.placement === b.placement &&
     rectsEqual(a.frame, b.frame, epsilon)
+  );
+}
+
+export function systemTabBarEqual(a: SystemTabBar, b: SystemTabBar) {
+  return a.edge === b.edge && rectsEqual(a.frame, b.frame);
+}
+
+export function bottomBarInsetEqual(
+  a: number | null,
+  b: number | null,
+  epsilon = 0.25
+) {
+  if (a === null || b === null) return a === b;
+  return Math.abs(a - b) < epsilon;
+}
+
+function rectListsEqual(a: readonly Rect[], b: readonly Rect[]) {
+  return a.length === b.length && a.every((r, i) => rectsEqual(r, b[i]!));
+}
+
+export function systemControlsEqual(
+  a: SystemControls | null,
+  b: SystemControls | null
+) {
+  if (!a || !b) return a === b;
+  return (
+    a.edge === b.edge &&
+    a.itemSize === b.itemSize &&
+    a.availableSlots === b.availableSlots &&
+    Math.abs(a.center - b.center) < 0.25 &&
+    Math.abs(a.start - b.start) < 0.25 &&
+    a.statusEdge === b.statusEdge &&
+    a.hasBars === b.hasBars &&
+    rectsEqual(a.strip, b.strip) &&
+    rectsEqual(a.status, b.status) &&
+    rectListsEqual(a.occupied, b.occupied) &&
+    rectListsEqual(a.free, b.free) &&
+    rectListsEqual(a.cameras, b.cameras)
+  );
+}
+
+export function systemBarsEqual(a: SystemBars, b: SystemBars) {
+  return (
+    systemTabBarEqual(a.tabBar, b.tabBar) &&
+    bottomBarInsetEqual(a.bottomBarInset, b.bottomBarInset) &&
+    sharedTopBandEqual(a.sharedTopBand, b.sharedTopBand) &&
+    systemControlsEqual(a.controls, b.controls)
   );
 }

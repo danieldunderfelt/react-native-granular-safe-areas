@@ -1,9 +1,12 @@
 import { detectMetricsFallback } from './fallback';
 import {
+  getSafeAreaFold,
   hasEdgeDivision,
   hasInteriorDivision,
   resolveVerticalBarEdge,
+  safeAreaFoldEqual,
   usesVerticalBarForControls,
+  type SafeAreaFold,
 } from './geometry';
 import type { GranularSafeAreaMetrics } from './types';
 
@@ -24,45 +27,30 @@ export type SafeAreaDeviceInfo = {
   /** Platform the metrics came from, or `'unknown'` before metrics arrive. */
   platform: 'ios' | 'android' | 'web' | 'unknown';
   /**
-   * `true` when the system places navigation and tab bar controls in a vertical bar along a side edge (e.g. iPhone
-   * Duo closed, where sheets float clear of the bottom). `false` in Duo open landscape where only the status cluster
-   * sits in the side column.
+   * `true` when granular safe-area refinement is available and active. `false` on web, when the native module is
+   * unavailable, on unsupported OS/SDK combinations, or while fallen back to band avoidance.
    */
-  hasVerticalBar: boolean;
-  /** The physical side edge holding the vertical bar when `hasVerticalBar` is `true`, or `null` otherwise. */
+  granularSupported: boolean;
+  /**
+   * The physical side edge where the system puts its navigation and tab bar controls in a vertical bar (the iPhone Duo
+   * closed, where sheets float clear of the bottom), or `null` where it doesn't (including the Duo open in landscape,
+   * where the side column only holds the status cluster).
+   */
   verticalBarEdge: 'left' | 'right' | null;
   /**
-   * The physical side edge holding the system's vertical status/bar column whenever one is present — including the
-   * iPhone Duo open in landscape (where `hasVerticalBar` is `false` because the column only holds the status cluster).
+   * The primary fold or hinge dividing or bordering the provider (`frame`, `orientation`, `active`, `placement`), or
+   * `null` on non-foldable or un-split displays. `fold.active` agrees with `posture === 'half-opened'`.
    */
-  systemColumnEdge: 'left' | 'right' | null;
-  /** `true` when the display reports a fold/hinge division (even when flat/unfolded). */
-  hasFold: boolean;
-  /**
-   * `true` when the device is known to have a physical hinge (from `UIHingeInteraction`, a fold division, or an iOS
-   * vertical bar). Remains `true` even while folded closed in horizontal-bar mode.
-   */
-  hasHinge: boolean;
-  /** `true` when a fold/hinge is currently active (e.g. half-opened / book / tabletop posture). */
-  isFoldActive: boolean;
+  fold: SafeAreaFold | null;
   /**
    * `true` when running in a compact Split View pane bordering a fold division (e.g. iPhone Duo inner display Split
    * View left or right half).
    */
   isSplitView: boolean;
-  /**
-   * `true` when granular safe-area refinement is available and active. `false` on web, when the native module is
-   * unavailable, on unsupported OS/SDK combinations, or while fallen back to band avoidance.
-   */
-  granularSupported: boolean;
   /** Hardware model identifier reported by the native side (e.g. `'iPhone19,4'`, `'Google Pixel 10'`), or `null`. */
   model: string | null;
   /** OS version reported by the native side (e.g. `'27.2'` on iOS, `'37'` on Android), or `null`. */
   systemVersion: string | null;
-  /** Platform UI idiom when reported (`'phone'` or `'pad'`), or `null`. */
-  idiom: 'phone' | 'pad' | null;
-  /** iOS horizontal size class when reported (`'compact'` or `'regular'`), or `null`. */
-  horizontalSizeClass: 'compact' | 'regular' | null;
 };
 
 export type GetDeviceInfoOptions = {
@@ -80,18 +68,12 @@ export const UNKNOWN_DEVICE: SafeAreaDeviceInfo = Object.freeze({
   type: 'unknown',
   posture: 'standard',
   platform: 'unknown',
-  hasVerticalBar: false,
-  verticalBarEdge: null,
-  systemColumnEdge: null,
-  hasFold: false,
-  hasHinge: false,
-  isFoldActive: false,
-  isSplitView: false,
   granularSupported: false,
+  verticalBarEdge: null,
+  fold: null,
+  isSplitView: false,
   model: null,
   systemVersion: null,
-  idiom: null,
-  horizontalSizeClass: null,
 });
 
 /**
@@ -132,14 +114,11 @@ export function getDeviceInfo(
   const isFoldActive =
     metrics.divisions.some((d) => d.active) ||
     metrics.hingeStatus === 'partially-open';
-  const systemColumnEdge =
-    metrics.platform === 'ios' ? resolveVerticalBarEdge(metrics) : null;
-  const hasVerticalBar = usesVerticalBarForControls(metrics);
-  const verticalBarEdge = hasVerticalBar ? systemColumnEdge : null;
-  const hasHinge =
-    metrics.hasHinge === true ||
-    hasFold ||
-    (metrics.platform === 'ios' && metrics.verticalBarEdge !== null);
+  const verticalBarEdge =
+    metrics.platform === 'ios' && usesVerticalBarForControls(metrics)
+      ? resolveVerticalBarEdge(metrics)
+      : null;
+  const fold = getSafeAreaFold(metrics);
   const isSplitView =
     metrics.platform === 'ios' &&
     hasFold &&
@@ -199,18 +178,12 @@ export function getDeviceInfo(
     type,
     posture,
     platform: metrics.platform,
-    hasVerticalBar,
-    verticalBarEdge,
-    systemColumnEdge,
-    hasFold,
-    hasHinge,
-    isFoldActive,
-    isSplitView,
     granularSupported,
+    verticalBarEdge,
+    fold,
+    isSplitView,
     model,
     systemVersion,
-    idiom,
-    horizontalSizeClass,
   };
 }
 
@@ -222,17 +195,11 @@ export function deviceInfoEqual(
     a.type === b.type &&
     a.posture === b.posture &&
     a.platform === b.platform &&
-    a.hasVerticalBar === b.hasVerticalBar &&
-    a.verticalBarEdge === b.verticalBarEdge &&
-    a.systemColumnEdge === b.systemColumnEdge &&
-    a.hasFold === b.hasFold &&
-    a.hasHinge === b.hasHinge &&
-    a.isFoldActive === b.isFoldActive &&
-    a.isSplitView === b.isSplitView &&
     a.granularSupported === b.granularSupported &&
+    a.verticalBarEdge === b.verticalBarEdge &&
+    safeAreaFoldEqual(a.fold, b.fold) &&
+    a.isSplitView === b.isSplitView &&
     a.model === b.model &&
-    a.systemVersion === b.systemVersion &&
-    a.idiom === b.idiom &&
-    a.horizontalSizeClass === b.horizontalSizeClass
+    a.systemVersion === b.systemVersion
   );
 }

@@ -10,30 +10,25 @@
       "types": "./lib/typescript/src/index.d.ts",
       "default": "./lib/module/index.js"
     },
-    "./testing": {
-      "react-native-granular-safe-areas-source": "./src/testing.ts",
-      "types": "./lib/typescript/src/testing.d.ts",
-      "default": "./lib/module/testing.js"
-    },
     "./reanimated": {
       "react-native-granular-safe-areas-source": "./src/reanimated.tsx",
       "types": "./lib/typescript/src/reanimated.d.ts",
       "default": "./lib/module/reanimated.js"
+    },
+    "./diagnostics": {
+      "react-native-granular-safe-areas-source": "./src/diagnostics.ts",
+      "types": "./lib/typescript/src/diagnostics.d.ts",
+      "default": "./lib/module/diagnostics.js"
     },
     "./jest": {
       "react-native-granular-safe-areas-source": "./src/jest.tsx",
       "types": "./lib/typescript/src/jest.d.ts",
       "default": "./lib/module/jest.js"
     },
-    "./native-stack": {
-      "react-native-granular-safe-areas-source": "./src/native-stack.ts",
-      "types": "./lib/typescript/src/native-stack.d.ts",
-      "default": "./lib/module/native-stack.js"
-    },
-    "./expo-router": {
-      "react-native-granular-safe-areas-source": "./src/expo-router.ts",
-      "types": "./lib/typescript/src/expo-router.d.ts",
-      "default": "./lib/module/expo-router.js"
+    "./testing": {
+      "react-native-granular-safe-areas-source": "./src/testing.ts",
+      "types": "./lib/typescript/src/testing.d.ts",
+      "default": "./lib/module/testing.js"
     },
     "./package.json": "./package.json"
   },
@@ -119,25 +114,13 @@
     "react-native": ">=0.82.0",
     "react-native-reanimated": ">=4.0.0",
     "react-native-safe-area-context": ">=5.11.0",
-    "react-native-worklets": ">=0.5.0",
-    "@react-navigation/native": ">=7.0.0",
-    "@react-navigation/native-stack": ">=7.0.0",
-    "expo-router": "*"
+    "react-native-worklets": ">=0.5.0"
   },
   "peerDependenciesMeta": {
     "react-native-reanimated": {
       "optional": true
     },
     "react-native-worklets": {
-      "optional": true
-    },
-    "@react-navigation/native": {
-      "optional": true
-    },
-    "@react-navigation/native-stack": {
-      "optional": true
-    },
-    "expo-router": {
       "optional": true
     }
   },

@@ -257,6 +257,5 @@ export function getAndroidSystemControls(
     start: strip.x,
     cameras: [],
     hasBars: true,
-    bottomBarInset: null,
   };
 }

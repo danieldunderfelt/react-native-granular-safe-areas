@@ -38,36 +38,41 @@ import {
   NativeProviderView,
   refreshNativeProvider,
 } from './nativeBridge';
-import { GranularSafeAreaDebugOverlay } from './GranularSafeAreaDebugOverlay';
+import { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 import { GranularSafeAreaContext } from './context';
+import { measureRect } from './measure';
+import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
+import type { SafeAreaDefaultsOptions } from './resolveProps';
+import { SafeAreaDefaults } from './SafeAreaView';
 import type { MetricsChangeEvent } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import { GranularSafeAreaStore } from './store';
 import type { GranularSafeAreaMetrics, Rect } from './types';
 
-export { GranularSafeAreaContext };
-
-export type GranularSafeAreaProviderProps = ViewProps & {
+export type SafeAreaScopeProps = ViewProps & {
   children?: ReactNode;
   /**
-   * Use recorded metrics instead of the platform's, in the provider's coordinate space: lay out for the iPhone Duo on
-   * any device or in a browser. For previews and tests; see `fixtures`.
+   * Use recorded metrics instead of the platform's, in the scope's coordinate space: lay out for the iPhone Duo on any
+   * device or in a browser. For previews and tests; see `fixtures` in `react-native-granular-safe-areas/testing`.
+   * react-native-safe-area-context's `useSafeAreaInsets()` and `useSafeAreaFrame()` inside follow the mock too.
    */
   mock?: GranularSafeAreaMetrics | null;
   /**
    * Break inset bands down into the regions inside them where the platform allows it. `false` makes every region a
-   * whole band, so every view inside behaves like a regular safe area, `granular` and `dynamic` ones too. For
-   * comparing. Defaults to `true`.
+   * whole band, so every view inside behaves like a regular safe area, `granular` ones too. For comparing. Defaults
+   * to `true`.
    */
-  granular?: boolean;
+  refine?: boolean;
   /**
    * When `false`, pauses incoming native metric updates (keeping the last active metrics) so hidden screens or
    * background tabs don't recompute layouts from detached or obscured view hierarchies. When `active` becomes `true`
    * again, refreshes metrics from the native view. Defaults to `true`.
    */
   active?: boolean;
-  /** Draw the regions over the app, to see what views avoid. */
+  /** Draw the regions over the scope, to see what views avoid. Defaults to `false`. */
   debug?: boolean;
+  /** `SafeAreaDefaults` for every view inside the scope. */
+  defaults?: SafeAreaDefaultsOptions;
 };
 
 let initialWindowMetrics: GranularSafeAreaMetrics | null | undefined;
@@ -78,27 +83,27 @@ function getInitialWindowMetrics() {
   return initialWindowMetrics;
 }
 
-export function measureRect(node: HostInstance | null): Rect | null {
-  if (!node || typeof node.getBoundingClientRect !== 'function') return null;
-  const { x, y, width, height } = node.getBoundingClientRect();
-  return { x, y, width, height };
-}
-
 /**
- * Measures where the OS draws over this view and shares it with the granular safe-area views and hooks inside it.
+ * Optional: measures where the OS draws over this view and shares it with the granular safe-area views and hooks
+ * inside it, instead of the window's. It is never needed at the root of the app or in native modals: views and hooks
+ * outside any scope already follow the window they're in. Use one to scope a part of the app:
  *
- * Render one near the root, inside react-native-safe-area-context's `SafeAreaProvider`, and one inside each modal.
+ * - `mock` lays out for a recorded device, for previews and tests.
+ * - A custom overlay that doesn't fill the window, such as a sheet drawn in JS, gets regions in its own coordinates.
+ * - `refine={false}` compares with regular safe areas, `debug` draws the regions, `active={false}` pauses a hidden
+ *   screen, and `defaults` sets `SafeAreaDefaults` for the views inside.
  */
-export function GranularSafeAreaProvider({
+export function SafeAreaScope({
   children,
   mock,
-  granular = true,
+  refine = true,
   active = true,
   debug = false,
+  defaults,
   style,
   onLayout,
   ...rest
-}: GranularSafeAreaProviderProps) {
+}: SafeAreaScopeProps) {
   const providerRef = useRef<HostInstance | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -193,8 +198,8 @@ export function GranularSafeAreaProvider({
   }, [mock, nativeMetrics, layout, isNested, safeAreaInsets, safeAreaFrame]);
 
   const regions = useMemo(
-    () => (metrics ? buildRegions(metrics, { granular: granular }) : []),
-    [metrics, granular]
+    () => (metrics ? buildRegions(metrics, { granular: refine }) : []),
+    [metrics, refine]
   );
   const bands = useMemo(
     () => (metrics ? buildRegions(metrics, { granular: false }) : []),
@@ -225,6 +230,12 @@ export function GranularSafeAreaProvider({
     if (fallback) warnGranularUnavailable(fallback.reason, fallback.message);
   }, [mock, metrics]);
 
+  const content = defaults ? (
+    <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
+  ) : (
+    children
+  );
+
   return (
     <GranularSafeAreaContext.Provider value={store}>
       <NativeProviderView
@@ -234,9 +245,9 @@ export function GranularSafeAreaProvider({
         onLayout={handleLayout}
         onMetricsChange={handleMetricsChange}
       >
-        {children}
+        <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
         {nativeHostsBackButton ? null : <BackButtonStandInHost store={store} />}
-        {debug ? <GranularSafeAreaDebugOverlay store={store} /> : null}
+        {debug ? <SafeAreaDebugOverlay /> : null}
       </NativeProviderView>
     </GranularSafeAreaContext.Provider>
   );

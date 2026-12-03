@@ -1,12 +1,23 @@
 import { deviceInfoEqual, getDeviceInfo, UNKNOWN_DEVICE } from '../device';
 import { fixtures } from '../fixtures';
-import { metricsFromInsets } from '../geometry';
+import { getSafeAreaFold, metricsFromInsets } from '../geometry';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics } from '../types';
 
 describe('getDeviceInfo', () => {
   it('returns UNKNOWN_DEVICE when metrics are null', () => {
     expect(getDeviceInfo(null)).toBe(UNKNOWN_DEVICE);
+    expect(UNKNOWN_DEVICE).toEqual({
+      type: 'unknown',
+      posture: 'standard',
+      platform: 'unknown',
+      granularSupported: false,
+      verticalBarEdge: null,
+      fold: null,
+      isSplitView: false,
+      model: null,
+      systemVersion: null,
+    });
     expect(
       getDeviceInfo(null, { platform: 'ios', model: 'iPhone19,4' })
     ).toEqual({
@@ -14,6 +25,23 @@ describe('getDeviceInfo', () => {
       platform: 'ios',
       model: 'iPhone19,4',
     });
+  });
+
+  it('has exactly the 9 orthogonal fields', () => {
+    expect(Object.keys(getDeviceInfo(fixtures.iPhoneDuoInnerPortrait)).sort())
+      .toMatchInlineSnapshot(`
+      [
+        "fold",
+        "granularSupported",
+        "isSplitView",
+        "model",
+        "platform",
+        "posture",
+        "systemVersion",
+        "type",
+        "verticalBarEdge",
+      ]
+    `);
   });
 
   it('classifies iPhone Duo outer (closed) fixtures as foldable / folded', () => {
@@ -28,20 +56,13 @@ describe('getDeviceInfo', () => {
         type: 'foldable',
         posture: 'folded',
         platform: 'ios',
-        hasVerticalBar: true,
+        granularSupported: true,
         verticalBarEdge:
           fixture === fixtures.iPhoneDuoOuterLandscape ? 'left' : 'right',
-        systemColumnEdge:
-          fixture === fixtures.iPhoneDuoOuterLandscape ? 'left' : 'right',
-        hasFold: false,
-        hasHinge: true,
-        isFoldActive: false,
+        fold: null,
         isSplitView: false,
-        granularSupported: true,
         model: null,
         systemVersion: null,
-        idiom: null,
-        horizontalSizeClass: null,
       });
     }
   });
@@ -50,10 +71,8 @@ describe('getDeviceInfo', () => {
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerLandscape)).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      hasVerticalBar: false,
       verticalBarEdge: null,
-      hasFold: true,
-      isFoldActive: false,
+      fold: { active: false },
       granularSupported: true,
     });
 
@@ -65,27 +84,22 @@ describe('getDeviceInfo', () => {
     ).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      hasVerticalBar: true,
       verticalBarEdge: 'right',
     });
 
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerBookFold)).toMatchObject({
       type: 'foldable',
       posture: 'half-opened',
-      hasVerticalBar: false,
       verticalBarEdge: null,
-      hasFold: true,
-      isFoldActive: true,
+      fold: { active: true },
       granularSupported: true,
     });
 
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerPortrait)).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      hasVerticalBar: false,
       verticalBarEdge: null,
-      hasFold: true,
-      isFoldActive: false,
+      fold: { active: false, placement: 'interior' },
       granularSupported: true,
     });
 
@@ -97,10 +111,8 @@ describe('getDeviceInfo', () => {
       expect(getDeviceInfo(leftSplit)).toMatchObject({
         type: 'foldable',
         posture: 'unfolded',
-        hasVerticalBar: true,
         verticalBarEdge: 'left',
-        hasFold: true,
-        isFoldActive: false,
+        fold: { active: false, placement: 'right' },
         granularSupported: true,
       });
     }
@@ -108,12 +120,16 @@ describe('getDeviceInfo', () => {
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitRight)).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      hasVerticalBar: true,
       verticalBarEdge: 'right',
-      hasFold: true,
-      isFoldActive: false,
+      fold: { active: false, placement: 'left' },
       granularSupported: true,
     });
+  });
+
+  it('carries the same fold as getSafeAreaFold', () => {
+    for (const fixture of Object.values(fixtures)) {
+      expect(getDeviceInfo(fixture).fold).toEqual(getSafeAreaFold(fixture));
+    }
   });
 
   it('classifies a regular iPhone and iPads accurately', () => {
@@ -128,18 +144,12 @@ describe('getDeviceInfo', () => {
       type: 'phone',
       posture: 'standard',
       platform: 'ios',
-      hasVerticalBar: false,
-      verticalBarEdge: null,
-      systemColumnEdge: null,
-      hasFold: false,
-      hasHinge: false,
-      isFoldActive: false,
-      isSplitView: false,
       granularSupported: true,
+      verticalBarEdge: null,
+      fold: null,
+      isSplitView: false,
       model: 'iPhone19,2',
       systemVersion: '27.2',
-      idiom: 'phone',
-      horizontalSizeClass: null,
     });
 
     expect(
@@ -150,14 +160,12 @@ describe('getDeviceInfo', () => {
     ).toMatchObject({
       type: 'tablet',
       posture: 'standard',
-      idiom: 'pad',
       granularSupported: true,
     });
 
     expect(getDeviceInfo(fixtures.iPadProWindow)).toMatchObject({
       type: 'tablet',
       posture: 'windowed',
-      idiom: 'pad',
       granularSupported: true,
     });
   });
@@ -168,6 +176,7 @@ describe('getDeviceInfo', () => {
       posture: 'standard',
       platform: 'android',
       granularSupported: true,
+      verticalBarEdge: null,
     });
     expect(getDeviceInfo(fixtures.pixel10Landscape)).toMatchObject({
       type: 'phone',
@@ -185,7 +194,6 @@ describe('getDeviceInfo', () => {
     expect(getDeviceInfo(androidTablet)).toMatchObject({
       type: 'tablet',
       posture: 'standard',
-      idiom: 'pad',
       granularSupported: true,
     });
 
@@ -221,13 +229,12 @@ describe('getDeviceInfo', () => {
       ...fixtures.pixel10Portrait,
       width: 840,
       height: 840,
-      divisions: [{ x: 420, y: 0, width: 0, height: 840, active: true }],
+      divisions: [{ x: 410, y: 0, width: 20, height: 840, active: true }],
     };
     expect(getDeviceInfo(androidFoldable)).toMatchObject({
       type: 'foldable',
       posture: 'half-opened',
-      hasFold: true,
-      isFoldActive: true,
+      fold: { active: true, orientation: 'vertical' },
     });
   });
 
@@ -243,6 +250,7 @@ describe('getDeviceInfo', () => {
       posture: 'standard',
       platform: 'web',
       granularSupported: false,
+      fold: null,
     });
 
     expect(
@@ -273,7 +281,21 @@ describe('getDeviceInfo', () => {
     ).toBe(false);
   });
 
-  it('classifies hinge-reported foldables, Split View panes, horizontalSizeClass, and systemColumnEdge', () => {
+  it('compares folds by value in deviceInfoEqual', () => {
+    const flat = getDeviceInfo(fixtures.iPhoneDuoInnerPortrait);
+    const again = getDeviceInfo(fixtures.iPhoneDuoInnerPortrait);
+    expect(flat.fold).not.toBe(again.fold);
+    expect(deviceInfoEqual(flat, again)).toBe(true);
+    expect(
+      deviceInfoEqual(flat, {
+        ...flat,
+        fold: { ...flat.fold!, active: true },
+      })
+    ).toBe(false);
+    expect(deviceInfoEqual(flat, { ...flat, fold: null })).toBe(false);
+  });
+
+  it('classifies hinge-reported foldables, Split View panes, and the fold of a half-open hinge', () => {
     // Closed Duo in horizontal-bar mode (no verticalBarEdge and no divisions, only UIHingeInteraction).
     expect(
       getDeviceInfo({
@@ -287,54 +309,55 @@ describe('getDeviceInfo', () => {
     ).toMatchObject({
       type: 'foldable',
       posture: 'folded',
-      hasHinge: true,
-      hasFold: false,
-      isFoldActive: false,
+      fold: null,
       isSplitView: false,
-      hasVerticalBar: false,
-      systemColumnEdge: null,
-      horizontalSizeClass: 'compact',
-    });
-
-    // Partially-open hinge posture sets half-opened and isFoldActive even before divisions update.
-    expect(
-      getDeviceInfo({
-        ...fixtures.iPhoneDuoInnerLandscape,
-        hasHinge: true,
-        hingeStatus: 'partially-open',
-      })
-    ).toMatchObject({
-      type: 'foldable',
-      posture: 'half-opened',
-      hasHinge: true,
-      isFoldActive: true,
-      systemColumnEdge: 'right',
-      hasVerticalBar: false,
       verticalBarEdge: null,
     });
+
+    // A partially-open hinge sets half-opened, and marks the fold active, even before divisions update.
+    const halfOpen = getDeviceInfo({
+      ...fixtures.iPhoneDuoInnerLandscape,
+      hasHinge: true,
+      hingeStatus: 'partially-open',
+    });
+    expect(halfOpen).toMatchObject({
+      type: 'foldable',
+      posture: 'half-opened',
+      verticalBarEdge: null,
+      fold: { active: true },
+    });
+
+    // Every fixture agrees: an active fold exactly when the posture is half-opened. (A closed hinge with an active
+    // division on the inner display can't happen, so it's left out.)
+    for (const fixture of Object.values(fixtures)) {
+      for (const hingeStatus of [
+        undefined,
+        'partially-open',
+        'fully-open',
+      ] as const) {
+        const device = getDeviceInfo({ ...fixture, hingeStatus });
+        if (device.fold) {
+          expect(device.fold.active).toBe(device.posture === 'half-opened');
+        }
+      }
+    }
 
     // Split View panes report isSplitView: true while full-screen inner modes report false.
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitLeft)).toMatchObject({
       isSplitView: true,
-      horizontalSizeClass: 'compact',
-      systemColumnEdge: 'left',
-      hasHinge: true,
+      verticalBarEdge: 'left',
     });
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerSplitRight)).toMatchObject({
       isSplitView: true,
-      horizontalSizeClass: 'compact',
-      systemColumnEdge: 'right',
-      hasHinge: true,
+      verticalBarEdge: 'right',
     });
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerLandscape)).toMatchObject({
       isSplitView: false,
-      systemColumnEdge: 'right',
-      hasVerticalBar: false,
+      verticalBarEdge: null,
     });
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerPortrait)).toMatchObject({
       isSplitView: false,
-      systemColumnEdge: null,
-      hasHinge: true,
+      verticalBarEdge: null,
     });
   });
 });

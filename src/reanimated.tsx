@@ -12,6 +12,7 @@ import { NativeSafeAreaView } from './nativeBridge';
 import {
   ChildInsets,
   SafeAreaView,
+  useAccessoryOption,
   useNativeSafeArea,
   useResolvedProps,
   type SafeAreaViewProps,
@@ -25,6 +26,10 @@ type NativeInsetsHandler = NonNullable<NativeProps['onInsetsChange']>;
 import { layoutAdjustment, ownEdges } from './style';
 import type { Edge, EdgeInsets, EdgeMode } from './types';
 
+/**
+ * `SafeAreaView`'s props (`granular`, `spacing`, `accessory`, `avoidUnderlying`, function children and all), and how
+ * the insets animate.
+ */
 export type AnimatedSafeAreaViewProps = SafeAreaViewProps & {
   /**
    * Animates every change of the insets with a Reanimated animation. A worklet that takes the value to go to and
@@ -46,10 +51,10 @@ const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaView);
 
 /**
  * A `SafeAreaView` whose insets Reanimated applies, so they can animate: a badge slides in as it passes the OS UI
- * instead of jumping. Everything else is `SafeAreaView`'s, `dynamic` included.
+ * instead of jumping. Everything else is `SafeAreaView`'s, `granular="dynamic"` and `accessory` included.
  *
  * ```tsx
- * <AnimatedSafeAreaView dynamic mode="offset" transition={(to) => { 'worklet'; return withSpring(to); }}>
+ * <AnimatedSafeAreaView granular="dynamic" mode="offset" transition={(to) => { 'worklet'; return withSpring(to); }}>
  * ```
  *
  * On iOS, the native view's reports go straight to the UI thread, the way `useAnimatedScrollHandler` gets scroll
@@ -135,9 +140,9 @@ function NativeAnimatedSafeAreaView({
   avoid,
   spacing,
   granular,
-  dynamic,
   avoidScrollingEdges,
-  underlying,
+  avoidUnderlying,
+  accessory,
   onInsetsChange,
   transition,
   insets: external,
@@ -152,10 +157,10 @@ function NativeAnimatedSafeAreaView({
     avoid,
     spacing,
     granular,
-    dynamic,
     avoidScrollingEdges,
-    underlying,
+    avoidUnderlying,
     onInsetsChange,
+    accessory: useAccessoryOption(accessory),
     ref,
   });
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
@@ -226,6 +231,8 @@ function MeasuredAnimatedSafeAreaView({
   onInsetsChange,
   style,
   edges,
+  granular,
+  accessory,
   ...rest
 }: AnimatedSafeAreaViewProps) {
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
@@ -242,6 +249,8 @@ function MeasuredAnimatedSafeAreaView({
     <AnimatedMeasuredView
       {...rest}
       edges={edges}
+      granular={granular}
+      accessory={accessory}
       mode={mode === 'margin' ? 'margin' : 'none'}
       onInsetsChange={(next) => {
         insets.value = next;

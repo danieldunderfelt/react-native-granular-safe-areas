@@ -1,4 +1,9 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
 import { Platform } from 'react-native';
 import { getVerticalBar } from './geometry';
 import {
@@ -15,10 +20,64 @@ export {
   type OverflowMenuOptions,
 };
 
-/** What the hook needs from a navigation object: React Navigation's and Expo Router's both have it. */
-export type HeaderNavigation = { setOptions(options: object): void };
+/**
+ * What the hook needs from a navigation object: React Navigation's and Expo Router's both have it. Typed ones
+ * (`NativeStackNavigationProp`) also tell the hook their header options and items.
+ */
+export type HeaderNavigation = {
+  setOptions(options: never): void;
+};
 
-export type SystemHeaderItemsOptions<Item, Options> = {
+/**
+ * A header item, as for native-stack's `unstable_headerRightItems`, when the navigation object doesn't say which type
+ * its items have: a button, a menu, spacing, or a custom element.
+ */
+export type SystemHeaderItem =
+  | {
+      type: 'button';
+      label?: string;
+      icon?: unknown;
+      onPress: () => void;
+      [key: string]: unknown;
+    }
+  | {
+      type: 'menu';
+      label?: string;
+      icon?: unknown;
+      menu: { items: readonly unknown[]; [key: string]: unknown };
+      [key: string]: unknown;
+    }
+  | { type: 'spacing'; spacing: number; [key: string]: unknown }
+  | { type: 'custom'; element: ReactElement; [key: string]: unknown };
+
+/** The screen options `Nav.setOptions` takes, or a plain record for an untyped navigation object. */
+export type NavigationOptionsOf<Nav> = Nav extends {
+  setOptions(options: infer Options): void;
+}
+  ? unknown extends Options
+    ? Record<string, unknown>
+    : [Options] extends [never]
+      ? Record<string, unknown>
+      : Options extends object
+        ? keyof Options extends never
+          ? Record<string, unknown>
+          : Options
+        : Record<string, unknown>
+  : Record<string, unknown>;
+
+/** The header item type of `Options.unstable_headerRightItems`, or {@link SystemHeaderItem} where it has none. */
+export type HeaderItemOf<Options> = Options extends {
+  unstable_headerRightItems?: infer Items;
+}
+  ? NonNullable<Items> extends (...args: never[]) => ReadonlyArray<infer Item>
+    ? Item
+    : SystemHeaderItem
+  : SystemHeaderItem;
+
+export type UseSystemHeaderItemsOptions<
+  Item = SystemHeaderItem,
+  Options = Record<string, unknown>,
+> = {
   /**
    * Items for the system's controls, as for `unstable_headerRightItems`: buttons, menus and spacing, with SF Symbols,
    * badges and the rest. On the iPhone Duo they go in the vertical bar, below the back button.
@@ -49,7 +108,7 @@ export type SystemHeaderItemsOptions<Item, Options> = {
   enabled?: boolean;
 };
 
-export type SystemHeaderItemsResult = {
+export type UseSystemHeaderItemsResult = {
   /**
    * `true` while the system shows the back button and the items in its own controls. Hide your own back button and
    * header buttons then: the screen has a native header, transparent and empty, whose controls UIKit puts in the
@@ -112,11 +171,28 @@ function useHasVerticalBar(): boolean {
 }
 
 /**
- * The shared implementation of `useSystemHeaderItems` for React Navigation and Expo Router: both take the same
- * native-stack options, through their own `navigation`.
+ * Header buttons drawn by the system, for native-stack screens (React Navigation or Expo Router) with a header of
+ * their own (`headerShown: false`). Pass the screen's `navigation`: from React Navigation's or Expo Router's
+ * `useNavigation()`, or the screen's props. A typed one (`NativeStackNavigationProp`) types the items and `fallback`.
+ *
+ * Where the system has a place for its controls (the iPhone Duo closed, or open in landscape), the screen gets a native
+ * header that is transparent and empty, with your items: UIKit puts its back button and the items in the vertical bar,
+ * as Liquid Glass, exactly as for a screen with a native header. Touches go through the empty header, and your own
+ * header still reaches the top. Everywhere else the screen gets `fallback` (by default `{ headerShown: false }`), and
+ * your own header shows its own buttons.
+ *
+ * ```tsx
+ * const navigation = useNavigation();
+ * const { shown } = useSystemHeaderItems(navigation, {
+ *   headerRightItems: [{ type: 'button', label: 'Share', icon: { type: 'sfSymbol', name: 'square.and.arrow.up' }, onPress: share }],
+ * });
+ * return <MyHeader back={!shown} actions={!shown} />;
+ * ```
+ *
+ * It sets the screen's options, so don't set the same header options elsewhere for that screen; put them in `fallback`.
  */
-export function useSystemHeaderItemsFor<Item, Options>(
-  navigation: HeaderNavigation,
+export function useSystemHeaderItems<Nav extends HeaderNavigation>(
+  navigation: Nav,
   {
     headerRightItems,
     headerLeftItems,
@@ -125,8 +201,11 @@ export function useSystemHeaderItemsFor<Item, Options>(
     overflowMenu,
     fallback,
     enabled = true,
-  }: SystemHeaderItemsOptions<Item, Options>
-): SystemHeaderItemsResult {
+  }: UseSystemHeaderItemsOptions<
+    HeaderItemOf<NavigationOptionsOf<Nav>>,
+    NavigationOptionsOf<Nav>
+  > = {}
+): UseSystemHeaderItemsResult {
   const store = useGranularSafeAreaStore();
   const hasVerticalBar = useHasVerticalBar();
   const shown = enabled && hasVerticalBar;
@@ -187,14 +266,14 @@ export function useSystemHeaderItemsFor<Item, Options>(
       return () => current;
     };
     if (shown) {
-      navigation.setOptions({
+      setOptions(navigation, {
         ...NATIVE_HEADER,
         headerBackVisible,
         unstable_headerRightItems: items('headerRightItems'),
         unstable_headerLeftItems: items('headerLeftItems'),
       });
     } else {
-      navigation.setOptions(fallbackOptions(latest.current.fallback));
+      setOptions(navigation, fallbackOptions(latest.current.fallback));
     }
     nativeHeaderSet.current = shown;
   }, [navigation, shown, headerBackVisible, rightKey, leftKey, fallbackKey]);
@@ -206,12 +285,19 @@ export function useSystemHeaderItemsFor<Item, Options>(
     () => () => {
       if (!nativeHeaderSet.current) return;
       nativeHeaderSet.current = false;
-      navigation.setOptions(fallbackOptions(latest.current.fallback));
+      setOptions(navigation, fallbackOptions(latest.current.fallback));
     },
     [navigation]
   );
 
   return { shown };
+}
+
+/** Sets options on any navigation object: its own option types are only for callers. */
+function setOptions(navigation: HeaderNavigation, options: object) {
+  (navigation as unknown as { setOptions(options: object): void }).setOptions(
+    options
+  );
 }
 
 /**

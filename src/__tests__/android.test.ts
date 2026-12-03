@@ -284,7 +284,6 @@ describe('getSystemControls on Android', () => {
       statusEdge: null,
       start: 0,
       cameras: [],
-      bottomBarInset: null,
     });
   });
 

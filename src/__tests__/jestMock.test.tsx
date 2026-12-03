@@ -6,32 +6,46 @@ jest.mock('react-native', () => {
       createElement(name, props);
   return { View: host('View'), Pressable: host('Pressable') };
 });
-jest.mock('react-native-safe-area-context', () => ({}));
+jest.mock('react-native-safe-area-context', () => {
+  const { createContext, useContext } = jest.requireActual('react');
+  const SafeAreaInsetsContext = createContext(null);
+  const SafeAreaFrameContext = createContext(null);
+  return {
+    SafeAreaInsetsContext,
+    SafeAreaFrameContext,
+    useSafeAreaInsets: () => useContext(SafeAreaInsetsContext),
+    useSafeAreaFrame: () => useContext(SafeAreaFrameContext),
+  };
+});
 
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import * as jestEntry from '../jest';
 import {
+  AnimatedSafeAreaView,
+  checkDiagnostics,
   fixtures,
+  getDiagnostics,
   getSystemHeaderItems,
-  GranularSafeAreaProvider,
   mockSafeAreaMetrics,
-  SafeAreaAccessory,
+  SafeAreaDebugOverlay,
   SafeAreaDefaults,
+  SafeAreaScope,
   SafeAreaView,
   ScrollEdgeBleed,
   SystemBackButton,
-  useBottomBarInset,
+  useParentSafeArea,
   useSafeAreaDevice,
   useSafeAreaDiagnostics,
-  useSafeAreaFold,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
   useSafeAreaInsetsFor,
+  useSafeAreaRegions,
   useSafeAreaStyle,
-  useSafeAreaViewInsets,
-  useSafeAreaViewStyle,
-  useSharedTopBand,
-  useSystemControls,
+  useSystemBars,
   useSystemHeaderItems,
-  useTabBarEdge,
-  useTabBarFrame,
+  type EdgeInsets,
+  type SafeAreaDeviceInfo,
+  type SystemBars,
 } from '../jest';
 
 // react-test-renderer is deprecated, but it's the lightest way to run hooks in Jest here.
@@ -58,21 +72,37 @@ function render(element: React.ReactElement) {
   return renderer;
 }
 
+const hostByTestId = (tree: ReactTestRenderer, testID: string) =>
+  tree.root.find(
+    (node) => node.props.testID === testID && typeof node.type === 'string'
+  );
+
 function Probe({ onRender }: { onRender: (value: unknown) => void }) {
+  const { edge, controls } = useSystemBars((bars) => ({
+    edge: bars.tabBar.edge,
+    controls: bars.controls?.edge ?? null,
+  }));
+  const { type, posture } = useSafeAreaDevice((device) => ({
+    type: device.type,
+    posture: device.posture,
+  }));
   onRender({
-    edge: useTabBarEdge(),
-    controls: useSystemControls()?.edge ?? null,
+    edge,
+    controls,
     header: useSafeAreaInsetsFor({ top: 0, height: 56 }, { granular: true })
       .right,
-    deviceType: useSafeAreaDevice().type,
-    devicePosture: useSafeAreaDevice().posture,
+    deviceType: type,
+    devicePosture: posture,
   });
   return null;
 }
 
+const navigation = { setOptions: jest.fn() };
+
 afterEach(() => {
   act(() => mounted.splice(0).forEach((renderer) => renderer.unmount()));
   mockSafeAreaMetrics(null);
+  navigation.setOptions.mockClear();
 });
 
 describe('the Jest mock', () => {
@@ -88,12 +118,12 @@ describe('the Jest mock', () => {
     });
   });
 
-  it('lays out for a fixture in a provider', () => {
+  it('lays out for a fixture in a scope', () => {
     const seen = jest.fn();
     render(
-      <GranularSafeAreaProvider mock={fixtures.iPhoneDuoOuterPortrait}>
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
         <Probe onRender={seen} />
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     );
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'right',
@@ -117,7 +147,7 @@ describe('the Jest mock', () => {
     );
   });
 
-  it('provides a no-op useSafeAreaDiagnostics stand-in in Jest', async () => {
+  it('provides a useSafeAreaDiagnostics stand-in with the same report shape', async () => {
     mockSafeAreaMetrics(fixtures.iPhoneDuoInnerBookFold);
     const onCheck = jest.fn();
     let diag!: ReturnType<typeof useSafeAreaDiagnostics>;
@@ -129,12 +159,31 @@ describe('the Jest mock', () => {
     expect(diag.report).toBeNull();
     expect(diag.fallbackActive).toBe(false);
     const result = await diag.checkNow();
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({
+      ok: true,
+      reason: null,
+      fallbackToBands: false,
+      checks: [],
+      failedChecks: [],
+    });
     expect(result.device).toMatchObject({
       type: 'foldable',
       posture: 'half-opened',
+      fold: { active: true },
     });
-    expect(onCheck).toHaveBeenCalledTimes(1);
+    expect(result.regions.length).toBeGreaterThan(0);
+    expect(typeof result.summary).toBe('string');
+    expect(new Date(result.timestamp).toISOString()).toBe(result.timestamp);
+    expect(onCheck).toHaveBeenCalledWith(result);
+
+    // The same report type as checkDiagnostics.
+    const checked = checkDiagnostics(null);
+    expect(Object.keys(checked).sort()).toEqual(
+      Object.keys(result)
+        .filter((key) => key !== 'diagnostics')
+        .sort()
+    );
+    await expect(getDiagnostics()).resolves.toBeNull();
   });
 
   it('shows your own back button where the system has no place for one', () => {
@@ -155,14 +204,14 @@ describe('the Jest mock', () => {
     const first = jest.fn();
     const second = jest.fn();
     const tree = render(
-      <GranularSafeAreaProvider mock={fixtures.iPhoneDuoOuterPortrait}>
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
         <SystemBackButton onPress={first}>
           <mine-back-button />
         </SystemBackButton>
         <SystemBackButton onPress={second} keepSpace>
           <mine-back-button />
         </SystemBackButton>
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     );
     const buttons = tree.root.findAll(
       (node) =>
@@ -182,11 +231,39 @@ describe('the Jest mock', () => {
     });
   });
 
+  it('calls function children of SystemBackButton with whether the system shows its button', () => {
+    const children = jest.fn((shown: boolean) => <mine-header back={!shown} />);
+    const plain = render(
+      <SystemBackButton onPress={() => {}} keepSpace>
+        {children}
+      </SystemBackButton>
+    );
+    expect(children).toHaveBeenLastCalledWith(false);
+    expect(plain.root.findByType('mine-header' as never).props.back).toBe(true);
+    // keepSpace doesn't wrap a function child.
+    expect(plain.root.findByType('mine-header' as never).parent?.type).not.toBe(
+      'View'
+    );
+    act(() => plain.unmount());
+
+    const duo = render(
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
+        <SystemBackButton onPress={() => {}}>{children}</SystemBackButton>
+      </SafeAreaScope>
+    );
+    expect(children).toHaveBeenLastCalledWith(true);
+    // Always rendered, so the function decides what to show either way.
+    expect(duo.root.findByType('mine-header' as never).props.back).toBe(false);
+    expect(duo.root.findAllByProps({ testID: 'SystemBackButton' })).not.toEqual(
+      []
+    );
+  });
+
   it('tells which icon the system would draw', () => {
     const tree = render(
-      <GranularSafeAreaProvider mock={fixtures.iPhoneDuoOuterPortrait}>
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
         <SystemBackButton onPress={() => {}} icon="close" />
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     );
     const [button] = tree.root.findAll(
       (node) =>
@@ -203,13 +280,13 @@ describe('the Jest mock', () => {
   it('keeps bottom tab bar and custom back buttons on Duo open in landscape while still reporting the status strip', () => {
     const seen = jest.fn();
     const tree = render(
-      <GranularSafeAreaProvider mock={fixtures.iPhoneDuoInnerLandscape}>
+      <SafeAreaScope mock={fixtures.iPhoneDuoInnerLandscape}>
         <Probe onRender={seen} />
         <SystemBackButton onPress={() => {}}>
           <mine-back-button />
         </SystemBackButton>
         <HeaderScreen onShare={() => {}} />
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     );
     expect(seen).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -231,30 +308,25 @@ describe('the Jest mock', () => {
 
   it('gives way when disabled', () => {
     const tree = render(
-      <GranularSafeAreaProvider mock={fixtures.iPhoneDuoOuterPortrait}>
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
         <SystemBackButton onPress={() => {}} enabled={false}>
           <mine-back-button />
         </SystemBackButton>
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     );
     expect(tree.root.findAllByType('mine-back-button' as never)).toHaveLength(
       1
     );
   });
 
-  it('applies band insets in SafeAreaView, SafeAreaAccessory, SafeAreaDefaults and hooks when metrics are mocked', () => {
-    const hostByTestId = (tree: ReactTestRenderer, testID: string) =>
-      tree.root.find(
-        (node) => node.props.testID === testID && typeof node.type === 'string'
-      );
-
+  it('applies band insets in SafeAreaView, accessories, SafeAreaDefaults and hooks when metrics are mocked', () => {
     const onInsets = jest.fn();
     // Without mocked metrics: untouched plain View, no onInsetsChange.
     const plain = render(
       <SafeAreaView
         testID="plain"
         edges={['right']}
-        gap={16}
+        spacing={16}
         style={{ paddingRight: 16 }}
         onInsetsChange={onInsets}
       />
@@ -265,21 +337,21 @@ describe('the Jest mock', () => {
     expect(onInsets).not.toHaveBeenCalled();
     act(() => plain.unmount());
 
-    // With Duo metrics: band padding, margin (with gap), offset, mode="none", SafeAreaDefaults, and hooks.
+    // With Duo metrics: band padding, margin (with spacing), offset, mode="none", SafeAreaDefaults, and hooks.
     mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
     const seen = jest.fn();
     function ChildReader() {
+      const content = useParentSafeArea({
+        paddingHorizontal: 16,
+        paddingBottom: 24,
+      });
       seen({
-        insets: useSafeAreaViewInsets(),
-        contentStyle: useSafeAreaViewStyle({
-          paddingHorizontal: 16,
-          paddingBottom: 24,
-        }),
-        largeContentStyle: useSafeAreaViewStyle({ paddingRight: 120 }),
-        marginStyle: useSafeAreaViewStyle(
-          { marginRight: 16 },
-          { mode: 'margin' }
-        ),
+        insets: content.insets,
+        contentStyle: content.style,
+        largeContentStyle: useParentSafeArea({ paddingRight: 120 }).style,
+        marginStyle: useParentSafeArea({ marginRight: 16 }, { mode: 'margin' })
+          .style,
+        rightOnly: useParentSafeArea(undefined, { edges: ['right'] }).style,
       });
       return null;
     }
@@ -288,7 +360,7 @@ describe('the Jest mock', () => {
     function StyleHookProbe() {
       hookStyle = useSafeAreaStyle({
         edges: ['right'],
-        gap: 16,
+        spacing: 16,
         style: { paddingRight: 16 },
         onInsetsChange: onStyleInsets,
       });
@@ -297,7 +369,7 @@ describe('the Jest mock', () => {
 
     const onNoneInsets = jest.fn();
     const tree = render(
-      <SafeAreaDefaults edges={['left', 'right']} gap={16}>
+      <SafeAreaDefaults edges={['left', 'right']} spacing={16}>
         <SafeAreaView testID="pad" style={{ paddingHorizontal: 16 }} />
         <SafeAreaView
           testID="margin"
@@ -309,7 +381,12 @@ describe('the Jest mock', () => {
           mode="margin"
           style={{ marginRight: 120 }}
         />
-        <SafeAreaView testID="offset" mode="offset" gap={0} />
+        <SafeAreaView testID="offset" mode="offset" spacing={0} />
+        <SafeAreaView
+          testID="additive"
+          edges={{ right: 'additive' }}
+          style={{ paddingRight: 16 }}
+        />
         <SafeAreaView
           testID="none"
           mode="none"
@@ -318,7 +395,11 @@ describe('the Jest mock', () => {
         >
           <ChildReader />
         </SafeAreaView>
-        <SafeAreaAccessory testID="accessory" style={{ paddingRight: 8 }} />
+        <SafeAreaView
+          testID="accessory"
+          accessory="bottom"
+          style={{ paddingRight: 8 }}
+        />
         <StyleHookProbe />
       </SafeAreaDefaults>
     );
@@ -338,6 +419,11 @@ describe('the Jest mock', () => {
       undefined,
       { transform: [{ translateX: -84 }, { translateY: 0 }] },
     ]);
+    // An edge given explicitly as additive keeps adding the overlap plus spacing to its own padding.
+    expect(hostByTestId(tree, 'additive').props.style).toEqual([
+      { paddingRight: 16 },
+      { paddingRight: 116 },
+    ]);
     expect(hostByTestId(tree, 'none').props.style).toBeUndefined();
     expect(onNoneInsets).toHaveBeenLastCalledWith({
       top: 0,
@@ -350,11 +436,14 @@ describe('the Jest mock', () => {
       contentStyle: { paddingRight: 100, paddingBottom: 50 },
       largeContentStyle: { paddingBottom: 50 },
       marginStyle: { marginRight: 100, marginBottom: 50 },
+      rightOnly: { paddingRight: 100 },
     });
     expect(hostByTestId(tree, 'accessory').props.style).toEqual([
       { paddingRight: 8 },
       { paddingRight: 100 },
     ]);
+    // `accessory` is the library's, not passed on to the view.
+    expect(hostByTestId(tree, 'accessory').props.accessory).toBeUndefined();
     expect(hookStyle.style).toEqual({ paddingRight: 100 });
     expect(hookStyle.insets).toEqual({
       top: 0,
@@ -370,15 +459,60 @@ describe('the Jest mock', () => {
     });
   });
 
-  it('reports hasVerticalBar / verticalBarEdge and systemControls.hasBars accurately for sheets', () => {
+  it('gives function children of SafeAreaView its insets and a style helper', () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    const seen = jest.fn();
+    render(
+      <SafeAreaView
+        mode="none"
+        edges={['right', 'bottom']}
+        spacing={16}
+        granular="dynamic"
+      >
+        {({ insets, style }) => {
+          seen({
+            insets,
+            content: style({ paddingHorizontal: 16 }),
+            margin: style({ marginBottom: 8 }, { mode: 'margin' }),
+            bottomOnly: style(undefined, { edges: ['bottom'] }),
+          });
+          return <mine-list />;
+        }}
+      </SafeAreaView>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      insets: { top: 0, right: 100, bottom: 50, left: 0 },
+      content: { paddingRight: 100, paddingBottom: 50 },
+      margin: { marginRight: 100, marginBottom: 50 },
+      bottomOnly: { paddingBottom: 50 },
+    });
+
+    // Offset views move as a whole: their children get no insets.
+    const offset = jest.fn(() => null);
+    render(
+      <SafeAreaView mode="offset" edges={['right']}>
+        {offset}
+      </SafeAreaView>
+    );
+    expect(offset).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        insets: { top: 0, right: 0, bottom: 0, left: 0 },
+      })
+    );
+  });
+
+  it('reports verticalBarEdge and controls.hasBars accurately for sheets', () => {
     const seen = jest.fn();
     function SheetProbe() {
-      const device = useSafeAreaDevice();
-      const controls = useSystemControls();
+      const verticalBarEdge = useSafeAreaDevice(
+        (device) => device.verticalBarEdge
+      );
+      const controls = useSystemBars((bars) => bars.controls);
       seen({
-        hasVerticalBar: device.hasVerticalBar,
-        verticalBarEdge: device.verticalBarEdge,
+        verticalBarEdge,
         hasBars: controls?.hasBars ?? false,
+        controlsHaveBottomBarInset:
+          controls !== null && 'bottomBarInset' in controls,
       });
       return null;
     }
@@ -386,23 +520,23 @@ describe('the Jest mock', () => {
     mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
     render(<SheetProbe />);
     expect(seen).toHaveBeenLastCalledWith({
-      hasVerticalBar: true,
       verticalBarEdge: 'right',
       hasBars: true,
+      controlsHaveBottomBarInset: false,
     });
 
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerLandscape));
     expect(seen).toHaveBeenLastCalledWith({
-      hasVerticalBar: false,
       verticalBarEdge: null,
       hasBars: false,
+      controlsHaveBottomBarInset: false,
     });
   });
 
-  it('exposes the visible UIKit tab bar frame through useTabBarFrame', () => {
+  it('exposes the visible UIKit tab bar through useSystemBars', () => {
     const seen = jest.fn();
     function TabBarProbe() {
-      seen({ edge: useTabBarEdge(), frame: useTabBarFrame() });
+      seen(useSystemBars((bars) => bars.tabBar));
       return null;
     }
 
@@ -440,10 +574,14 @@ describe('the Jest mock', () => {
     const seen = jest.fn();
     function SplitScreen() {
       const device = useSafeAreaDevice();
-      const { shown } = useSystemHeaderItems({
+      const { shown } = useSystemHeaderItems(navigation, {
         headerRightItems: [{ type: 'button', label: 'Add', onPress: onAdd }],
       });
-      seen({ edge: device.verticalBarEdge, headerShown: shown });
+      seen({
+        edge: device.verticalBarEdge,
+        splitView: device.isSplitView,
+        headerShown: shown,
+      });
       return (
         <SafeAreaView testID="split-root" edges={['left', 'right', 'bottom']}>
           <SystemBackButton onPress={onBack}>
@@ -457,6 +595,7 @@ describe('the Jest mock', () => {
     const tree = render(<SplitScreen />);
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'left',
+      splitView: true,
       headerShown: true,
     });
     const rootView = () =>
@@ -479,12 +618,302 @@ describe('the Jest mock', () => {
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitRight));
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'right',
+      splitView: true,
       headerShown: true,
     });
     expect(rootView().props.style).toEqual([
       undefined,
       { paddingRight: 84, paddingBottom: 34 },
     ]);
+    // The mock leaves the screen's options alone.
+    expect(navigation.setOptions).not.toHaveBeenCalled();
+  });
+});
+
+describe('selectors in the Jest mock', () => {
+  it('re-renders only when what a selector picks changes, and is safe with inline object selectors', () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortraitWithTabBar);
+    const renders = jest.fn();
+    const all = jest.fn();
+    function BarsProbe() {
+      const picked = useSystemBars((bars) => ({
+        edge: bars.tabBar.edge,
+        hasControls: bars.controls !== null,
+      }));
+      renders(picked);
+      return null;
+    }
+    function AllProbe() {
+      all(useSystemBars());
+      return null;
+    }
+    render(
+      <>
+        <BarsProbe />
+        <AllProbe />
+      </>
+    );
+    expect(renders).toHaveBeenCalledTimes(1);
+    expect(renders).toHaveBeenLastCalledWith({
+      edge: 'right',
+      hasControls: true,
+    });
+    const firstBars = all.mock.lastCall![0] as SystemBars;
+
+    // The bottom bar inset changes: the whole bars change, the picked parts don't.
+    act(() =>
+      mockSafeAreaMetrics({
+        ...fixtures.iPhoneDuoOuterPortraitWithTabBar,
+        bottomBarInset: 21,
+      })
+    );
+    expect(renders).toHaveBeenCalledTimes(1);
+    const secondBars = all.mock.lastCall![0] as SystemBars;
+    expect(secondBars).not.toBe(firstBars);
+    expect(secondBars.bottomBarInset).toBe(21);
+    expect(secondBars.tabBar).toBe(firstBars.tabBar);
+
+    // Opening the Duo changes the picked parts.
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerPortrait));
+    expect(renders).toHaveBeenCalledTimes(2);
+    expect(renders).toHaveBeenLastCalledWith({
+      edge: 'bottom',
+      hasControls: false,
+    });
+  });
+
+  it('takes a custom isEqual, and re-renders with a new selector', () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoInnerPortrait);
+    const seen = jest.fn();
+    function DeviceProbe({ field }: { field: keyof SafeAreaDeviceInfo }) {
+      seen(
+        useSafeAreaDevice(
+          (device) => [field, device[field]] as const,
+          (a, b) => a[0] === b[0] && a[1] === b[1]
+        )
+      );
+      return null;
+    }
+    const tree = render(<DeviceProbe field="type" />);
+    expect(seen).toHaveBeenLastCalledWith(['type', 'foldable']);
+    act(() => tree.update(<DeviceProbe field="posture" />));
+    expect(seen).toHaveBeenLastCalledWith(['posture', 'unfolded']);
+    const calls = seen.mock.calls.length;
+    // Still unfolded after another inner fixture: no re-render.
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerLandscape));
+    expect(seen.mock.calls.length).toBe(calls);
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerBookFold));
+    expect(seen).toHaveBeenLastCalledWith(['posture', 'half-opened']);
+  });
+
+  it('gives the whole device, with its fold, without a selector', () => {
+    const seen = jest.fn();
+    function DeviceProbe() {
+      seen(useSafeAreaDevice());
+      return null;
+    }
+    render(
+      <SafeAreaScope mock={fixtures.iPhoneDuoInnerBookFold}>
+        <DeviceProbe />
+      </SafeAreaScope>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      type: 'foldable',
+      posture: 'half-opened',
+      platform: 'ios',
+      granularSupported: true,
+      verticalBarEdge: null,
+      fold: {
+        frame: { x: 455.5, y: 0, width: 40, height: 669 },
+        orientation: 'vertical',
+        active: true,
+        placement: 'interior',
+      },
+      isSplitView: false,
+      model: null,
+      systemVersion: null,
+    });
+  });
+});
+
+describe('SafeAreaScope in the Jest mock', () => {
+  it('gives react-native-safe-area-context the mocked frame and insets', () => {
+    const seen = jest.fn();
+    function ContextProbe() {
+      seen({ insets: useSafeAreaInsets(), frame: useSafeAreaFrame() });
+      return null;
+    }
+    render(<ContextProbe />);
+    expect(seen).toHaveBeenLastCalledWith({ insets: null, frame: null });
+
+    const duo = fixtures.iPhoneDuoOuterPortrait;
+    const tree = render(
+      <SafeAreaScope mock={duo}>
+        <ContextProbe />
+      </SafeAreaScope>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      insets: duo.insets,
+      frame: { x: 0, y: 0, width: duo.width, height: duo.height },
+    });
+
+    // Without a mock, the contexts around it stay.
+    act(() =>
+      tree.update(
+        <SafeAreaScope>
+          <ContextProbe />
+        </SafeAreaScope>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith({ insets: null, frame: null });
+  });
+
+  it('compares with regular safe areas with refine={false}', () => {
+    const seen = jest.fn();
+    function RegionsProbe() {
+      seen(useSafeAreaRegions().map((region) => region.kind));
+      return null;
+    }
+    const tree = render(
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
+        <RegionsProbe />
+      </SafeAreaScope>
+    );
+    expect(seen.mock.lastCall![0]).toContain('status');
+    act(() =>
+      tree.update(
+        <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait} refine={false}>
+          <RegionsProbe />
+        </SafeAreaScope>
+      )
+    );
+    expect(seen.mock.lastCall![0]).toEqual(['inset', 'inset']);
+  });
+
+  it('sets defaults for the views inside', () => {
+    const tree = render(
+      <SafeAreaScope
+        mock={fixtures.iPhoneDuoOuterPortrait}
+        defaults={{ edges: ['right'], spacing: 16 }}
+      >
+        <SafeAreaView testID="scoped" style={{ paddingRight: 16 }} />
+        <SafeAreaView testID="own" spacing={0} edges={['bottom']} />
+      </SafeAreaScope>
+    );
+    expect(hostByTestId(tree, 'scoped').props.style).toEqual([
+      { paddingRight: 16 },
+      { paddingRight: 100 },
+    ]);
+    expect(hostByTestId(tree, 'own').props.style).toEqual([
+      undefined,
+      { paddingBottom: 34 },
+    ]);
+  });
+
+  it('freezes its metrics while inactive, and catches up when active again', () => {
+    const seen = jest.fn();
+    function ExtraProbe() {
+      const { bottomBarInset, sharedTopBand } = useSystemBars();
+      seen({
+        bottomBarInset,
+        sharedTopBand,
+        fold: useSafeAreaDevice((device) => device.fold),
+      });
+      return null;
+    }
+
+    const portrait = { ...fixtures.iPhoneDuoInnerPortrait, bottomBarInset: 19 };
+    const tree = render(
+      <SafeAreaScope mock={portrait} active>
+        <ScrollEdgeBleed testID="bleed">
+          <ExtraProbe />
+        </ScrollEdgeBleed>
+      </SafeAreaScope>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      bottomBarInset: 19,
+      sharedTopBand: { height: 82, left: 0, right: 144 },
+      fold: {
+        frame: { x: 0, y: 455.5, width: 669, height: 40 },
+        orientation: 'horizontal',
+        active: false,
+        placement: 'interior',
+      },
+    });
+    expect(tree.root.findByProps({ testID: 'bleed' })).toBeTruthy();
+
+    act(() =>
+      tree.update(
+        <SafeAreaScope mock={fixtures.iPhoneDuoInnerBookFold} active={false}>
+          <ScrollEdgeBleed testID="bleed">
+            <ExtraProbe />
+          </ScrollEdgeBleed>
+        </SafeAreaScope>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bottomBarInset: 19 })
+    );
+
+    act(() =>
+      tree.update(
+        <SafeAreaScope mock={fixtures.iPhoneDuoInnerBookFold} active>
+          <ScrollEdgeBleed testID="bleed">
+            <ExtraProbe />
+          </ScrollEdgeBleed>
+        </SafeAreaScope>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      bottomBarInset: null,
+      sharedTopBand: null,
+      fold: {
+        frame: { x: 455.5, y: 0, width: 40, height: 669 },
+        orientation: 'vertical',
+        active: true,
+        placement: 'interior',
+      },
+    });
+  });
+
+  it('draws no debug overlay', () => {
+    const tree = render(
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait} debug>
+        <SafeAreaDebugOverlay />
+      </SafeAreaScope>
+    );
+    expect(tree.toJSON()).toBeNull();
+  });
+});
+
+describe('AnimatedSafeAreaView in the Jest mock', () => {
+  it('applies the insets like SafeAreaView and writes them to the insets shared value', () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    const insets = { value: { top: 0, right: 0, bottom: 0, left: 0 } };
+    const onInsetsChange = jest.fn();
+    const transition = jest.fn((to: number) => to);
+    const tree = render(
+      <AnimatedSafeAreaView
+        testID="animated"
+        edges={['right']}
+        granular="dynamic"
+        accessory
+        insets={insets as never}
+        transition={transition}
+        onInsetsChange={onInsetsChange}
+      >
+        {({ insets: childInsets }) => <mine-child right={childInsets.right} />}
+      </AnimatedSafeAreaView>
+    );
+    const expected: EdgeInsets = { top: 0, right: 84, bottom: 0, left: 0 };
+    expect(insets.value).toEqual(expected);
+    expect(onInsetsChange).toHaveBeenLastCalledWith(expected);
+    expect(hostByTestId(tree, 'animated').props.style).toEqual([
+      undefined,
+      { paddingRight: 84 },
+    ]);
+    expect(hostByTestId(tree, 'animated').props.transition).toBeUndefined();
+    expect(tree.root.findByType('mine-child' as never).props.right).toBe(84);
   });
 });
 
@@ -495,7 +924,7 @@ function HeaderScreen({
   onShare: () => unknown;
   enabled?: boolean;
 }) {
-  const { shown } = useSystemHeaderItems({
+  const { shown } = useSystemHeaderItems(navigation, {
     enabled,
     headerRightItems: [{ type: 'button', label: 'Share', onPress: onShare }],
   });
@@ -532,6 +961,7 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     expect(getSystemHeaderItems()).not.toBeNull();
     act(() => tree.unmount());
     expect(getSystemHeaderItems()).toBeNull();
+    expect(navigation.setOptions).not.toHaveBeenCalled();
   });
 
   it('keeps working in later renders after pressing an async handler in a synchronous act', async () => {
@@ -568,7 +998,7 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     const b = jest.fn();
     const c = jest.fn();
     function OverflowScreen() {
-      useSystemHeaderItems({
+      useSystemHeaderItems(navigation, {
         maxVerticalItems: 2,
         headerRightItems: [
           { type: 'button', label: 'A', onPress: a },
@@ -591,81 +1021,117 @@ describe('useSystemHeaderItems in the Jest mock', () => {
   });
 });
 
-describe('new hooks, ScrollEdgeBleed, and provider active prop in Jest mock', () => {
-  it('exposes useBottomBarInset, useSharedTopBand, useSafeAreaFold, ScrollEdgeBleed, and paused providers', () => {
-    const seen = jest.fn();
-    function ExtraProbe() {
-      seen({
-        bottomBarInset: useBottomBarInset(),
-        sharedTopBand: useSharedTopBand(),
-        fold: useSafeAreaFold(),
-      });
-      return null;
+describe('the Jest entry', () => {
+  // No Node types in this project: just what the test needs.
+  const { readFileSync } = jest.requireActual<{
+    readFileSync(path: string, encoding: 'utf8'): string;
+  }>('fs');
+  const { join } = jest.requireActual<{
+    join(...parts: string[]): string;
+  }>('path');
+
+  /** The runtime (non-type) names an entry file exports. */
+  function runtimeExports(file: string): string[] {
+    const source = readFileSync(join(__dirname, '..', file), 'utf8');
+    const names: string[] = [];
+    for (const [, body] of source.matchAll(
+      /export\s*\{([^}]*)\}\s*from\s*'[^']+'/g
+    )) {
+      for (const raw of body!.split(',')) {
+        const name = raw.trim();
+        if (!name || name.startsWith('type ')) continue;
+        names.push(name.split(/\s+as\s+/).pop()!);
+      }
     }
+    for (const [, name] of source.matchAll(
+      /export\s+(?:async\s+)?function\s+(\w+)/g
+    )) {
+      names.push(name!);
+    }
+    return names;
+  }
 
-    const portrait = { ...fixtures.iPhoneDuoInnerPortrait, bottomBarInset: 19 };
-    const tree = render(
-      <GranularSafeAreaProvider mock={portrait} active>
-        <ScrollEdgeBleed testID="bleed">
-          <ExtraProbe />
-        </ScrollEdgeBleed>
-      </GranularSafeAreaProvider>
+  it('mirrors the runtime exports of the main, reanimated and diagnostics entries', () => {
+    const expected = [
+      ...runtimeExports('index.tsx'),
+      'AnimatedSafeAreaView',
+      ...runtimeExports('diagnostics.ts'),
+    ];
+    expect(expected).toEqual(
+      expect.arrayContaining([
+        'SafeAreaView',
+        'SafeAreaDefaults',
+        'SafeAreaScope',
+        'ScrollEdgeBleed',
+        'SystemBackButton',
+        'useSafeAreaStyle',
+        'useParentSafeArea',
+        'useSafeAreaInsetsFor',
+        'useSafeAreaRegions',
+        'useSafeAreaDevice',
+        'useSystemBars',
+        'useSystemHeaderItems',
+        'refreshSafeAreas',
+        'SafeAreaProvider',
+        'useSafeAreaInsets',
+        'useSafeAreaFrame',
+        'initialWindowMetrics',
+        'SafeAreaDebugOverlay',
+        'useSafeAreaDiagnostics',
+        'getDiagnostics',
+        'checkDiagnostics',
+      ])
     );
-    expect(seen).toHaveBeenLastCalledWith({
-      bottomBarInset: 19,
-      sharedTopBand: { height: 82, left: 0, right: 144 },
-      fold: {
-        frame: { x: 0, y: 455.5, width: 669, height: 40 },
-        orientation: 'horizontal',
-        active: false,
-        placement: 'interior',
-      },
-    });
-    expect(tree.root.findByProps({ testID: 'bleed' })).toBeTruthy();
-
-    // Pausing the provider freezes metrics while inactive, then catches up when active becomes true again.
-    act(() =>
-      tree.update(
-        <GranularSafeAreaProvider
-          mock={fixtures.iPhoneDuoInnerBookFold}
-          active={false}
-        >
-          <ScrollEdgeBleed testID="bleed">
-            <ExtraProbe />
-          </ScrollEdgeBleed>
-        </GranularSafeAreaProvider>
-      )
-    );
-    expect(seen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ bottomBarInset: 19 })
-    );
-
-    act(() =>
-      tree.update(
-        <GranularSafeAreaProvider mock={fixtures.iPhoneDuoInnerBookFold} active>
-          <ScrollEdgeBleed testID="bleed">
-            <ExtraProbe />
-          </ScrollEdgeBleed>
-        </GranularSafeAreaProvider>
-      )
-    );
-    expect(seen).toHaveBeenLastCalledWith({
-      bottomBarInset: null,
-      sharedTopBand: null,
-      fold: {
-        frame: { x: 455.5, y: 0, width: 40, height: 669 },
-        orientation: 'vertical',
-        active: true,
-        placement: 'interior',
-      },
-    });
+    for (const name of expected) {
+      expect(Object.keys(jestEntry)).toContain(name);
+    }
+    for (const name of [
+      'fixtures',
+      'mockSafeAreaMetrics',
+      'getSystemHeaderItems',
+    ]) {
+      expect(Object.keys(jestEntry)).toContain(name);
+    }
+    for (const removed of [
+      'GranularSafeAreaProvider',
+      'GranularSafeAreaDebugOverlay',
+      'SafeAreaAccessory',
+      'useSafeAreaViewInsets',
+      'useSafeAreaViewStyle',
+      'useSystemControls',
+      'useTabBarEdge',
+      'useTabBarFrame',
+      'useBottomBarInset',
+      'useSharedTopBand',
+      'useSafeAreaFold',
+      'useSystemBackButton',
+    ]) {
+      expect(Object.keys(jestEntry)).not.toContain(removed);
+      expect(expected).not.toContain(removed);
+    }
+    // The main entry keeps tools and diagnostics out.
+    const main = runtimeExports('index.tsx');
+    for (const name of [
+      'fixtures',
+      'SafeAreaDebugOverlay',
+      'getDiagnostics',
+      'checkDiagnostics',
+      'useSafeAreaDiagnostics',
+    ]) {
+      expect(main).not.toContain(name);
+    }
   });
 });
+
+declare const __dirname: string;
 
 declare global {
   namespace React.JSX {
     interface IntrinsicElements {
       'mine-back-button': {};
+      'mine-header': { back: boolean };
+      'mine-list': {};
+      'mine-child': { right: number };
     }
   }
 }

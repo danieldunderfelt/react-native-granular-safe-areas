@@ -107,8 +107,14 @@ export function useSystemBackButton({
 }
 
 export type SystemBackButtonProps = UseSystemBackButtonOptions & {
-  /** Your own back button. It's shown where the system has no place for one, and hidden while the system shows it. */
-  children?: ReactNode;
+  /**
+   * Your own back button. It's shown where the system has no place for one, and hidden while the system shows it.
+   *
+   * A function is called with `shown` (whether the system shows its button) and always rendered, so you decide what to
+   * show either way, such as a header that drops its own back button and moves its title over. `keepSpace` doesn't
+   * apply to it.
+   */
+  children?: ReactNode | ((shown: boolean) => ReactNode);
   /**
    * Keep your button's space while the system shows its own: it stays laid out, invisible, untouchable and hidden from
    * screen readers, instead of being unmounted, so a header that lays it out in a row keeps its title where it was.
@@ -134,6 +140,14 @@ export function SystemBackButton({
   ...options
 }: SystemBackButtonProps) {
   const { shown, button } = useSystemBackButton(options);
+  if (typeof children === 'function') {
+    return (
+      <>
+        {button}
+        {children(shown)}
+      </>
+    );
+  }
   if (keepSpace) {
     return (
       <>

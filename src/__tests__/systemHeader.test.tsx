@@ -6,10 +6,10 @@ import { GranularSafeAreaStore } from '../store';
 import {
   collapseVerticalHeaderItems,
   shapeKey,
-  useSystemHeaderItemsFor,
+  useSystemHeaderItems,
   verticalHeaderSlotBudget,
   withLatestHandlers,
-  type SystemHeaderItemsOptions,
+  type UseSystemHeaderItemsOptions,
 } from '../systemHeader';
 import type { GranularSafeAreaMetrics } from '../types';
 
@@ -61,10 +61,13 @@ function Screen({
   onResult,
 }: {
   navigation: { setOptions: jest.Mock };
-  options: SystemHeaderItemsOptions<Item, Record<string, unknown>>;
+  options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>;
   onResult: (shown: boolean) => void;
 }) {
-  onResult(useSystemHeaderItemsFor(navigation, options).shown);
+  onResult(
+    useSystemHeaderItems(navigation, options as UseSystemHeaderItemsOptions)
+      .shown
+  );
   return null;
 }
 
@@ -74,7 +77,7 @@ function setup(metrics: GranularSafeAreaMetrics) {
   const shown = jest.fn();
   let renderer!: ReturnType<typeof create>;
   const render = (
-    options: SystemHeaderItemsOptions<Item, Record<string, unknown>> | null
+    options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>> | null
   ) =>
     act(() => {
       const element = (
