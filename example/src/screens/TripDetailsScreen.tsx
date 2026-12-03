@@ -3,6 +3,7 @@ import {
   useRoute,
   type RouteProp,
 } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   Alert,
   Pressable,
@@ -14,8 +15,8 @@ import {
 import {
   SafeAreaView,
   useSafeAreaInsets,
+  useSystemHeaderItems,
 } from 'react-native-granular-safe-areas';
-import { useSystemHeaderItems } from 'react-native-granular-safe-areas/native-stack';
 import { LightStatusBar } from '../components/LightStatusBar';
 import type { RootStackParamList } from '../navigation';
 import { useAvoid } from '../settings';
@@ -27,7 +28,8 @@ import { TRIPS } from '../trips';
  * empty native header (`useSystemHeaderItems`). Everywhere else the floating buttons show.
  */
 export function TripDetailsScreen() {
-  const navigation = useNavigation();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { params } = useRoute<RouteProp<RootStackParamList, 'TripDetails'>>();
   const trip = TRIPS.find((t) => t.code === params.code) ?? TRIPS[0]!;
   const avoid = useAvoid();
@@ -35,7 +37,7 @@ export function TripDetailsScreen() {
   // On the Duo the top inset is 0, but the display's corners are round: keep the buttons clear of them.
   const buttonTop = Math.max(top + 8, 24);
   const share = () => Alert.alert(`Share ${trip.route}`);
-  const { shown } = useSystemHeaderItems({
+  const { shown } = useSystemHeaderItems(navigation, {
     headerRightItems: [
       {
         type: 'button',

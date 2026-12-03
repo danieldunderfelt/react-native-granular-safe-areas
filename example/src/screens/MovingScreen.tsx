@@ -28,13 +28,13 @@ const BEHAVIORS = [
   {
     label: 'dynamic',
     note: 'Follows itself as it moves',
-    props: { dynamic: true },
+    props: { granular: 'dynamic' },
     color: '#34c759',
   },
   {
     label: 'dynamic, springy',
     note: 'The same, animated with Reanimated',
-    props: { dynamic: true, transition: spring },
+    props: { granular: 'dynamic', transition: spring },
     color: '#007aff',
   },
 ] as const;

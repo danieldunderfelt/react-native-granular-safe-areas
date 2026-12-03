@@ -5,12 +5,14 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type {
+  GranularSafeAreaMetrics,
+  SafeAreaRegionKind,
+} from 'react-native-granular-safe-areas';
 import {
   fixtures,
   type FixtureName,
-  type GranularSafeAreaMetrics,
-  type SafeAreaRegionKind,
-} from 'react-native-granular-safe-areas';
+} from 'react-native-granular-safe-areas/testing';
 
 /**
  * - `granular`: the library as intended.

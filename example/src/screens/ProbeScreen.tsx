@@ -9,13 +9,15 @@ import {
   View,
 } from 'react-native';
 import {
-  checkDiagnostics,
-  getDiagnostics,
   SafeAreaView,
   useSafeAreaDevice,
   useSafeAreaRegions,
-  type DiagnosticsCheckResult,
 } from 'react-native-granular-safe-areas';
+import {
+  checkDiagnostics,
+  getDiagnostics,
+  type SafeAreaDiagnosticReport,
+} from 'react-native-granular-safe-areas/diagnostics';
 import { useGranularSafeAreaMetrics } from 'react-native-granular-safe-areas/testing';
 
 /**
@@ -26,7 +28,7 @@ export function ProbeScreen() {
   const device = useSafeAreaDevice();
   const metrics = useGranularSafeAreaMetrics();
   const regions = useSafeAreaRegions();
-  const [check, setCheck] = useState<DiagnosticsCheckResult | null>(null);
+  const [check, setCheck] = useState<SafeAreaDiagnosticReport | null>(null);
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
 
   const collect = async () => {

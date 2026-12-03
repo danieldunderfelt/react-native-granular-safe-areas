@@ -47,13 +47,13 @@ function ListRow({
   avoid: ReturnType<typeof useAvoid>;
 }) {
   const [on, setOn] = useState(false);
-  // The row clips itself (rounded corners), and the safe area view inside it keeps 16 pt from the column with `gap`,
-  // whether or not the row's padding is its own.
+  // The row clips itself (rounded corners), and the safe area view inside it keeps 16 pt from the column with
+  // `spacing`, whether or not the row's padding is its own.
   return (
     <View style={styles.row}>
       <SafeAreaView
         edges={['left', 'right']}
-        gap={16}
+        spacing={16}
         avoid={avoid}
         style={styles.rowContent}
       >

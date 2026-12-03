@@ -2,10 +2,10 @@ import { NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { Platform } from 'react-native';
 import {
-  fixtures,
-  GranularSafeAreaProvider,
   SafeAreaProvider,
+  SafeAreaScope,
 } from 'react-native-granular-safe-areas';
+import { fixtures } from 'react-native-granular-safe-areas/testing';
 import { DeviceFrame } from './DeviceFrame';
 import { linking, RootStack } from './navigation';
 import { JsSheetProvider } from './overlays';
@@ -49,20 +49,20 @@ function Root() {
     </JsSheetProvider>
   );
 
-  // No provider is needed: views follow the app's window on their own. One only comes in to simulate a recorded
+  // No scope is needed: views follow the app's window on their own. One only comes in to simulate a recorded
   // device, to compare with plain bands, or to draw the regions.
   const app =
     metrics || overlay || avoidance !== 'granular' ? (
-      <GranularSafeAreaProvider
+      <SafeAreaScope
         // Remount when the simulated device changes, so nothing measured for the old one lingers.
         key={fixture ?? 'device'}
         mock={metrics}
-        granular={avoidance === 'granular'}
+        refine={avoidance === 'granular'}
         debug={overlay}
       >
         {navigation}
         <StatusBar style="dark" />
-      </GranularSafeAreaProvider>
+      </SafeAreaScope>
     ) : (
       <>
         {navigation}

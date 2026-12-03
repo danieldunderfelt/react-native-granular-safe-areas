@@ -9,11 +9,11 @@ import {
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-granular-safe-areas';
 import {
   fixtures,
-  SafeAreaView,
   type FixtureName,
-} from 'react-native-granular-safe-areas';
+} from 'react-native-granular-safe-areas/testing';
 import type { RootStackParamList } from '../navigation';
 import { useAvoid, useSettings, type Avoidance } from '../settings';
 
@@ -63,7 +63,7 @@ const DEMOS: {
   {
     route: 'Sheet',
     title: 'Form sheet',
-    detail: 'A native sheet, with no provider of its own',
+    detail: 'A native sheet, with no scope of its own',
   },
   {
     route: 'Modal',

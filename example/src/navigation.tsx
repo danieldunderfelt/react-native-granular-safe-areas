@@ -82,7 +82,7 @@ function TabsScreen() {
 }
 
 /**
- * A native sheet. It's presented outside the app's root view, on top of the screen it came from, and needs no provider
+ * A native sheet. It's presented outside the app's root view, on top of the screen it came from, and needs no scope
  * of its own: its content ignores that screen's tab bar and accessories, and keeps clear of the home indicator.
  */
 function SheetScreen() {

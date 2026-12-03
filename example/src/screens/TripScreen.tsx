@@ -2,12 +2,11 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  SafeAreaAccessory,
   SafeAreaView,
+  SystemBackButton,
+  useParentSafeArea,
   useSafeAreaInsets,
   useSafeAreaInsetsFor,
-  useSafeAreaViewInsets,
-  SystemBackButton,
 } from 'react-native-granular-safe-areas';
 import { AnimatedSafeAreaView } from 'react-native-granular-safe-areas/reanimated';
 import { withSpring } from 'react-native-reanimated';
@@ -28,8 +27,9 @@ function spring(to: number) {
  * A layout like the one in the README's screenshot: a custom header, a scrolling list of cards with a badge, and
  * floating controls. It shows each behavior: the list content keeps clear of the whole column (the default), the
  * floating controls avoid only what's beside them (`granular`), and the badges follow their cards as they scroll
- * (`dynamic`). The next flight bar at the bottom is an accessory: the list ends above it, while the overlays opened
- * from the list cover it and ignore it. The header uses manual insets, and its back button `SystemBackButton`.
+ * (`granular="dynamic"`). The next flight bar at the bottom is an accessory: the list ends above it, while the
+ * overlays opened from the list cover it and ignore it. The header uses manual insets, and its back button
+ * `SystemBackButton`.
  */
 export function TripScreen() {
   const navigation =
@@ -102,7 +102,8 @@ export function TripScreen() {
         An accessory, like a boarding pass button: padded clear of the home indicator and of a tab bar beside it, and
         avoided by the content beneath it. Sheets and modals cover it, so they ignore it.
       */}
-      <SafeAreaAccessory
+      <SafeAreaView
+        accessory
         granular
         edges={['left', 'right', 'bottom']}
         avoid={avoid}
@@ -117,7 +118,7 @@ export function TripScreen() {
             <Text style={styles.qrText}>▦</Text>
           </Pressable>
         </View>
-      </SafeAreaAccessory>
+      </SafeAreaView>
     </View>
   );
 }
@@ -128,7 +129,9 @@ function TripList({ top }: { top: number }) {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const avoid = useAvoid();
   const jsSheet = useJsSheet();
-  const { bottom } = useSafeAreaViewInsets();
+  const {
+    insets: { bottom },
+  } = useParentSafeArea();
   return (
     <ScrollView
       contentContainerStyle={[
@@ -164,7 +167,7 @@ function TripList({ top }: { top: number }) {
             </View>
             {/* Dynamic: the badge follows its card, and springs in only while it passes a region. */}
             <AnimatedSafeAreaView
-              dynamic
+              granular="dynamic"
               mode="offset"
               edges={['left', 'right']}
               spacing={4}

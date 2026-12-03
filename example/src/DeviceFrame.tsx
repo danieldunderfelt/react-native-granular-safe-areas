@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import type { GranularSafeAreaMetrics } from 'react-native-granular-safe-areas';
+import { getSystemControls } from 'react-native-granular-safe-areas/testing';
 import {
   SafeAreaFrameContext,
   SafeAreaInsetsContext,
-  type GranularSafeAreaMetrics,
-} from 'react-native-granular-safe-areas';
-import { getSystemControls } from 'react-native-granular-safe-areas/testing';
+} from 'react-native-safe-area-context';
 
 /**
  * Web preview of a recorded device: a frame of the device's size that feeds the recorded insets to
