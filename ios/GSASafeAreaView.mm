@@ -323,7 +323,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   BOOL _reportInsets;
   BOOL _underlying;
   UIEdgeInsets _margins;
-  /// `SafeAreaAccessory`: the id this view registers under as a region owner, and where it last said it's drawn.
+  /// `<SafeAreaView accessory>`: the id this view registers under as a region owner, and where it last said it's drawn.
   NSInteger _ownerId;
   CGRect _reportedAccessoryFrame;
   BOOL _accessoryShown;
@@ -677,7 +677,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 }
 
-/// `SafeAreaAccessory`: tells JS where the view is drawn, for the region it takes, or `CGRectNull` when it isn't.
+/// `<SafeAreaView accessory>`: tells JS where the view is drawn, for the region it takes, or `CGRectNull` when it isn't.
 - (void)reportAccessoryFrame:(CGRect)frame
 {
   if (_ownerId == 0 || _eventEmitter == nullptr) {

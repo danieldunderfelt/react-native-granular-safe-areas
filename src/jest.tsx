@@ -24,6 +24,7 @@
 // The drop-ins from react-native-safe-area-context come through as they are; mock that library as its README says.
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -92,7 +93,7 @@ import type {
 } from './SafeAreaView';
 import type { SafeAreaScopeProps } from './SafeAreaScope';
 import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
-import { useStoreSelector } from './selector';
+import { shallowEqual, useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { flattenStyle, layoutAdjustment, offsetStyle, ownEdges } from './style';
 import {
@@ -104,8 +105,6 @@ import {
 import type {
   SystemBackButtonIcon,
   SystemBackButtonProps,
-  UseSystemBackButtonOptions,
-  UseSystemBackButtonResult,
 } from './SystemBackButton';
 import type {
   HeaderItemOf,
@@ -116,17 +115,20 @@ import type {
   UseSystemHeaderItemsResult,
 } from './systemHeader';
 import type {
+  AndroidInsetSources,
   Edge,
   EdgeInsets,
   EdgeMode,
   Edges,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
+  ReservedRegionFrame,
   SafeAreaGranularMode,
   SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
   ScrollAxes,
+  SystemBarFrame,
 } from './types';
 
 // The same drop-ins from react-native-safe-area-context as the main entry.
@@ -401,7 +403,19 @@ export function useParentSafeArea(
   options?: ParentSafeAreaStyleOptions
 ): ParentSafeArea {
   const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  return { insets, style: parentStyle(insets, modes, style, options) };
+  const nextStyle = parentStyle(insets, modes, style, options);
+  const cacheRef = useRef<ParentSafeArea | null>(null);
+  const cached = cacheRef.current;
+  if (
+    cached &&
+    cached.insets === insets &&
+    shallowEqual(cached.style, nextStyle)
+  ) {
+    return cached;
+  }
+  const result: ParentSafeArea = { insets, style: nextStyle };
+  cacheRef.current = result;
+  return result;
 }
 
 /**
@@ -545,26 +559,39 @@ export function ScrollEdgeBleed({
 export function useSafeAreaDiagnostics(
   options: UseSafeAreaDiagnosticsOptions = {}
 ): UseSafeAreaDiagnosticsResult {
-  const { device, fallbackToBands, regions } = useSnapshot();
-  const checkNow = (): Promise<SafeAreaDiagnosticReport> => {
-    const report: SafeAreaDiagnosticReport = {
+  const store = useStore();
+  const { fallbackToBands } = useSnapshot();
+  const [report, setReport] = useState<SafeAreaDiagnosticReport | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const checkNow = useCallback((): Promise<SafeAreaDiagnosticReport> => {
+    const current = store.getSnapshot();
+    const next: SafeAreaDiagnosticReport = {
       ok: true,
       reason: null,
       summary: 'Jest mock active; native diagnostics skipped.',
-      platform: device.platform,
-      device,
-      regions: [...regions],
-      fallbackToBands,
+      platform: current.device.platform,
+      device: current.device,
+      regions: [...current.regions],
+      fallbackToBands: current.fallbackToBands,
       checks: [],
       failedChecks: [],
       timestamp: new Date().toISOString(),
-      ...(options.includeDiagnostics ? { diagnostics: null } : {}),
+      ...(optionsRef.current.includeDiagnostics ? { diagnostics: null } : {}),
     };
-    options.onCheck?.(report);
-    return Promise.resolve(report);
-  };
-  return { report: null, fallbackActive: fallbackToBands, checkNow };
+    setReport(next);
+    optionsRef.current.onCheck?.(next);
+    return Promise.resolve(next);
+  }, [store]);
+
+  return { report, fallbackActive: fallbackToBands, checkNow };
 }
+
+type MockBackButtonOptions = Pick<
+  SystemBackButtonProps,
+  'onPress' | 'enabled' | 'icon' | 'accessibilityLabel'
+>;
 
 /**
  * As on the device: the most recently mounted enabled one is shown where the mocked metrics have a place for it. Every
@@ -575,7 +602,7 @@ function useSystemBackButton({
   enabled = true,
   icon = 'back',
   accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
-}: UseSystemBackButtonOptions): UseSystemBackButtonResult {
+}: MockBackButtonOptions): { shown: boolean; button: ReactElement } {
   const store = useStore();
   const [id] = useState(() => store.createBackButtonId());
   const onPressRef = useRef(onPress);
@@ -833,10 +860,15 @@ export function getSystemHeaderItems<
         : options.maxVerticalItems === 'auto' && metrics
           ? verticalHeaderSlotBudget(metrics, headerBackVisible)
           : null;
+    const hasRight =
+      options.headerRightItems !== undefined &&
+      options.headerRightItems.some((item) => !isSpacingHeaderItem(item));
+    const leftBudget =
+      budget != null && hasRight && budget > 1 ? budget - 1 : budget;
     const leftCollapsed =
       collapseVerticalHeaderItems(
         options.headerLeftItems,
-        budget,
+        leftBudget,
         options.overflowMenu
       ) ?? [];
     const leftUsed = leftCollapsed.filter(
@@ -876,6 +908,7 @@ export function getDiagnostics(): Promise<Record<string, unknown> | null> {
 
 export {
   checkDiagnostics,
+  type AndroidInsetSources,
   type AnimatedSafeAreaViewProps,
   type CheckDiagnosticsOptions,
   type DiagnosticCheck,
@@ -888,10 +921,13 @@ export {
   type GranularInsetsOptions,
   type GranularPlacement,
   type GranularSafeAreaMetrics,
+  type HeaderItemOf,
   type HeaderNavigation,
+  type NavigationOptionsOf,
   type OverflowMenuOptions,
   type ParentSafeArea,
   type ParentSafeAreaStyleOptions,
+  type ReservedRegionFrame,
   type SafeAreaDefaultsOptions,
   type SafeAreaDeviceInfo,
   type SafeAreaDevicePosture,
@@ -913,6 +949,7 @@ export {
   type SharedTopBand,
   type SystemBackButtonIcon,
   type SystemBackButtonProps,
+  type SystemBarFrame,
   type SystemBars,
   type SystemControls,
   type SystemHeaderItem,

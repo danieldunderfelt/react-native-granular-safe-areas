@@ -1,5 +1,6 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
+import { useMemo } from 'react';
 import { Platform } from 'react-native';
 import {
   SafeAreaProvider,
@@ -38,8 +39,10 @@ export default function App() {
 function Root() {
   const { avoidance, overlay, fixture, liveActivity } = useSettings();
   const recorded = fixture ? fixtures[fixture] : null;
-  const metrics =
-    recorded && liveActivity ? withLiveActivity(recorded) : recorded;
+  const metrics = useMemo(
+    () => (recorded && liveActivity ? withLiveActivity(recorded) : recorded),
+    [recorded, liveActivity]
+  );
 
   const navigation = (
     <JsSheetProvider>

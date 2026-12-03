@@ -84,7 +84,7 @@ export interface NativeProps extends ViewProps {
   /** Also avoid app UI drawn beneath the view, for transparent overlays that should keep clear of it anyway. */
   underlying?: CodegenTypes.WithDefault<boolean, false>;
   /**
-   * `SafeAreaAccessory`: the id the view registers under as a region owner, and reports where it's drawn with
+   * `<SafeAreaView accessory>`: the id the view registers under as a region owner, and reports where it's drawn with
    * `onAccessoryChange`. 0 for a plain `SafeAreaView`.
    */
   ownerId?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;

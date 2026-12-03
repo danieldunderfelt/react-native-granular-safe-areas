@@ -275,9 +275,10 @@ Returns `{ shown: boolean }`.
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
 `GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaGranularMode`, `GranularPlacement`, `SafeAreaRegion`,
-`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`,
-`SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`, `SystemTabBar`, `SharedTopBand`, `SystemControls`,
-`ScrollEdgeBleedProps`, `SystemBackButtonProps`, `SystemBackButtonIcon`, `HeaderNavigation`, `OverflowMenuOptions`,
+`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics`, `AndroidInsetSources`, `ReservedRegionFrame`,
+`SystemBarFrame`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`,
+`SystemTabBar`, `SharedTopBand`, `SystemControls`, `ScrollEdgeBleedProps`, `SystemBackButtonProps`,
+`SystemBackButtonIcon`, `HeaderNavigation`, `HeaderItemOf`, `NavigationOptionsOf`, `OverflowMenuOptions`,
 `SystemHeaderItem`, `UseSystemHeaderItemsOptions`, `UseSystemHeaderItemsResult`, and `react-native-safe-area-context`'s
 `Edge`, `Edges`, `EdgeMode`, `EdgeRecord`, `EdgeInsets`, `Rect`, `Metrics`, `SafeAreaProviderProps`.
 
@@ -370,9 +371,9 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 - Inside `<SafeAreaScope mock={...}>`, `react-native-safe-area-context`'s `useSafeAreaInsets()` and
   `useSafeAreaFrame()` follow the mock too.
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemBars`, `useSafeAreaDevice`,
-  `useSafeAreaInsetsFor`, `useSafeAreaDiagnostics`, and `useSystemHeaderItems`, which leaves `navigation` alone and
-  applies `maxVerticalItems` overflow collapsing). `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay`
-  renders `null`.
+  `useSafeAreaInsetsFor`, and `useSystemHeaderItems`, which leaves `navigation` alone and applies `maxVerticalItems`
+  overflow collapsing). `useSafeAreaDiagnostics` is a lightweight stand-in whose `checkNow()` resolves to a passing
+  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders `null`.
 - `SystemBackButton` renders a pressable stand-in with `testID="SystemBackButton"` where the system would show its
   button, carrying `icon` and `systemImage` (the SF Symbol the system draws), and supports both element and
   `(shown) => ReactNode` children.

@@ -2,14 +2,11 @@ import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { GranularSafeAreaMetrics } from 'react-native-granular-safe-areas';
 import { getSystemControls } from 'react-native-granular-safe-areas/testing';
-import {
-  SafeAreaFrameContext,
-  SafeAreaInsetsContext,
-} from 'react-native-safe-area-context';
 
 /**
- * Web preview of a recorded device: a frame of the device's size that feeds the recorded insets to
- * react-native-safe-area-context (so React Navigation follows them) and draws stand-ins for the OS UI on top.
+ * Web preview of a recorded device: a frame of the device's size that draws stand-ins for the OS UI on top. The
+ * `SafeAreaScope mock={metrics}` inside feeds the recorded frame and insets to both granular hooks and
+ * react-native-safe-area-context.
  */
 export function DeviceFrame({
   metrics,
@@ -18,7 +15,6 @@ export function DeviceFrame({
   metrics: GranularSafeAreaMetrics;
   children: ReactNode;
 }) {
-  const frame = { x: 0, y: 0, width: metrics.width, height: metrics.height };
   return (
     <View style={styles.backdrop}>
       <View
@@ -27,11 +23,7 @@ export function DeviceFrame({
           { width: metrics.width, height: metrics.height },
         ]}
       >
-        <SafeAreaFrameContext.Provider value={frame}>
-          <SafeAreaInsetsContext.Provider value={metrics.insets}>
-            {children}
-          </SafeAreaInsetsContext.Provider>
-        </SafeAreaFrameContext.Provider>
+        {children}
         <FakeSystemUI metrics={metrics} />
       </View>
     </View>

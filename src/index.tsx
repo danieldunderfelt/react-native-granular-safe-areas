@@ -59,7 +59,9 @@ export {
 } from './SystemBackButton';
 export {
   useSystemHeaderItems,
+  type HeaderItemOf,
   type HeaderNavigation,
+  type NavigationOptionsOf,
   type OverflowMenuOptions,
   type SystemHeaderItem,
   type UseSystemHeaderItemsOptions,
@@ -77,11 +79,14 @@ export type {
   SystemTabBar,
 } from './geometry';
 export type {
+  AndroidInsetSources,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
+  ReservedRegionFrame,
   SafeAreaGranularMode,
   SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
   ScrollAxes,
+  SystemBarFrame,
 } from './types';

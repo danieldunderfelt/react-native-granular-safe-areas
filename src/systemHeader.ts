@@ -101,7 +101,7 @@ export type UseSystemHeaderItemsOptions<
   overflowMenu?: OverflowMenuOptions;
   /**
    * The screen's header options where the system has no place for its controls (everywhere except the iPhone Duo
-   * closed, or open in landscape). Defaults to `{ headerShown: false }`: your own header.
+   * closed, or inner-display Split View). Defaults to `{ headerShown: false }`: your own header.
    */
   fallback?: Partial<Options>;
   /** `false` always uses `fallback`. Defaults to `true`. */
@@ -175,11 +175,11 @@ function useHasVerticalBar(): boolean {
  * their own (`headerShown: false`). Pass the screen's `navigation`: from React Navigation's or Expo Router's
  * `useNavigation()`, or the screen's props. A typed one (`NativeStackNavigationProp`) types the items and `fallback`.
  *
- * Where the system has a place for its controls (the iPhone Duo closed, or open in landscape), the screen gets a native
- * header that is transparent and empty, with your items: UIKit puts its back button and the items in the vertical bar,
- * as Liquid Glass, exactly as for a screen with a native header. Touches go through the empty header, and your own
- * header still reaches the top. Everywhere else the screen gets `fallback` (by default `{ headerShown: false }`), and
- * your own header shows its own buttons.
+ * Where the system has a place for its controls (the iPhone Duo closed, or inner-display Split View), the screen gets a
+ * native header that is transparent and empty, with your items: UIKit puts its back button and the items in the
+ * vertical bar, as Liquid Glass, exactly as for a screen with a native header. Touches go through the empty header, and
+ * your own header still reaches the top. Everywhere else the screen gets `fallback` (by default `{ headerShown: false }`),
+ * and your own header shows its own buttons.
  *
  * ```tsx
  * const navigation = useNavigation();
@@ -222,8 +222,13 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
       : maxVerticalItems === 'auto'
         ? autoBudget
         : null;
+  const hasRight =
+    headerRightItems !== undefined &&
+    headerRightItems.some((item) => !isSpacingHeaderItem(item));
+  const leftBudget =
+    budget != null && hasRight && budget > 1 ? budget - 1 : budget;
   const effectiveLeftItems = shown
-    ? collapseVerticalHeaderItems(headerLeftItems, budget, overflowMenu)
+    ? collapseVerticalHeaderItems(headerLeftItems, leftBudget, overflowMenu)
     : headerLeftItems;
   const leftUsed = effectiveLeftItems
     ? effectiveLeftItems.filter((item) => !isSpacingHeaderItem(item)).length

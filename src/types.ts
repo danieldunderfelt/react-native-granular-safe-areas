@@ -156,7 +156,7 @@ export type AndroidInsetSources = {
  * - `padding` (default): the children move in; the view's box and background stay. For views sized by their parent.
  * - `margin`: the view's box moves in, and so does whatever is laid out next to it.
  * - `offset`: the whole view moves, with a transform on top of its own. For floating buttons, badges and anything
- *   sized by its content. On iOS it's applied natively, in the same frame.
+ *   sized by its content. On iOS and Android it's applied natively, in the same frame.
  * - `none`: nothing is applied; read the insets with `onInsetsChange`.
  */
 export type SafeAreaMode = 'padding' | 'margin' | 'offset' | 'none';
@@ -167,8 +167,9 @@ export type SafeAreaMode = 'padding' | 'margin' | 'offset' | 'none';
  * - `false` (default): the whole inset band on each edge it overlaps, like a regular safe area.
  * - `true`: only the regions it overlaps where it's laid out (the status cluster, a camera, a bar). For fixed UI.
  * - `'dynamic'`: follows the view as it moves, and avoids only the regions it overlaps right now: a badge on a
- *   scrolling card moves in while it passes the OS UI. On iOS the view follows itself natively, in the same frame as
- *   whatever moved it; `offset` is applied natively too, while `padding` and `margin` follow a frame or two later.
+ *   scrolling card moves in while it passes the OS UI. On iOS and Android the view follows itself natively, in the same
+ *   frame as whatever moved it; `offset` is applied natively too, while `padding` and `margin` follow a frame or two
+ *   later.
  */
 export type SafeAreaGranularMode = boolean | 'dynamic';
 

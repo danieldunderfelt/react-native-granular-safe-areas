@@ -620,9 +620,11 @@ export function getSafeAreaFold(
   const chosen = valid.find((d) => d.active) ?? valid[0];
   if (!chosen) return null;
   const { frame } = chosen;
-  // A half-open hinge is active even where the division itself doesn't say so, so `fold.active` always agrees with
-  // the device's `'half-opened'` posture.
-  const active = chosen.active || metrics.hingeStatus === 'partially-open';
+  // A half-open hinge is active even where the division itself doesn't say so, while a closed hinge is never active,
+  // so `fold.active` agrees with the device's `'half-opened'` posture.
+  const active =
+    metrics.hingeStatus !== 'closed' &&
+    (chosen.active || metrics.hingeStatus === 'partially-open');
   const orientation: 'vertical' | 'horizontal' =
     frame.width > frame.height ? 'horizontal' : 'vertical';
   const tolerance = 1;

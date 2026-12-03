@@ -14,7 +14,7 @@ import { backButtonSystemImage, type BackButtonIcon } from './store';
 
 export type SystemBackButtonIcon = BackButtonIcon;
 
-export type UseSystemBackButtonOptions = {
+export type SystemBackButtonProps = {
   /** Called when the system back button is pressed. */
   onPress: () => unknown;
   /** Turn the system back button off, e.g. while the screen can't go back. Defaults to `true`. */
@@ -23,36 +23,42 @@ export type UseSystemBackButtonOptions = {
   icon?: SystemBackButtonIcon;
   /** Read by VoiceOver. Defaults to "Back", or "Close" with the `close` icon. */
   accessibilityLabel?: string;
+  /**
+   * Your own back button. It's shown where the system has no place for one, and hidden while the system shows it.
+   *
+   * A function is called with `shown` (whether the system shows its button) and always rendered, so you decide what to
+   * show either way, such as a header that drops its own back button and moves its title over. `keepSpace` doesn't
+   * apply to it.
+   */
+  children?: ReactNode | ((shown: boolean) => ReactNode);
+  /**
+   * Keep your button's space while the system shows its own: it stays laid out, invisible, untouchable and hidden from
+   * screen readers, instead of being unmounted, so a header that lays it out in a row keeps its title where it was.
+   * Your button is then wrapped in a plain `View`, whether it shows or not. Defaults to `false`.
+   */
+  keepSpace?: boolean;
 };
 
-export type UseSystemBackButtonResult = {
-  /** `true` while the system shows the back button. Hide your own back button then. */
+type BackButtonOptions = Pick<
+  SystemBackButtonProps,
+  'onPress' | 'enabled' | 'icon' | 'accessibilityLabel'
+>;
+
+type BackButtonResult = {
   shown: boolean;
-  /**
-   * Render this anywhere in the screen. It's an invisible view that tells the library whether the screen is showing,
-   * and draws the system back button, as part of the screen, so it moves and leaves with it.
-   */
   button: ReactElement;
 };
 
 /**
- * Puts a back button where the system has a place for one in its own controls, the way UIKit does for a navigation
- * controller: on the iPhone Duo, at the top of the vertical bar, right below the status cluster. Use it for screens with
- * a custom header, which don't get the system's button. Where there's no such place, `shown` is `false` and your own
- * back button stays.
- *
- * When several screens offer one, the most recent screen that is showing wins. A screen is showing while it's in the
- * window, neither it nor an ancestor is hidden or fully transparent (`opacity: 0`, `display: 'none'`), and it sits
- * inside the window and any clipping ancestors — including when slid off screen with a transform (`translateY`) or
- * animated on the UI thread. For anything else that keeps a mounted screen from the user, turn it off with `enabled`.
- * `SystemBackButton` is this hook as a component.
+ * Registers a back button with the store and anchors the native glass button inside the screen.
+ * Internal helper powering {@link SystemBackButton}.
  */
-export function useSystemBackButton({
+function useSystemBackButton({
   onPress,
   enabled = true,
   icon = 'back',
   accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
-}: UseSystemBackButtonOptions): UseSystemBackButtonResult {
+}: BackButtonOptions): BackButtonResult {
   const store = useGranularSafeAreaStore();
   const [id] = useState(() => store.createBackButtonId());
   const onPressRef = useRef(onPress);
@@ -105,23 +111,6 @@ export function useSystemBackButton({
 
   return { shown: state !== null, button };
 }
-
-export type SystemBackButtonProps = UseSystemBackButtonOptions & {
-  /**
-   * Your own back button. It's shown where the system has no place for one, and hidden while the system shows it.
-   *
-   * A function is called with `shown` (whether the system shows its button) and always rendered, so you decide what to
-   * show either way, such as a header that drops its own back button and moves its title over. `keepSpace` doesn't
-   * apply to it.
-   */
-  children?: ReactNode | ((shown: boolean) => ReactNode);
-  /**
-   * Keep your button's space while the system shows its own: it stays laid out, invisible, untouchable and hidden from
-   * screen readers, instead of being unmounted, so a header that lays it out in a row keeps its title where it was.
-   * Your button is then wrapped in a plain `View`, whether it shows or not. Defaults to `false`.
-   */
-  keepSpace?: boolean;
-};
 
 /**
  * Wrap your custom back button in this to make it native where the system has a place for one: on the iPhone Duo it

@@ -60,7 +60,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   /** `mode="margin"`: the margin JS added, which moved the view's box in. It's measured without it. */
   private val margins = RectF()
   private val initialInsets = RectF()
-  /** `SafeAreaAccessory`: the id this view registers under as a region owner, and where it last said it's drawn. */
+  /** `<SafeAreaView accessory>`: the id this view registers under as a region owner, and where it last said it's drawn. */
   private var ownerId = 0
   private var accessoryShown = false
   private val reportedAccessory = RectF()
@@ -565,7 +565,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     }
   }
 
-  /** `SafeAreaAccessory`: tells JS where the view is drawn, for the region it takes. */
+  /** `<SafeAreaView accessory>`: tells JS where the view is drawn, for the region it takes. */
   private fun reportAccessory(frame: RectF) {
     if (accessoryShown &&
         abs(frame.left - reportedAccessory.left) < epsilon &&

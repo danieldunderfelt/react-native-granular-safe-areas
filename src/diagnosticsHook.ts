@@ -156,7 +156,6 @@ export function useSafeAreaDiagnostics(
 
   const checkNow = useCallback(async (): Promise<SafeAreaDiagnosticReport> => {
     const runId = ++runIdRef.current;
-    const timestamp = new Date().toISOString();
     const initialSnapshot = store.getSnapshot();
 
     if (store.isMocked) {
@@ -170,7 +169,7 @@ export function useSafeAreaDiagnostics(
         fallbackToBands: initialSnapshot.fallbackToBands,
         checks: [],
         failedChecks: [],
-        timestamp,
+        timestamp: new Date().toISOString(),
         ...(includeDiagnostics ? { diagnostics: null } : {}),
       };
       if (mountedRef.current && runId === runIdRef.current) {
@@ -192,7 +191,7 @@ export function useSafeAreaDiagnostics(
         fallbackToBands: true,
         checks: [],
         failedChecks: [],
-        timestamp,
+        timestamp: new Date().toISOString(),
         ...(includeDiagnostics ? { diagnostics: null } : {}),
       };
       if (mountedRef.current && runId === runIdRef.current) {
@@ -230,7 +229,7 @@ export function useSafeAreaDiagnostics(
         fallbackToBands: true,
         checks: [check],
         failedChecks: [check],
-        timestamp,
+        timestamp: new Date().toISOString(),
         ...(includeDiagnostics ? { diagnostics: null } : {}),
       };
       if (mountedRef.current && runId === runIdRef.current) {
@@ -270,7 +269,7 @@ export function useSafeAreaDiagnostics(
         fallbackToBands: autoFallback ? true : latest.fallbackToBands,
         checks: [check],
         failedChecks: [check],
-        timestamp,
+        timestamp: new Date().toISOString(),
         ...(includeDiagnostics ? { diagnostics: null } : {}),
       };
       if (mountedRef.current && runId === runIdRef.current) {
@@ -302,9 +301,8 @@ export function useSafeAreaDiagnostics(
       : store.getSnapshot().fallbackToBands;
     const next: SafeAreaDiagnosticReport = {
       ...result,
-      regions: result.regions ?? [],
       fallbackToBands: effectiveFallback,
-      timestamp,
+      timestamp: new Date().toISOString(),
       ...(includeDiagnostics ? { diagnostics: raw } : {}),
     };
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -7,12 +7,13 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { edgeModes, ZERO_INSETS } from './geometry';
+import { EDGES, insetsEqual, ZERO_INSETS } from './geometry';
 import { NativeSafeAreaView } from './nativeBridge';
 import {
   ChildInsets,
-  SafeAreaView,
+  SafeAreaViewImpl,
   useAccessoryOption,
+  useEdgeModes,
   useNativeSafeArea,
   useResolvedProps,
   type SafeAreaViewProps,
@@ -47,7 +48,7 @@ export type AnimatedSafeAreaViewProps = SafeAreaViewProps & {
 const AnimatedNativeView = NativeSafeAreaView
   ? Animated.createAnimatedComponent(NativeSafeAreaView)
   : null;
-const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaView);
+const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaViewImpl);
 
 /**
  * A `SafeAreaView` whose insets Reanimated applies, so they can animate: a badge slides in as it passes the OS UI
@@ -57,8 +58,9 @@ const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaView);
  * <AnimatedSafeAreaView granular="dynamic" mode="offset" transition={(to) => { 'worklet'; return withSpring(to); }}>
  * ```
  *
- * On iOS, the native view's reports go straight to the UI thread, the way `useAnimatedScrollHandler` gets scroll
- * events, so the animation starts on the next frame without a trip through JavaScript. Elsewhere they come from JS.
+ * On iOS and Android, the native view's reports go straight to the UI thread, the way `useAnimatedScrollHandler` gets
+ * scroll events, so the animation starts on the next frame without a trip through JavaScript. Elsewhere they come from
+ * JS.
  */
 export function AnimatedSafeAreaView(props: AnimatedSafeAreaViewProps) {
   const resolved = useResolvedProps(props);
@@ -133,7 +135,7 @@ function useInsetsStyle(
   });
 }
 
-/** iOS: the native view reports to the UI thread, where Reanimated applies the insets. */
+/** iOS and Android: the native view reports to the UI thread, where Reanimated applies the insets. */
 function NativeAnimatedSafeAreaView({
   edges,
   mode = 'padding',
@@ -166,10 +168,13 @@ function NativeAnimatedSafeAreaView({
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
   const insets = external ?? own;
 
-  // Start from what JS measured before the first frame, until the native side reports.
+  // Start from what JS measured before the first frame, and keep a newly swapped `insets` shared value up to date
+  // without overwriting UI-thread writes on ordinary re-renders.
   const { initialInsets } = native.props;
+  const latestInsetsRef = useRef<EdgeInsets>(native.insets);
+  latestInsetsRef.current = native.insets;
   useLayoutEffect(() => {
-    insets.value = initialInsets;
+    insets.value = latestInsetsRef.current;
   }, [insets, initialInsets]);
 
   const { report } = native;
@@ -223,7 +228,7 @@ function NativeAnimatedSafeAreaView({
   );
 }
 
-/** The web: the view measures itself from JS and hands the insets to Reanimated. */
+/** Web (or fallback when the native view is unavailable): measured from JS and handed to Reanimated. */
 function MeasuredAnimatedSafeAreaView({
   mode = 'padding',
   transition,
@@ -233,11 +238,39 @@ function MeasuredAnimatedSafeAreaView({
   edges,
   granular,
   accessory,
+  children,
   ...rest
 }: AnimatedSafeAreaViewProps) {
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
   const insets = external ?? own;
-  const modes = useMemo(() => edgeModes(edges), [edges]);
+  const modes = useEdgeModes(edges);
+  const accessoryOption = useAccessoryOption(accessory);
+  const [measuredInsets, setMeasuredInsets] = useState<EdgeInsets>(ZERO_INSETS);
+  const onInsetsChangeRef = useRef(onInsetsChange);
+  useLayoutEffect(() => {
+    onInsetsChangeRef.current = onInsetsChange;
+  });
+  const handleInsetsChange = useCallback(
+    (next: EdgeInsets) => {
+      insets.value = next;
+      setMeasuredInsets((prev) => (insetsEqual(prev, next) ? prev : next));
+      onInsetsChangeRef.current?.(next);
+    },
+    [insets]
+  );
+
+  // In offset mode, Reanimated applies translateX/Y directly to this view while the inner view runs in `mode="none"`,
+  // so pass a correction to cancel the view's own transform out of `getBoundingClientRect()`.
+  const dx = measuredInsets.left - measuredInsets.right;
+  const dy = measuredInsets.top - measuredInsets.bottom;
+  const correction =
+    mode === 'offset'
+      ? { top: dy, right: -dx, bottom: -dy, left: dx }
+      : ZERO_INSETS;
+  const correctionKey = EDGES.map((edge) => correction[edge]).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableCorrection = useMemo(() => correction, [correctionKey]);
+
   const animatedStyle = useInsetsStyle(
     insets,
     mode === 'margin' ? 'none' : mode,
@@ -245,18 +278,26 @@ function MeasuredAnimatedSafeAreaView({
     transition,
     style
   );
+  const content =
+    mode === 'offset' ? (
+      <ChildInsets insets={ZERO_INSETS} modes={modes}>
+        {children}
+      </ChildInsets>
+    ) : (
+      children
+    );
   return (
     <AnimatedMeasuredView
       {...rest}
       edges={edges}
       granular={granular}
-      accessory={accessory}
+      accessory={accessoryOption}
+      correction={stableCorrection}
       mode={mode === 'margin' ? 'margin' : 'none'}
-      onInsetsChange={(next) => {
-        insets.value = next;
-        onInsetsChange?.(next);
-      }}
+      onInsetsChange={handleInsetsChange}
       style={[style, animatedStyle]}
-    />
+    >
+      {content}
+    </AnimatedMeasuredView>
   );
 }

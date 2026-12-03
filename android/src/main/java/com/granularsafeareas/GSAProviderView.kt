@@ -7,7 +7,7 @@ import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.ReactViewManager
 import java.lang.ref.WeakReference
 
-/** `GranularSafeAreaProvider`'s native view: reports its metrics, in its own coordinates, whenever they change. */
+/** `SafeAreaScope`'s native view: reports its metrics, in its own coordinates, whenever they change. */
 class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewGroup(reactContext) {
   private val monitor =
       GSAMetricsMonitor(this, { reactContext.currentActivity }) { payload ->

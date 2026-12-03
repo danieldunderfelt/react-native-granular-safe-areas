@@ -327,11 +327,11 @@ describe('getDeviceInfo', () => {
       fold: { active: true },
     });
 
-    // Every fixture agrees: an active fold exactly when the posture is half-opened. (A closed hinge with an active
-    // division on the inner display can't happen, so it's left out.)
+    // Every fixture agrees: an active fold exactly when the posture is half-opened, across every hinge status.
     for (const fixture of Object.values(fixtures)) {
       for (const hingeStatus of [
         undefined,
+        'closed',
         'partially-open',
         'fully-open',
       ] as const) {

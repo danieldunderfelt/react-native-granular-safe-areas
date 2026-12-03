@@ -42,6 +42,7 @@ import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
 import { createOwnerId } from './owners';
 import { useScrollViewAxes } from './scrollContext';
+import { shallowEqual } from './selector';
 import type {
   AccessoryChangeEvent,
   InsetsChangeEvent,
@@ -100,9 +101,9 @@ export type SafeAreaViewProps = Omit<ViewProps, 'children'> &
      *   moves in, a button in the free stretch of the column stays at the edge. In a scroll view, where its position
      *   along the scroll axis isn't fixed, it avoids whole bands anyway.
      * - `'dynamic'`: follows the view as it moves and avoids only the regions it overlaps right now: a badge on a
-     *   scrolling card moves in while it passes the OS UI. On iOS the view follows itself natively, in the same frame
-     *   as whatever moved it (scrolling, layout, gestures, transitions, Reanimated, Animated). `offset` is applied
-     *   natively too; `padding` and `margin` change layout, so they follow a frame or two later.
+     *   scrolling card moves in while it passes the OS UI. On iOS and Android the view follows itself natively, in the
+     *   same frame as whatever moved it (scrolling, layout, gestures, transitions, Reanimated, Animated). `offset` is
+     *   applied natively too; `padding` and `margin` change layout, so they follow a frame or two later.
      */
     granular?: SafeAreaGranularMode;
     /**
@@ -288,10 +289,19 @@ export function useParentSafeArea(
   options?: ParentSafeAreaStyleOptions
 ): ParentSafeArea {
   const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  return {
-    insets,
-    style: parentStyle(insets, modes, style, options),
-  };
+  const nextStyle = parentStyle(insets, modes, style, options);
+  const cacheRef = useRef<ParentSafeArea | null>(null);
+  const cached = cacheRef.current;
+  if (
+    cached &&
+    cached.insets === insets &&
+    shallowEqual(cached.style, nextStyle)
+  ) {
+    return cached;
+  }
+  const result: ParentSafeArea = { insets, style: nextStyle };
+  cacheRef.current = result;
+  return result;
 }
 
 function parentStyle(
@@ -322,7 +332,7 @@ export type ImplProps = Omit<SafeAreaViewProps, 'accessory'> & {
   correction?: EdgeInsets;
 };
 
-function SafeAreaViewImpl(props: ImplProps) {
+export function SafeAreaViewImpl(props: ImplProps) {
   return NativeSafeAreaView ? (
     <NativeBackedSafeAreaView {...props} />
   ) : (
@@ -331,7 +341,7 @@ function SafeAreaViewImpl(props: ImplProps) {
 }
 
 /** The edge modes for `edges`, the same object for as long as they don't change. */
-function useEdgeModes(edges: Edges | undefined) {
+export function useEdgeModes(edges: Edges | undefined) {
   const modes = edgeModes(edges);
   const key = EDGES.map((edge) => modes[edge]).join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -470,8 +480,27 @@ export function useNativeSafeArea({
   const setRef = useMergedRef(ref, forwardedRef);
   const scroll = useScrollViewAxes();
   const [initialInsets, setInitialInsets] = useState<EdgeInsets>(ZERO_INSETS);
+
+  // Register the accessory host node whenever the view becomes an accessory (including after mount), and re-tag an
+  // already-reported region immediately if `accessory`'s edge changes without the native view moving.
+  const accessoryOwner = accessory?.owner;
   useLayoutEffect(() => {
-    if (accessory) store.setAccessoryNode(accessory.owner, ref.current);
+    if (accessoryOwner !== undefined) {
+      store.setAccessoryNode(accessoryOwner, ref.current);
+    }
+  }, [store, accessoryOwner]);
+  useLayoutEffect(() => {
+    if (!accessory) return;
+    const existing = store.getAccessory(accessory.owner);
+    if (existing) {
+      store.setAccessory(
+        accessory.owner,
+        accessoryRegion(store, accessory, existing.frame)
+      );
+    }
+  }, [store, accessory]);
+
+  useLayoutEffect(() => {
     const snapshot = store.getSnapshot();
     const node = ref.current;
     const element = measureRect(node);
@@ -530,7 +559,7 @@ export function useNativeSafeArea({
   };
 }
 
-/** iOS: measures itself natively. JS hands it the regions, and applies padding and margin when told to. */
+/** iOS and Android: measures itself natively. JS hands it the regions, and applies padding and margin when told to. */
 function NativeBackedSafeAreaView({
   edges,
   mode = 'padding',
@@ -598,7 +627,7 @@ function NativeBackedSafeAreaView({
   );
 }
 
-/** The web: measured from JS. */
+/** Web (or fallback when the native view is unavailable): measured from JS. */
 function MeasuredSafeAreaView({
   edges,
   mode = 'padding',

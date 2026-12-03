@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Native side of `GranularSafeAreaProvider`. Reports `GSAMetricsForView(self)` to JS whenever it changes.
+/// Native side of `SafeAreaScope`. Reports `GSAMetricsForView(self)` to JS whenever it changes.
 @interface GSAProviderView : RCTViewComponentView
 
 /// The provider a view measures in: the nearest one above it, or else the outermost one in its window. Sheets and

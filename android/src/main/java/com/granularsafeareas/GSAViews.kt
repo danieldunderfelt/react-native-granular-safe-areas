@@ -156,7 +156,7 @@ internal object GSAViews {
 }
 
 /**
- * The views that draw app UI with a region of its own (`SafeAreaAccessory`), by the owner id JS gave them, so views can
+ * The views that draw app UI with a region of its own (`<SafeAreaView accessory>`), by the owner id JS gave them, so views can
  * tell whether it's drawn on top of them.
  */
 internal object GSAOwners {

@@ -622,14 +622,14 @@ Router, a `_layout` with `<Stack />` instead of `<Slot />`, even for a single sc
 | Option | Default | |
 | --- | --- | --- |
 | `edges` | all four | Edges the element may be pushed in from, as a list or per edge |
-| `granular` | `false` | `false` (whole bands), `true` (only overlapping regions where laid out), or `'dynamic'` (`SafeAreaView` only: follows the view as it moves) |
-| `mode` | `'padding'` | `SafeAreaView` only. `padding`, `margin`, `offset` or `none` |
-| `spacing` | `0` | Minimum clearance (in points) from what the element avoids; with `edges` omitted or a list, `SafeAreaView` uses `'maximum'` edges |
-| `accessory` | `false` | `SafeAreaView` only. `true` or an `Edge`; marks the view as floating app UI other views avoid |
+| `granular` | `false` | `false` (whole bands), `true` (only overlapping regions where laid out), or `'dynamic'` (`SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`: follows the view as it moves) |
+| `mode` | `'padding'` | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. `padding`, `margin`, `offset` or `none` |
+| `spacing` | `0` | Minimum clearance (in points) from what the element avoids; with `edges` omitted or a list, views and `useSafeAreaStyle` use `'maximum'` edges |
+| `accessory` | `false` | `SafeAreaView` and `AnimatedSafeAreaView`. `true` or an `Edge`; marks the view as floating app UI other views avoid |
 | `avoid` | everything except `'fold'` | Region kinds to avoid: `inset`, `status`, `cutout`, `controls`, `accessory`, `fold`. `[]` avoids nothing |
 | `avoidScrollingEdges` | `false` | Also avoid regions on edges a scroll view scrolls towards (e.g. a horizontal carousel avoiding the side column) |
-| `avoidUnderlying` | `false` | `SafeAreaView` only. Also avoid app UI drawn beneath the view |
-| `onInsetsChange` | | `SafeAreaView` only. Called with the view's insets, once measured and whenever they change |
+| `avoidUnderlying` | `false` | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. Also avoid app UI drawn beneath the view |
+| `onInsetsChange` | | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. Called with the view's insets, once measured and whenever they change |
 | `scrollable` | | `useSafeAreaInsetsFor` only. `'vertical'` or `'horizontal'` |
 
 Folds aren't avoided by default: a full-width header that spans a book fold shouldn't be squeezed onto one half. Add
@@ -742,7 +742,8 @@ afterEach(() => mockSafeAreaMetrics(null));
 ```
 
 The hooks then return what they would on that device: `useSystemBars`, `useSafeAreaRegions`, `useSafeAreaDevice`,
-`useSafeAreaInsetsFor`, `useSafeAreaDiagnostics`, and `useSystemHeaderItems`. `SafeAreaView`, `AnimatedSafeAreaView`,
+`useSafeAreaInsetsFor`, and `useSystemHeaderItems` (`useSafeAreaDiagnostics` is a lightweight stand-in whose `checkNow()`
+resolves to a passing report for the mocked device). `SafeAreaView`, `AnimatedSafeAreaView`,
 `SafeAreaDefaults`, `useSafeAreaStyle`, and `useParentSafeArea` apply the mocked metrics' band insets (`padding`,
 `margin`, `offset`, `mode="none"`, `spacing`, function children, and `onInsetsChange`), so layout tests work directly
 without a custom `SafeAreaView` mock, and inside `<SafeAreaScope mock>`, `useSafeAreaInsets()` and

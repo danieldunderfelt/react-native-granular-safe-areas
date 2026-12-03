@@ -200,6 +200,10 @@ export class GranularSafeAreaStore {
     this.update(this.snapshot.metrics);
   }
 
+  getAccessory(owner: number): SafeAreaRegion | undefined {
+    return this.accessories.get(owner);
+  }
+
   /** The web: an accessory's element, to tell from the document order whether it's drawn on top of another one. */
   setAccessoryNode(owner: number, node: HostInstance | null) {
     if (node) this.accessoryNodes.set(owner, node);
@@ -324,6 +328,7 @@ export class GranularSafeAreaStore {
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
     const metricsChanged =
+      previous.metrics !== metrics &&
       JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
     const deviceChanged = !deviceInfoEqual(previous.device, device);
     const systemBarsChanged = systemBars !== previous.systemBars;
@@ -346,7 +351,7 @@ export class GranularSafeAreaStore {
     this.snapshot = {
       regions: regionsChanged ? regions : previous.regions,
       bands: bandsChanged ? bands : previous.bands,
-      metrics,
+      metrics: metricsChanged ? metrics : previous.metrics,
       systemBars,
       backButton: backButtonChanged ? backButton : previous.backButton,
       device: deviceChanged ? device : previous.device,

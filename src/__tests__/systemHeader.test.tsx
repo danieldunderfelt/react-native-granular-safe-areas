@@ -410,4 +410,35 @@ describe('vertical overflow support', () => {
     expect(landscapeItems).toHaveLength(1);
     expect(landscapeItems[0]).toMatchObject({ type: 'menu', label: 'More' });
   });
+
+  it('respects maxVerticalItems across combined left and right items when budget >= 2', () => {
+    const fn = jest.fn();
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    render({
+      maxVerticalItems: 2,
+      headerLeftItems: [
+        { type: 'button', label: 'L1', onPress: fn },
+        { type: 'button', label: 'L2', onPress: fn },
+      ],
+      headerRightItems: [
+        { type: 'button', label: 'R1', onPress: fn },
+        { type: 'button', label: 'R2', onPress: fn },
+      ],
+    });
+    const left = (
+      lastOptions(navigation).unstable_headerLeftItems as () => Record<
+        string,
+        unknown
+      >[]
+    )();
+    const right = (
+      lastOptions(navigation).unstable_headerRightItems as () => Record<
+        string,
+        unknown
+      >[]
+    )();
+    expect(left).toHaveLength(1);
+    expect(right).toHaveLength(1);
+    expect(left.length + right.length).toBe(2);
+  });
 });

@@ -111,21 +111,39 @@ afterEach(() => {
 });
 
 describe('SafeAreaScope', () => {
-  it('gives react-native-safe-area-context the mocked frame and insets', () => {
+  it('gives react-native-safe-area-context the mocked frame and insets without remounting when mock toggles', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const seen = jest.fn();
+    let mounts = 0;
     function ContextProbe() {
-      seen({ insets: useSafeAreaInsets(), frame: useSafeAreaFrame() });
+      const [id] = useState(() => ++mounts);
+      seen({ id, insets: useSafeAreaInsets(), frame: useSafeAreaFrame() });
       return null;
     }
-    render(
+    const tree = render(
       <SafeAreaScope mock={duo}>
         <ContextProbe />
       </SafeAreaScope>
     );
     expect(seen).toHaveBeenLastCalledWith({
+      id: 1,
       insets: duo.insets,
       frame: SCREEN,
     });
+    act(() =>
+      tree.update(
+        <SafeAreaScope mock={null}>
+          <ContextProbe />
+        </SafeAreaScope>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      id: 1,
+      insets: null,
+      frame: null,
+    });
+    expect(mounts).toBe(1);
+    warn.mockRestore();
   });
 
   it('sets defaults for the views inside', () => {
@@ -264,13 +282,16 @@ describe('SafeAreaView', () => {
     });
   });
 
-  it('gives no insets outside a SafeAreaView', () => {
+  it('gives no insets outside a SafeAreaView and keeps stable references across re-renders', () => {
     const seen = jest.fn();
-    function Child() {
+    function Child({ tick: _tick }: { tick: number }) {
       seen(useParentSafeArea({ paddingTop: 4 }));
       return null;
     }
-    render(<Child />);
+    const tree = render(<Child tick={0} />);
+    act(() => tree.update(<Child tick={1} />));
+    expect(seen).toHaveBeenCalledTimes(2);
+    expect(seen.mock.calls[0]![0]).toBe(seen.mock.calls[1]![0]);
     expect(seen).toHaveBeenLastCalledWith({
       insets: { top: 0, right: 0, bottom: 0, left: 0 },
       style: null,

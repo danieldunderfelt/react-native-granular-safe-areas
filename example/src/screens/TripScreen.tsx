@@ -50,6 +50,7 @@ export function TripScreen() {
       <SafeAreaView
         mode="none"
         edges={['bottom']}
+        spacing={24}
         avoid={avoid}
         style={styles.fill}
       >
@@ -129,14 +130,13 @@ function TripList({ top }: { top: number }) {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const avoid = useAvoid();
   const jsSheet = useJsSheet();
-  const {
-    insets: { bottom },
-  } = useParentSafeArea();
+  const parent = useParentSafeArea(styles.list);
   return (
     <ScrollView
       contentContainerStyle={[
         styles.list,
-        { paddingTop: top + 24, paddingBottom: bottom + 24 },
+        { paddingTop: top + 24 },
+        parent.style,
       ]}
     >
       {/* The overlays cover the next flight bar and the tab bar: their content ignores both. */}

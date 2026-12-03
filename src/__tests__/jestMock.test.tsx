@@ -156,9 +156,15 @@ describe('the Jest mock', () => {
       return null;
     }
     render(<DiagProbe />);
+    const initialCheckNow = diag.checkNow;
     expect(diag.report).toBeNull();
     expect(diag.fallbackActive).toBe(false);
-    const result = await diag.checkNow();
+    let result!: Awaited<ReturnType<typeof diag.checkNow>>;
+    await act(async () => {
+      result = await diag.checkNow();
+    });
+    expect(diag.report).toBe(result);
+    expect(diag.checkNow).toBe(initialCheckNow);
     expect(result).toMatchObject({
       ok: true,
       reason: null,
