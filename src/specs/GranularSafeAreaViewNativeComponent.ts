@@ -70,6 +70,15 @@ export interface NativeProps extends ViewProps {
     bottom?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
     left?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
   }>;
+  /** `mode="padding"`: the view's own padding from its style, so a corner region skips sideways exit once cleared. */
+  paddings?: Readonly<{
+    top?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
+    right?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
+    bottom?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
+    left?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
+  }>;
+  /** Extra clearance already applied to `regions` / `bands`, in points, so corner-clear checks use unexpanded bounds. */
+  spacing?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
   /**
    * What JS measured from React Native's layout before the first frame. The view starts from it, and keeps it until
    * it can measure itself, e.g. once the screen it's in has finished its transition.

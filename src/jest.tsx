@@ -95,7 +95,7 @@ import type { SafeAreaScopeProps } from './SafeAreaScope';
 import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
 import { shallowEqual, useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
-import { flattenStyle, layoutAdjustment, offsetStyle, ownEdges } from './style';
+import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import {
   collapseVerticalHeaderItems,
   isSpacingHeaderItem,
@@ -254,11 +254,7 @@ function computeBandInsets(
   if (mode === 'margin' && style) {
     // On device, a view's own margin sits outside its laid-out box, so the overlap is measured from inside it.
     // Shrinking the simulated box by the view's own margin gives the exact same result here (including `spacing`).
-    const own = ownEdges(flattenStyle(style), 'margin');
-    const left = typeof own.left.value === 'number' ? own.left.value : 0;
-    const top = typeof own.top.value === 'number' ? own.top.value : 0;
-    const right = typeof own.right.value === 'number' ? own.right.value : 0;
-    const bottom = typeof own.bottom.value === 'number' ? own.bottom.value : 0;
+    const { left, top, right, bottom } = ownEdgeNumbers(style, 'margin');
     rect = {
       x: left,
       y: top,

@@ -1839,6 +1839,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
       height: 82,
       left: 0,
       right: 144,
+      center: 48,
     });
 
     const pBounds = { width: portrait.width, height: portrait.height };
@@ -1849,6 +1850,32 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         { regions, bands, bounds: pBounds, granular: true }
       )
     ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    // 48 pt header row placed at `sharedTopBand.center - 48 / 2 = 24` moves horizontally past the cluster.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 24, width: 669, height: 48 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+        }
+      )
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 24, width: 669, height: 48 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          spacing: 16,
+        }
+      )
+    ).toEqual({ top: 0, right: 160, bottom: 0, left: 0 });
     // Tall granular view (whole screen) still moves down below the 82 pt top cluster.
     expect(
       safeAreaViewInsets(
@@ -1863,6 +1890,172 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         { regions, bands, bounds: pBounds, granular: false }
       )
     ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
+  });
+
+  it('skips the sideways cornerExit when own padding or position already clears the corner band', () => {
+    const portrait = fixtures.iPhoneDuoInnerPortrait;
+    const regions = buildRegions(portrait);
+    const bands = buildRegions(portrait, { granular: false });
+    const pBounds = { width: portrait.width, height: portrait.height };
+
+    // Full-width absolute row at top: 0 padded down to y = 90 (below the 82 pt top band) keeps full width.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 138 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 90, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // Same with spacing={16}: top padding (90) still clears the 82 pt band, so sideways exit is skipped.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 138 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          spacing: 16,
+          padding: { top: 90, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // Exact band height (paddingTop === 82) also clears the band; anything less (e.g. 80 or 24) still exits sideways.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 130 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 82, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 128 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 80, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 72 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 24, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+
+    // A view positioned below the 82 pt band (top: 90) with spacing={16} and horizontal edges only keeps full width.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 90, width: 669, height: 48 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['left', 'right'],
+          spacing: 16,
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // When `top` IS requested alongside horizontal edges, clearing the band keeps `top` instead of pushing sideways.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 138 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          granular: true,
+          edges: ['top', 'left', 'right'],
+          padding: { top: 90, right: 16, bottom: 0, left: 16 },
+        }
+      )
+    ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
+
+    // Clipped ancestor at y = 30: paddingTop = 55 starts content at y = 55 (< 82) so it still exits sideways;
+    // paddingTop = 90 starts content at y = 90 (>= 82) so it keeps full width.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 150 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          visible: { x: 0, y: 30, width: 669, height: 921 },
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 55, right: 0, bottom: 0, left: 0 },
+        }
+      )
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 669, height: 150 },
+        {
+          regions,
+          bands,
+          bounds: pBounds,
+          visible: { x: 0, y: 30, width: 669, height: 921 },
+          granular: true,
+          edges: ['left', 'right'],
+          padding: { top: 90, right: 0, bottom: 0, left: 0 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    // iPad window controls (corner region 0..53 on top-left): top padding clearing 53 skips the left exit too.
+    const ipad = fixtures.iPadProWindow;
+    const ipadRegions = buildRegions(ipad);
+    expect(
+      computeElementInsets(
+        { x: 0, y: 0, width: ipad.width, height: 100 },
+        ipadRegions,
+        {
+          bounds: ipad,
+          edges: ['left', 'right'],
+          padding: { top: 60, right: 0, bottom: 0, left: 0 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(
+      computeElementInsets(
+        { x: 0, y: 0, width: ipad.width, height: 44 },
+        ipadRegions,
+        {
+          bounds: ipad,
+          edges: ['left', 'right'],
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        }
+      )
+    ).toEqual({ top: 0, right: 0, bottom: 0, left: 66 });
   });
 
   it('refines folded Duo horizontal-bar mode (ignoring nested camera occlusion) and left-corner clusters', () => {
@@ -1880,6 +2073,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
       height: 82,
       left: 0,
       right: 200,
+      center: 47.5,
     });
     expect(buildRegions(foldedHorizontalBars)[0]).toEqual({
       kind: 'status',
@@ -1896,12 +2090,53 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
       height: 82,
       left: 144,
       right: 0,
+      center: 48,
+    });
+    // Without `topBarRegionInsets` or a nested camera, `center` falls back to half the top band height.
+    expect(
+      getSharedTopBand({ ...leftCluster, topBarRegionInsets: null })
+    ).toEqual({
+      height: 82,
+      left: 144,
+      right: 0,
+      center: 41,
     });
     expect(buildRegions(leftCluster)[0]).toEqual({
       kind: 'status',
       edge: 'top',
       side: 'left',
       frame: { x: 0, y: 0, width: 144, height: 82 },
+    });
+  });
+
+  it('parses topBarRegionInsets and shifts it cleanly in metricsForSubrect', () => {
+    const parsed = parseMetrics(
+      JSON.stringify(fixtures.iPhoneDuoInnerPortrait)
+    )!;
+    expect(parsed.topBarRegionInsets).toEqual({
+      top: 24,
+      right: 144,
+      bottom: 879,
+      left: 16,
+    });
+    expect(getSharedTopBand(parsed)).toEqual({
+      height: 82,
+      left: 0,
+      right: 144,
+      center: 48,
+    });
+
+    const shifted = metricsForSubrect(parsed, {
+      x: 0,
+      y: 10,
+      width: 669,
+      height: 500,
+    });
+    expect(getSharedTopBand(shifted)).toEqual({
+      height: 72,
+      left: 0,
+      right: 144,
+      center: 38,
     });
   });
 
@@ -1918,6 +2153,13 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           { x: 525, y: 0, width: 144, height: 82, active: true },
           { x: 20, y: 12, width: 37, height: 37, active: true },
         ],
+      })
+    ).toBeNull();
+    // Stale vertical-bar occlusion (height 124 > 82 pt top band) seen for one frame mid-rotation is ignored.
+    expect(
+      getSharedTopBand({
+        ...fixtures.iPhoneDuoInnerPortrait,
+        occlusions: [{ x: 585, y: 0, width: 84, height: 124, active: true }],
       })
     ).toBeNull();
   });

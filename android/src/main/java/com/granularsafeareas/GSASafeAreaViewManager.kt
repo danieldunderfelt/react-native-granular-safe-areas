@@ -58,6 +58,16 @@ class GSASafeAreaViewManager : ReactViewManager() {
     view.safeArea()?.setMargins(value)
   }
 
+  @ReactProp(name = "paddings")
+  fun setPaddings(view: ReactViewGroup, value: ReadableMap?) {
+    view.safeArea()?.setPaddings(value)
+  }
+
+  @ReactProp(name = "spacing", defaultDouble = 0.0)
+  fun setSpacing(view: ReactViewGroup, value: Double) {
+    view.safeArea()?.setSpacing(value)
+  }
+
   @ReactProp(name = "initialInsets")
   fun setInitialInsets(view: ReactViewGroup, value: ReadableMap?) {
     view.safeArea()?.setInitialInsets(value)

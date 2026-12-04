@@ -125,9 +125,10 @@ type SafeAreaRegion = {
 };
 ```
 
-A region with a `side` sits in a corner. An element moves away from its `edge` unless that takes more than half of its
-size along that axis, or `edge` isn't in its `edges`; then it moves away from `side`. A header level with an iPad
-window's controls moves past them; a whole screen starts below them.
+A region with a `side` sits in a corner. An element moves away from its `edge` when its own padding or position already
+clears the region there or moving away from `edge` takes at most half of its size along that axis; otherwise (or when
+`edge` isn't in its `edges`) it moves away from `side`. A header level with an iPad window's controls or the Duo's
+corner status cluster moves past them; a whole screen or a view padded below the band keeps its full width.
 
 ### `useSafeAreaDevice(selector?, isEqual?)`
 
@@ -189,6 +190,7 @@ type SharedTopBand = {
   height: number; // height of the top safe-area band
   left: number; // horizontal inset to leave clear on the left
   right: number; // horizontal inset to leave clear on the right
+  center: number; // vertical center line (y in scope coordinates) UIKit aligns top-bar controls and status items on
 };
 
 type SystemControls = {

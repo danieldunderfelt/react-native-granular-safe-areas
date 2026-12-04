@@ -125,6 +125,12 @@ export type GranularSafeAreaMetrics = {
    * floats a 48 pt bottom bar so it aligns horizontally with the system tab bar. Absent or `0` when unsupported.
    */
   bottomBarInset?: number;
+  /**
+   * iOS 27.1+: `edgeInsets(for: .bar(onEdge: .top, extent: 48))` when there is no vertical bar and `insets.top > 0`
+   * — where UIKit centers a 48 pt top bar in the top safe-area band (e.g. iPhone Duo inner portrait). Absent or `null`
+   * when unavailable.
+   */
+  topBarRegionInsets?: EdgeInsets | null;
   /** Hardware model identifier reported by the native side (e.g. `'iPhone19,4'`, `'Google Pixel 10'`). */
   deviceModel?: string;
   /** OS version reported by the native side (e.g. `'27.2'` on iOS, `'37'` on Android). */

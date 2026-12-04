@@ -76,7 +76,9 @@ static UIEdgeInsets GSAInsetsForElement(
     CGRect visible,
     const std::vector<GSARegion> &regions,
     int edges,
-    int ignored)
+    int ignored,
+    UIEdgeInsets paddings,
+    CGFloat spacing)
 {
   UIEdgeInsets out = UIEdgeInsetsZero;
   // Only the part that can be seen counts: an element out of view has no insets, and every inset stays bounded.
@@ -87,6 +89,7 @@ static UIEdgeInsets GSAInsetsForElement(
   if (maxX <= x || maxY <= y) {
     return out;
   }
+  const CGFloat clearTolerance = 0.01;
   bool hasFloating = false;
   for (const auto &region : regions) {
     if (!region.covers) {
@@ -111,10 +114,32 @@ static UIEdgeInsets GSAInsetsForElement(
         (ignored & (1 << (region.side - 1))) == 0;
     if (sideAllowed) {
       // A corner region (an iPad window's controls, or the iPhone Duo's top-corner status cluster): away from its
-      // edge unless that takes more than half of the element's size along that axis or isn't allowed; then away from
-      // its side, past them, the way a toolbar's items move over. `cornerExit` in geometry.ts.
+      // edge when the element's own padding or position already clears the unexpanded region there, or when moving
+      // away from its edge takes at most half of the element's size along that axis; otherwise away from its side,
+      // past them, the way a toolbar's items move over. `cornerExit` in geometry.ts.
+      bool cleared = false;
+      switch (edge - 1) {
+        case 0:
+          cleared = MAX(y, CGRectGetMinY(element) + MAX(0.0, paddings.top)) >=
+              CGRectGetMaxY(f) - spacing - clearTolerance;
+          break;
+        case 1:
+          cleared = MIN(maxX, CGRectGetMaxX(element) - MAX(0.0, paddings.right)) <=
+              CGRectGetMinX(f) + spacing + clearTolerance;
+          break;
+        case 2:
+          cleared = MIN(maxY, CGRectGetMaxY(element) - MAX(0.0, paddings.bottom)) <=
+              CGRectGetMinY(f) + spacing + clearTolerance;
+          break;
+        case 3:
+          cleared = MAX(x, CGRectGetMinX(element) + MAX(0.0, paddings.left)) >=
+              CGRectGetMaxX(f) - spacing - clearTolerance;
+          break;
+        default:
+          break;
+      }
       const CGFloat size = (edge == 1 || edge == 3) ? maxY - y : maxX - x;
-      const bool away = (edges & (1 << (edge - 1))) != 0 && need[edge - 1] <= size / 2;
+      const bool away = cleared || ((edges & (1 << (edge - 1))) != 0 && need[edge - 1] <= size / 2);
       if (!away) {
         edge = region.side;
       }
@@ -323,6 +348,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   BOOL _reportInsets;
   BOOL _underlying;
   UIEdgeInsets _margins;
+  UIEdgeInsets _paddings;
+  CGFloat _spacing;
   /// `<SafeAreaView accessory>`: the id this view registers under as a region owner, and where it last said it's drawn.
   NSInteger _ownerId;
   CGRect _reportedAccessoryFrame;
@@ -402,6 +429,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
     _accessoryShown = NO;
   }
   _margins = UIEdgeInsetsMake(newProps.margins.top, newProps.margins.left, newProps.margins.bottom, newProps.margins.right);
+  _paddings = UIEdgeInsetsMake(newProps.paddings.top, newProps.paddings.left, newProps.paddings.bottom, newProps.paddings.right);
+  _spacing = MAX(0.0, newProps.spacing);
   if (newProps.reportInsets != _reportInsets) {
     _reportInsets = newProps.reportInsets;
     _reported = _reported && !_measured;
@@ -670,7 +699,9 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
                         visible,
                         useRegions ? _regions : GSABandsThatCover(_bands, _regions, visible),
                         edgeBits,
-                        ignored)];
+                        ignored,
+                        _paddings,
+                        _spacing)];
   if (_ownerId != 0) {
     // Where it's drawn, with its own offset: that's what covers the content beneath it.
     [self reportAccessoryFrame:[self convertRect:self.bounds toView:space]];

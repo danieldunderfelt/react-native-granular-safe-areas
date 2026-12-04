@@ -838,7 +838,7 @@ describe('SafeAreaScope in the Jest mock', () => {
     );
     expect(seen).toHaveBeenLastCalledWith({
       bottomBarInset: 19,
-      sharedTopBand: { height: 82, left: 0, right: 144 },
+      sharedTopBand: { height: 82, left: 0, right: 144, center: 48 },
       fold: {
         frame: { x: 0, y: 455.5, width: 669, height: 40 },
         orientation: 'horizontal',

@@ -53,7 +53,7 @@ import {
   resolveSafeAreaProps,
   type SafeAreaDefaultsOptions,
 } from './resolveProps';
-import { layoutAdjustment, offsetStyle } from './style';
+import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import type {
   Edge,
   EdgeInsets,
@@ -330,6 +330,11 @@ export type ImplProps = Omit<SafeAreaViewProps, 'accessory'> & {
    * fills (`margin`, or `offset` where it's measured as drawn).
    */
   correction?: EdgeInsets;
+  /**
+   * `useSafeAreaStyle`'s probe (and `MeasuredAnimatedSafeAreaView`): the host view's own padding (`mode="padding"`),
+   * so corner regions skip the sideways exit when the view's padding already clears them.
+   */
+  padding?: EdgeInsets;
 };
 
 export function SafeAreaViewImpl(props: ImplProps) {
@@ -346,6 +351,24 @@ export function useEdgeModes(edges: Edges | undefined) {
   const key = EDGES.map((edge) => modes[edge]).join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => modes, [key]);
+}
+
+/** The view's own numeric padding from `style` (when `enabled`), stable while its four edge values don't change. */
+export function useOwnPadding(
+  style: StyleProp<ViewStyle> | undefined,
+  enabled: boolean,
+  override?: EdgeInsets
+): EdgeInsets {
+  const value =
+    override ?? (enabled ? ownEdgeNumbers(style, 'padding') : ZERO_INSETS);
+  const { top, right, bottom, left } = value;
+  return useMemo(
+    () =>
+      top === 0 && right === 0 && bottom === 0 && left === 0
+        ? ZERO_INSETS
+        : { top, right, bottom, left },
+    [top, right, bottom, left]
+  );
 }
 
 /** Takes an accessory's region out of the store when it unmounts. */
@@ -374,6 +397,7 @@ export type NativeSafeAreaOptions = Pick<
   | 'avoidUnderlying'
   | 'onInsetsChange'
   | 'accessory'
+  | 'padding'
   | 'ref'
 >;
 
@@ -387,6 +411,8 @@ export type NativeSafeArea = {
     granular: boolean;
     dynamic: boolean;
     underlying: boolean;
+    paddings: EdgeInsets;
+    spacing: number;
     initialInsets: EdgeInsets;
     ownerId: number;
     onAccessoryChange?: (
@@ -415,6 +441,7 @@ export function useNativeSafeArea({
   avoidUnderlying: underlying = false,
   onInsetsChange,
   accessory,
+  padding = ZERO_INSETS,
   ref: forwardedRef,
 }: NativeSafeAreaOptions): NativeSafeArea {
   const { granular, dynamic } = granularFlags(granularMode);
@@ -526,6 +553,7 @@ export function useNativeSafeArea({
         edges: activeEdges(modes),
         avoid: avoidKey.split(',') as SafeAreaRegionKind[],
         spacing,
+        padding,
         bounds: snapshot.metrics,
       }
     );
@@ -549,6 +577,8 @@ export function useNativeSafeArea({
       granular,
       dynamic,
       underlying,
+      paddings: padding,
+      spacing,
       initialInsets,
       ownerId: accessory?.owner ?? 0,
       onAccessoryChange: accessory ? handleAccessoryChange : undefined,
@@ -571,12 +601,14 @@ function NativeBackedSafeAreaView({
   onInsetsChange,
   accessory,
   correction,
+  padding,
   style,
   children,
   ref,
   ...rest
 }: ImplProps) {
   const NativeView = NativeSafeAreaView!;
+  const ownPadding = useOwnPadding(style, mode === 'padding', padding);
   const native = useNativeSafeArea({
     edges,
     avoid,
@@ -586,6 +618,7 @@ function NativeBackedSafeAreaView({
     avoidUnderlying,
     onInsetsChange,
     accessory,
+    padding: ownPadding,
     ref,
   });
   const { report } = native;
@@ -639,6 +672,7 @@ function MeasuredSafeAreaView({
   onInsetsChange,
   accessory,
   correction,
+  padding,
   style,
   onLayout,
   children,
@@ -649,6 +683,7 @@ function MeasuredSafeAreaView({
   const modes = useEdgeModes(edges);
   const scroll = useScrollViewAxes();
   const { granular, dynamic } = granularFlags(granularMode);
+  const ownPadding = useOwnPadding(style, mode === 'padding', padding);
   useAccessoryCleanup(store, accessory);
   const measured = useMeasuredSafeArea({
     modes,
@@ -665,6 +700,7 @@ function MeasuredSafeAreaView({
     onInsetsChange,
     accessory,
     correction,
+    padding: ownPadding,
   });
   const setRef = useMergedRef(measured.ref, forwardedRef);
   return (
@@ -816,12 +852,15 @@ export function useSafeAreaStyle(
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableCorrection = useMemo(() => correction, [correctionKey]);
 
+  const probePadding = useOwnPadding(style, mode === 'padding');
+
   const probe = (
     <SafeAreaViewImpl
       {...measure}
       edges={modes}
       mode="none"
       correction={stableCorrection}
+      padding={probePadding}
       onInsetsChange={handleInsets}
       pointerEvents="none"
       accessible={false}

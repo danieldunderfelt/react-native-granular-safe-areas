@@ -64,6 +64,8 @@ export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
   onInsetsChange?: (insets: EdgeInsets) => void;
   /** `useSafeAreaStyle`'s probe: how far the insets moved the view it fills, taken out of what it measures. */
   correction?: EdgeInsets;
+  /** The view's own numeric padding (`mode="padding"`), so corner regions skip sideways exit once cleared. */
+  padding?: EdgeInsets;
 };
 
 export type MeasuredSafeArea = {
@@ -94,6 +96,7 @@ export function useMeasuredSafeArea({
   onInsetsChange,
   accessory,
   correction,
+  padding = ZERO_INSETS,
 }: MeasuredSafeAreaOptions): MeasuredSafeArea {
   const store = useGranularSafeAreaStore();
   const ref = useRef<HostInstance | null>(null);
@@ -171,6 +174,7 @@ export function useMeasuredSafeArea({
       edges: activeEdges(modes),
       avoid: avoidKey.split(',') as SafeAreaRegionKind[],
       spacing,
+      padding,
       bounds: metrics,
     });
 
@@ -233,6 +237,7 @@ export function useMeasuredSafeArea({
     scroll,
     avoidUnderlying,
     accessory,
+    padding,
   ]);
 
   // Measure before the first paint, then whenever the system UI or the provider changes.

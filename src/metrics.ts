@@ -153,6 +153,10 @@ export function parseMetricsObject(
   if (bottomBarInset !== null && bottomBarInset > 0) {
     metrics.bottomBarInset = bottomBarInset;
   }
+  const topBarRegionInsets = parseInsets(data.topBarRegionInsets);
+  if (topBarRegionInsets) {
+    metrics.topBarRegionInsets = topBarRegionInsets;
+  }
   if (typeof data.deviceModel === 'string' && data.deviceModel.length > 0) {
     metrics.deviceModel = data.deviceModel;
   }

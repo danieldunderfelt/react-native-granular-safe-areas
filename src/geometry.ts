@@ -491,6 +491,7 @@ function topCornerCluster(
       o.height > 0 &&
       o.y <= 1 &&
       maxY(o) >= band.height - 1 &&
+      maxY(o) <= band.height + 1 &&
       maxX(o) > 0 &&
       o.x < width
   );
@@ -510,9 +511,11 @@ function topCornerCluster(
     return null;
   }
   // Ensure no other active occlusion overlapping the top band sits outside this corner cluster.
-  const hasOtherTopOcclusion = metrics.occlusions.some(
-    (o) => o.active && overlaps(o, band) && !contains(frame, o, 1)
-  );
+  const hasOtherTopOcclusion = metrics.occlusions.some((o) => {
+    if (!o.active) return false;
+    const clipped = intersection(o, band);
+    return clipped !== null && !contains(frame, clipped, 1);
+  });
   if (hasOtherTopOcclusion) return null;
   return { side, frame };
 }
@@ -552,6 +555,11 @@ export type SharedTopBand = {
   left: number;
   /** Horizontal inset to leave clear on the right edge (non-zero when the status cluster sits in the top-right). */
   right: number;
+  /**
+   * The vertical center line (y in provider coordinates) that UIKit aligns top-bar controls and the status items on.
+   * Place a row of height `h` at `top = center - h / 2` to sit level with the status items.
+   */
+  center: number;
 };
 
 /**
@@ -564,10 +572,35 @@ export function getSharedTopBand(
   if (!metrics) return null;
   const cluster = topCornerCluster(metrics);
   if (!cluster) return null;
+  const height = metrics.insets.top;
+  let center = height / 2;
+  const region = metrics.topBarRegionInsets;
+  if (region) {
+    const start = region.top;
+    const end = metrics.height - region.bottom;
+    const mid = (start + end) / 2;
+    if (end > start && mid >= 0 && mid <= height) {
+      center = mid;
+    }
+  } else {
+    // Fallback when `topBarRegionInsets` is absent (e.g. synthetic mocks): if an active camera occlusion sits inside
+    // the corner cluster, UIKit centers the status items and top bar on its midline.
+    const camera = metrics.occlusions.find(
+      (o) =>
+        o.active &&
+        o.height > 0 &&
+        o.height < cluster.frame.height - 1 &&
+        contains(cluster.frame, o, 1)
+    );
+    if (camera) {
+      center = camera.y + camera.height / 2;
+    }
+  }
   return {
-    height: metrics.insets.top,
+    height,
     left: cluster.side === 'left' ? maxX(cluster.frame) : 0,
     right: cluster.side === 'right' ? metrics.width - cluster.frame.x : 0,
+    center,
   };
 }
 
@@ -1316,6 +1349,11 @@ export function metricsForSubrect(
         )
       ),
     }),
+    ...(metrics.topBarRegionInsets !== undefined && {
+      topBarRegionInsets: metrics.topBarRegionInsets
+        ? shift(metrics.topBarRegionInsets)
+        : null,
+    }),
     ...(android && {
       android: {
         ...android,
@@ -1637,6 +1675,11 @@ export type ElementInsetsOptions = {
   edges?: readonly Edge[];
   avoid?: readonly SafeAreaRegionKind[];
   spacing?: number;
+  /**
+   * The element's own padding on each edge (`mode="padding"`). When it already clears a corner region along its
+   * primary `edge`, the element skips the sideways exit along `side`.
+   */
+  padding?: EdgeInsets;
   /** The provider's size. The element is clipped to it first, so the result stays bounded. */
   bounds: { width: number; height: number };
   /**
@@ -1662,6 +1705,7 @@ export function computeElementInsets(
     edges = EDGES,
     avoid = DEFAULT_AVOID,
     spacing = 0,
+    padding = ZERO_INSETS,
     bounds,
     visible,
   }: ElementInsetsOptions
@@ -1690,7 +1734,17 @@ export function computeElementInsets(
       left: maxX(frame) - el.x,
     };
     const edge = region.side
-      ? cornerExit(region.edge, region.side, el, need, edges)
+      ? cornerExit(
+          region.edge,
+          region.side,
+          element,
+          el,
+          frame,
+          need,
+          edges,
+          padding,
+          spacing
+        )
       : region.edge;
     if (!edges.includes(edge)) continue;
     out[edge] = Math.max(out[edge], need[edge]);
@@ -1738,20 +1792,65 @@ export function computeElementInsets(
 }
 
 /**
- * The way out of a corner region (an iPad window's controls) for an element: away from the region's `edge`, below the
- * controls, unless that takes more than half of the element's size along that axis or isn't allowed. Then away from
- * its `side`, past the controls, the way a toolbar's items move over. A header level with the controls moves over; a
- * whole screen or a sidebar starts below them.
+ * Whether the element's content (accounting for its own padding on `edge` and its clipped visible bounds) already
+ * clears the unexpanded corner region along `edge`. When true, there is no reason to push the element sideways along
+ * `side`.
+ */
+function clearsCornerEdge(
+  edge: Edge,
+  element: Rect,
+  visible: Rect,
+  expandedFrame: Rect,
+  padding: EdgeInsets,
+  spacing: number
+): boolean {
+  const tolerance = 0.01;
+  switch (edge) {
+    case 'top':
+      return (
+        Math.max(visible.y, element.y + Math.max(0, padding.top)) >=
+        maxY(expandedFrame) - spacing - tolerance
+      );
+    case 'right':
+      return (
+        Math.min(maxX(visible), maxX(element) - Math.max(0, padding.right)) <=
+        expandedFrame.x + spacing + tolerance
+      );
+    case 'bottom':
+      return (
+        Math.min(maxY(visible), maxY(element) - Math.max(0, padding.bottom)) <=
+        expandedFrame.y + spacing + tolerance
+      );
+    case 'left':
+      return (
+        Math.max(visible.x, element.x + Math.max(0, padding.left)) >=
+        maxX(expandedFrame) - spacing - tolerance
+      );
+  }
+}
+
+/**
+ * The way out of a corner region (an iPad window's controls, or the iPhone Duo's top-corner status cluster) for an
+ * element: away from the region's `edge`, below the cluster/controls, when the element's own padding or position
+ * already clears the unexpanded region there, or when moving away from `edge` takes at most half of the element's size
+ * along that axis. Otherwise away from its `side`, past them, the way a toolbar's items move over. A header level with
+ * the cluster moves over; a whole screen, a sidebar, or a header padded below the band stays at full width.
  */
 function cornerExit(
   edge: Edge,
   side: Edge,
   element: Rect,
+  visible: Rect,
+  expandedFrame: Rect,
   need: EdgeInsets,
-  edges: readonly Edge[]
+  edges: readonly Edge[],
+  padding: EdgeInsets,
+  spacing: number
 ): Edge {
+  if (clearsCornerEdge(edge, element, visible, expandedFrame, padding, spacing))
+    return edge;
   const size =
-    edge === 'top' || edge === 'bottom' ? element.height : element.width;
+    edge === 'top' || edge === 'bottom' ? visible.height : visible.width;
   const away = edges.includes(edge) && need[edge] <= size / 2;
   return away || !edges.includes(side) ? edge : side;
 }
@@ -1877,7 +1976,8 @@ export function sharedTopBandEqual(
   return (
     Math.abs(a.height - b.height) < epsilon &&
     Math.abs(a.left - b.left) < epsilon &&
-    Math.abs(a.right - b.right) < epsilon
+    Math.abs(a.right - b.right) < epsilon &&
+    Math.abs(a.center - b.center) < epsilon
   );
 }
 

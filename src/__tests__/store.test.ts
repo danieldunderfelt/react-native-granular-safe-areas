@@ -258,7 +258,21 @@ describe('GranularSafeAreaStore', () => {
       height: 82,
       left: 0,
       right: 144,
+      center: 48,
     });
+    // Shifting only the top bar vertical center updates `sharedTopBand` cleanly.
+    const movedCenter = {
+      ...portrait,
+      topBarRegionInsets: { top: 20, right: 144, bottom: 883, left: 16 },
+    };
+    store.publish(buildRegions(movedCenter), movedCenter);
+    expect(store.getSnapshot().systemBars.sharedTopBand).toEqual({
+      height: 82,
+      left: 0,
+      right: 144,
+      center: 44,
+    });
+    store.publish(buildRegions(portrait), portrait);
     expect(systemBars.tabBar).toEqual({ edge: 'bottom', frame: null });
     expect(systemBars.controls).toBeNull();
     expect(device.fold).toEqual({

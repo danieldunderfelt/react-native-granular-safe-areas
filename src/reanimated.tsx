@@ -15,6 +15,7 @@ import {
   useAccessoryOption,
   useEdgeModes,
   useNativeSafeArea,
+  useOwnPadding,
   useResolvedProps,
   type SafeAreaViewProps,
 } from './SafeAreaView';
@@ -154,6 +155,7 @@ function NativeAnimatedSafeAreaView({
   ...rest
 }: AnimatedSafeAreaViewProps) {
   const NativeView = AnimatedNativeView!;
+  const ownPadding = useOwnPadding(style, mode === 'padding');
   const native = useNativeSafeArea({
     edges,
     avoid,
@@ -163,6 +165,7 @@ function NativeAnimatedSafeAreaView({
     avoidUnderlying,
     onInsetsChange,
     accessory: useAccessoryOption(accessory),
+    padding: ownPadding,
     ref,
   });
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
@@ -271,6 +274,7 @@ function MeasuredAnimatedSafeAreaView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableCorrection = useMemo(() => correction, [correctionKey]);
 
+  const ownPadding = useOwnPadding(style, mode === 'padding');
   const animatedStyle = useInsetsStyle(
     insets,
     mode === 'margin' ? 'none' : mode,
@@ -293,6 +297,7 @@ function MeasuredAnimatedSafeAreaView({
       granular={granular}
       accessory={accessoryOption}
       correction={stableCorrection}
+      padding={ownPadding}
       mode={mode === 'margin' ? 'margin' : 'none'}
       onInsetsChange={handleInsetsChange}
       style={[style, animatedStyle]}

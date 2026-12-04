@@ -708,6 +708,11 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
         extent = GSADefaultVerticalBarExtent;
       }
       metrics[@"barRegionInsets"] = GSAInsets(GSABarRegionInsets(view, barEdge, extent));
+    } else if (insets.top > 0) {
+      // Where UIKit centers a 48 pt top bar in the top safe-area band (e.g. iPhone Duo inner portrait, where the
+      // status cluster sits in one corner and top-bar controls align with its midline).
+      metrics[@"topBarRegionInsets"] = GSAInsets(
+          [view edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeTop extent:48]]);
     }
   }
 #endif
@@ -900,6 +905,24 @@ static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
       }
     }
     info[@"barRegions"] = barRegions;
+    NSMutableArray *topBarRegions = [NSMutableArray new];
+    for (NSNumber *extent in @[ @44, @48, @56 ]) {
+      [topBarRegions addObject:@{
+        @"extent" : extent,
+        @"insets" : GSAInsets([window
+            edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeTop
+                                                                            extent:extent.doubleValue]]),
+      }];
+    }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270200
+    if (@available(iOS 27.2, *)) {
+      [topBarRegions addObject:@{
+        @"extent" : @"default",
+        @"insets" : GSAInsets([window edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeTop]]),
+      }];
+    }
+#endif
+    info[@"topBarRegions"] = topBarRegions;
     info[@"bottomBarInset"] = GSANumber(
         [window edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeBottom extent:48]]
             .bottom);

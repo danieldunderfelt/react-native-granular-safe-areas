@@ -244,6 +244,136 @@ describe('SafeAreaView', () => {
     expect(right('top')).toBe(84);
   });
 
+  it('levels a granular header row in the Duo inner portrait top band and keeps views padded below the band full width', () => {
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    const innerScreen: Rect = {
+      x: 0,
+      y: 0,
+      width: inner.width,
+      height: inner.height,
+    };
+    rects = {
+      scope: innerScreen,
+      levelRow: { x: 0, y: 24, width: inner.width, height: 48 },
+      levelRowSpaced: { x: 0, y: 24, width: inner.width, height: 48 },
+      paddedBelow: { x: 0, y: 0, width: inner.width, height: 138 },
+      paddedBelowSpaced: { x: 0, y: 0, width: inner.width, height: 138 },
+      offsetPadded: { x: 0, y: 0, width: inner.width, height: 138 },
+    };
+    const styleProbeSeen = jest.fn();
+    function StyledHeader() {
+      const safeArea = useSafeAreaStyle({
+        granular: true,
+        edges: ['left', 'right'],
+        spacing: 16,
+        style: { paddingTop: 90, paddingHorizontal: 16 },
+      });
+      styleProbeSeen(safeArea);
+      return (
+        <SafeAreaView
+          testID="paddedBelow"
+          granular
+          edges={['left', 'right']}
+          style={{ paddingTop: 90, paddingHorizontal: 16 }}
+        >
+          {safeArea.probe}
+        </SafeAreaView>
+      );
+    }
+
+    const tree = render(
+      <SafeAreaScope testID="scope" mock={inner}>
+        <SafeAreaView
+          testID="levelRow"
+          granular
+          edges={['left', 'right']}
+          style={{ paddingHorizontal: 16 }}
+        />
+        <SafeAreaView
+          testID="levelRowSpaced"
+          granular
+          edges={['left', 'right']}
+          spacing={16}
+          style={{ paddingHorizontal: 16 }}
+        />
+        <StyledHeader />
+        <SafeAreaView
+          testID="paddedBelowSpaced"
+          granular
+          edges={['left', 'right']}
+          spacing={16}
+          style={{ paddingTop: 90, paddingHorizontal: 16 }}
+        />
+        <SafeAreaView
+          testID="offsetPadded"
+          granular
+          mode="offset"
+          edges={['left', 'right']}
+          style={{ paddingTop: 90 }}
+        />
+      </SafeAreaScope>
+    );
+
+    // Header row leveled at `sharedTopBand.center - 24` stops at `sharedTopBand.right + 16 = 160`.
+    expect(hostByTestId(tree, 'levelRow').props.style).toEqual([
+      { paddingHorizontal: 16 },
+      { paddingRight: 160 },
+    ]);
+    expect(hostByTestId(tree, 'levelRowSpaced').props.style).toEqual([
+      { paddingHorizontal: 16 },
+      { paddingRight: 160 },
+    ]);
+    // Views padded below the 82 pt band keep their full width (both additive and with spacing).
+    expect(hostByTestId(tree, 'paddedBelow').props.style).toEqual({
+      paddingTop: 90,
+      paddingHorizontal: 16,
+    });
+    expect(hostByTestId(tree, 'paddedBelowSpaced').props.style).toEqual({
+      paddingTop: 90,
+      paddingHorizontal: 16,
+    });
+    // `useSafeAreaStyle` in padding mode passes its own padding to the probe and keeps full width too.
+    expect(styleProbeSeen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        style: null,
+      })
+    );
+    // In offset mode, the box itself sits at y = 0..138 and still shifts sideways clear of the cluster.
+    expect(hostByTestId(tree, 'offsetPadded').props.style).toEqual([
+      { paddingTop: 90 },
+      { transform: [{ translateX: -144 }, { translateY: 0 }] },
+    ]);
+  });
+
+  it('recomputes corner avoidance when a SafeAreaView changes its own top padding', () => {
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    rects = {
+      scope: { x: 0, y: 0, width: inner.width, height: inner.height },
+      row: { x: 0, y: 0, width: inner.width, height: 138 },
+    };
+    const renderRow = (paddingTop: number) => (
+      <SafeAreaScope testID="scope" mock={inner}>
+        <SafeAreaView
+          testID="row"
+          granular
+          edges={['left', 'right']}
+          style={{ paddingTop, paddingHorizontal: 16 }}
+        />
+      </SafeAreaScope>
+    );
+    const tree = render(renderRow(24));
+    expect(hostByTestId(tree, 'row').props.style).toEqual([
+      { paddingTop: 24, paddingHorizontal: 16 },
+      { paddingRight: 160 },
+    ]);
+    act(() => tree.update(renderRow(90)));
+    expect(hostByTestId(tree, 'row').props.style).toEqual({
+      paddingTop: 90,
+      paddingHorizontal: 16,
+    });
+  });
+
   it('gives function children its insets and a style helper, and useParentSafeArea the same', () => {
     const seen = jest.fn();
     function Child() {

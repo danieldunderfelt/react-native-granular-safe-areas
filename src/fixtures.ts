@@ -213,7 +213,7 @@ const iPhoneDuoInnerBookFold: GranularSafeAreaMetrics = {
 
 /**
  * iPhone Duo, inner display, portrait: no vertical bar. The status cluster sits in the top right, inside a top inset
- * that also covers the navigation bar's row. Recorded.
+ * that also covers the navigation bar's row. Recorded on the iPhone Duo simulator (iOS 27.2).
  */
 const iPhoneDuoInnerPortrait: GranularSafeAreaMetrics = {
   ...base,
@@ -227,6 +227,7 @@ const iPhoneDuoInnerPortrait: GranularSafeAreaMetrics = {
   ],
   divisions: [{ x: 0, y: 455.5, width: 669, height: 40, active: false }],
   statusBar: { x: 0, y: 0, width: 669, height: 2 },
+  topBarRegionInsets: { top: 24, right: 144, bottom: 879, left: 16 },
   reservedRegionsSupported: true,
 };
 

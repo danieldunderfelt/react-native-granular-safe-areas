@@ -1,6 +1,6 @@
 import { I18nManager } from 'react-native';
 import { edgeModes } from '../geometry';
-import { layoutAdjustment, ownEdges } from '../style';
+import { layoutAdjustment, ownEdgeNumbers, ownEdges } from '../style';
 
 jest.mock('react-native', () => ({
   I18nManager: { isRTL: false, doLeftAndRightSwapInRTL: true },
@@ -150,6 +150,32 @@ describe('layoutAdjustment', () => {
         right: { value: 10, key: 'paddingStart' },
         left: { value: undefined, key: 'paddingLeft' },
       });
+    });
+  });
+
+  describe('ownEdgeNumbers', () => {
+    it('resolves shorthands, ignores non-numeric values, and respects RTL', () => {
+      expect(ownEdgeNumbers(undefined, 'padding')).toEqual({
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+      });
+      expect(
+        ownEdgeNumbers(
+          [{ padding: 12, paddingTop: 90, paddingHorizontal: 16 }],
+          'padding'
+        )
+      ).toEqual({ top: 90, right: 16, bottom: 12, left: 16 });
+      expect(
+        ownEdgeNumbers(
+          { paddingBlockStart: 84, paddingRight: '10%' as unknown as number },
+          'padding'
+        )
+      ).toEqual({ top: 84, right: 0, bottom: 0, left: 0 });
+      expect(
+        ownEdgeNumbers({ direction: 'rtl', paddingStart: 20 }, 'padding')
+      ).toEqual({ top: 0, right: 20, bottom: 0, left: 0 });
     });
   });
 });

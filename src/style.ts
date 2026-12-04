@@ -141,6 +141,22 @@ export function ownEdges(
   return out;
 }
 
+/** Numeric own padding or margin on each physical edge, defaulting unset or non-numeric edges to 0. */
+export function ownEdgeNumbers(
+  style: StyleProp<ViewStyle>,
+  kind: LayoutKind
+): EdgeInsets {
+  if (!style) return ZERO_INSETS;
+  const own = ownEdges(flattenStyle(style), kind);
+  const top = typeof own.top.value === 'number' ? own.top.value : 0;
+  const right = typeof own.right.value === 'number' ? own.right.value : 0;
+  const bottom = typeof own.bottom.value === 'number' ? own.bottom.value : 0;
+  const left = typeof own.left.value === 'number' ? own.left.value : 0;
+  if (top === 0 && right === 0 && bottom === 0 && left === 0)
+    return ZERO_INSETS;
+  return { top, right, bottom, left };
+}
+
 export type LayoutAdjustment = {
   /** The style to put after the element's own, or `null` when nothing changes. */
   style: ViewStyle | null;

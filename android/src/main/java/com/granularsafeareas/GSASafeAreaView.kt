@@ -13,6 +13,7 @@ import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * `SafeAreaView`'s native view: measures itself in its provider and works out the insets it needs there. It applies
@@ -59,6 +60,10 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var underlying = false
   /** `mode="margin"`: the margin JS added, which moved the view's box in. It's measured without it. */
   private val margins = RectF()
+  /** `mode="padding"`: the view's own padding from its style, so a corner region skips sideways exit once cleared. */
+  private val paddings = RectF()
+  /** Extra clearance already applied to `regions` / `bands`, in pixels. */
+  private var spacing = 0f
   private val initialInsets = RectF()
   /** `<SafeAreaView accessory>`: the id this view registers under as a region owner, and where it last said it's drawn. */
   private var ownerId = 0
@@ -86,6 +91,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var measured = false
 
   private val epsilon = PixelUtil.toPixelFromDIP(0.25f)
+  private val clearTolerance = PixelUtil.toPixelFromDIP(0.01f)
 
   private val preDraw =
       ViewTreeObserver.OnPreDrawListener {
@@ -136,6 +142,14 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
 
   internal fun setMargins(value: ReadableMap?) {
     read(value, margins)
+  }
+
+  internal fun setPaddings(value: ReadableMap?) {
+    read(value, paddings)
+  }
+
+  internal fun setSpacing(value: Double) {
+    spacing = PixelUtil.toPixelFromDIP(max(0.0, value))
   }
 
   internal fun setInitialInsets(value: ReadableMap?) {
@@ -449,12 +463,22 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       val edgeAllowed = edges and (1 shl e) != 0
       val best =
           if (region.side != 0) {
-            // A corner region: away from its edge, unless that takes more than half of the view; then away from its side.
+            // A corner region: away from its edge when the element's own padding or position already clears the
+            // unexpanded region there, or when moving away from its edge takes at most half of the view; otherwise
+            // away from its side.
             val side = region.side - 1
+            val cleared =
+                when (e) {
+                  0 -> max(el.top, element.top + max(0f, paddings.top)) >= f.bottom - spacing - clearTolerance
+                  1 -> min(el.right, element.right - max(0f, paddings.right)) <= f.left + spacing + clearTolerance
+                  2 -> min(el.bottom, element.bottom - max(0f, paddings.bottom)) <= f.top + spacing + clearTolerance
+                  else -> max(el.left, element.left + max(0f, paddings.left)) >= f.right - spacing - clearTolerance
+                }
             val size = if (e == 0 || e == 2) el.height() else el.width()
             // A scrolling edge isn't a way out: the scroll view's content inset handles it.
             val sideAllowed = edges and (1 shl side) != 0 && ignored and (1 shl side) == 0
             when {
+              cleared -> if (edgeAllowed) e else -1
               edgeAllowed && need[e] <= size / 2 -> e
               sideAllowed -> side
               edgeAllowed -> e

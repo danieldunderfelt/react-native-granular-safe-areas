@@ -221,4 +221,28 @@ describe('AnimatedSafeAreaView (JS-measured path)', () => {
       style: null,
     });
   });
+
+  it('skips the sideways corner exit in padding mode when own top padding clears the top band', () => {
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    const onInsetsChange = jest.fn();
+    renderWithRect(
+      <SafeAreaScope mock={inner}>
+        <AnimatedSafeAreaView
+          testID="header"
+          granular
+          edges={['left', 'right']}
+          spacing={16}
+          style={{ paddingTop: 90, paddingHorizontal: 16 }}
+          onInsetsChange={onInsetsChange}
+        />
+      </SafeAreaScope>,
+      { x: 0, y: 0, width: inner.width, height: 138 }
+    );
+    expect(onInsetsChange).toHaveBeenLastCalledWith({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    });
+  });
 });

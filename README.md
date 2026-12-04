@@ -411,10 +411,11 @@ type SafeAreaRegion = {
 - `bottomBarInset`: on iOS 27.1+, UIKit's `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` (or `null`
   elsewhere) — how far above the bottom edge UIKit floats a 48 pt bottom bar so a custom composer or action bar aligns
   with the system tab bar.
-- `sharedTopBand`: `{ height, left, right } | null`. Non-null when the top safe-area band holds only a single corner
-  status cluster (iPhone Duo inner display in portrait, or folded in horizontal-bar mode). In granular mode, a short
-  header level with that corner status cluster automatically moves sideways past it instead of losing the full 82 pt top
-  band.
+- `sharedTopBand`: `{ height, left, right, center } | null`. Non-null when the top safe-area band holds only a single
+  corner status cluster (iPhone Duo inner display in portrait, or folded in horizontal-bar mode). `center` is the
+  vertical midline (y in window/scope coordinates) that UIKit aligns top-bar controls and the status items on. In
+  granular mode, a short header level with that corner status cluster automatically moves sideways past it instead of
+  losing the full 82 pt top band, while a view whose own top padding already clears the band keeps its full width.
 - `controls`: the strip along one edge where the system puts its controls and yours may join (the iPhone Duo's vertical
   bar, or an Android desktop caption bar that the app draws under), or `null`: `edge`, `strip`, `occupied`, `free`,
   `itemSize`, `availableSlots`, `center`, `status`, `statusEdge` (`'start' | 'end' | null`), `start`, `cameras`, and
@@ -422,7 +423,11 @@ type SafeAreaRegion = {
   landscape where the strip only holds the status cluster).
 
 ```tsx
-import { useSystemBars } from 'react-native-granular-safe-areas';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+  useSystemBars,
+} from 'react-native-granular-safe-areas';
 
 // Subscribe only to what your component reads:
 const { tabEdge, bottomBarInset } = useSystemBars((bars) => ({
@@ -430,8 +435,14 @@ const { tabEdge, bottomBarInset } = useSystemBars((bars) => ({
   bottomBarInset: bars.bottomBarInset,
 }));
 
-// Share the top band alongside a corner status cluster on Duo inner portrait:
+// Level a custom header row with the status items in the shared top band on Duo inner portrait:
+const HEADER_HEIGHT = 48;
+const { top: topInset } = useSafeAreaInsets();
 const sharedTopBand = useSystemBars((bars) => bars.sharedTopBand);
+const headerTop = sharedTopBand ? sharedTopBand.center - HEADER_HEIGHT / 2 : topInset + 8;
+// <SafeAreaView granular edges={['left', 'right']} style={{ position: 'absolute', top: headerTop, left: 0, right: 0, paddingHorizontal: 16 }}>
+//   <HeaderRow />
+// </SafeAreaView>
 
 // Line a custom header button up with the camera only when the cluster sits at the top of the strip:
 const BUTTON_SIZE = 44;
