@@ -182,6 +182,49 @@ describe('GranularSafeAreaStore', () => {
       expect(store.getSnapshot().backButton?.frame.y).toBe(290);
     });
 
+    it('tracks the vertical bar back button slot independently of other screens UIKit bars and respects per-screen slotOccupied', () => {
+      const { store } = makeStore();
+      const withNativeHeader = fixtures.iPhoneDuoOuterPortraitWithNativeHeader;
+      store.publish(buildRegions(withNativeHeader), withNativeHeader);
+
+      // Slot geometry stays available even when another screen in the window has a UIKit back button.
+      expect(store.getBackButtonSlot()).toEqual({
+        x: 394,
+        y: 174,
+        width: 48,
+        height: 48,
+      });
+
+      // Without native per-screen reporting, the store falls back to window-wide UIKit bar checks.
+      const fallback = register(store);
+      expect(store.getSnapshot().backButton).toBeNull();
+      store.unregisterBackButton(fallback.id);
+
+      // With native per-screen reporting (`slotOccupied: false`), a modal or sibling screen keeps its back button
+      // even while an underlying screen has a UIKit header bar in `metrics.systemBars`.
+      const modal = register(store, { icon: 'close', slotOccupied: false });
+      expect(store.getSnapshot().backButton).toMatchObject({
+        owner: modal.id,
+        icon: 'close',
+        frame: { x: 394, y: 174, width: 48, height: 48 },
+      });
+
+      // A screen whose *own* native header occupies the slot (`slotOccupied: true`) gives way.
+      const nativeHeaderScreen = register(store, { slotOccupied: true });
+      expect(store.getSnapshot().backButton?.owner).toBe(modal.id);
+      store.unregisterBackButton(nativeHeaderScreen.id);
+
+      // `pressBackButton(id)` presses the targeted button only while enabled, and ignoring non-number press events
+      // preserves the default active-owner behavior.
+      store.pressBackButton(modal.id);
+      expect(modal.onPress).toHaveBeenCalledTimes(1);
+      store.pressBackButton({ nativeEvent: {} });
+      expect(modal.onPress).toHaveBeenCalledTimes(2);
+      store.updateBackButton(modal.id, { enabled: false });
+      store.pressBackButton(modal.id);
+      expect(modal.onPress).toHaveBeenCalledTimes(2);
+    });
+
     it('adds a full-height left column band in bands on left Split View when back button is active, while sheets still ignore it', () => {
       const { store } = makeStore();
       const leftSplit = fixtures.iPhoneDuoInnerSplitLeft;

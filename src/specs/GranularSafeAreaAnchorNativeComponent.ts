@@ -5,7 +5,16 @@ import {
   type ViewProps,
 } from 'react-native';
 
-export type WindowChangeEvent = Readonly<{ inWindow: boolean }>;
+export type WindowChangeEvent = Readonly<{
+  inWindow: boolean;
+  /** Whether this screen's own navigation bar already shows a UIKit bar item at the back button slot. */
+  slotOccupied: boolean;
+  /**
+   * Whether a button whose `interactive` prop turned `false` can now be hidden without visibly jumping: `true` once
+   * this screen is settled and unobstructed (not transitioning, not animating out, and not covered by a modal).
+   */
+  canReleaseDisabled: boolean;
+}>;
 
 export interface NativeProps extends ViewProps {
   onWindowChange?: CodegenTypes.DirectEventHandler<WindowChangeEvent>;
@@ -15,6 +24,8 @@ export interface NativeProps extends ViewProps {
    */
   button?: Readonly<{
     shown?: CodegenTypes.WithDefault<boolean, false>;
+    /** Whether taps are accepted. `false` while `enabled` turned off and the button is held visible during a blur/transition. */
+    interactive?: CodegenTypes.WithDefault<boolean, true>;
     x?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
     y?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;
     width?: CodegenTypes.WithDefault<CodegenTypes.Double, 0>;

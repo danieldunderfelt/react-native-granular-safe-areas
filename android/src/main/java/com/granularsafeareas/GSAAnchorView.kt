@@ -84,7 +84,11 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
       checkScheduled = false
       val inWindow = isShowing()
       if (inWindow != reportedInWindow &&
-          GSAEvent.dispatch(this, GSAEvent.WINDOW_CHANGE) { putBoolean("inWindow", inWindow) }) {
+          GSAEvent.dispatch(this, GSAEvent.WINDOW_CHANGE) {
+            putBoolean("inWindow", inWindow)
+            putBoolean("slotOccupied", false)
+            putBoolean("canReleaseDisabled", true)
+          }) {
         reportedInWindow = inWindow
       }
     }

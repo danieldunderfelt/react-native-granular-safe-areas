@@ -298,6 +298,54 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   return NO;
 }
 
+static void GSACollectOwnFloatingContainers(
+    UIView *view,
+    NSMutableArray<UIView *> *containers,
+    NSUInteger depth)
+{
+  if (view.hidden || view.alpha < 0.01 || depth > 64) {
+    return;
+  }
+  if (GSAIsFloatingBarContainer(view)) {
+    [containers addObject:view];
+    return;
+  }
+  // Stop at child navigation/tab containers: their floating bar containers belong to them, not `navController`.
+  if (depth > 0 &&
+      ([view.nextResponder isKindOfClass:UINavigationController.class] ||
+       [view.nextResponder isKindOfClass:UITabBarController.class])) {
+    return;
+  }
+  for (UIView *subview in view.subviews) {
+    GSACollectOwnFloatingContainers(subview, containers, depth + 1);
+  }
+}
+
+BOOL GSANavigationControllerOccupiesSlot(UINavigationController *navController, CGRect slotInWindow)
+{
+  UIView *navView = navController.viewIfLoaded;
+  UIWindow *window = navView.window;
+  if (window == nil || navController.isNavigationBarHidden || CGRectIsEmpty(slotInWindow)) {
+    return NO;
+  }
+  NSMutableArray<UIView *> *containers = [NSMutableArray new];
+  GSACollectOwnFloatingContainers(navView, containers, 0);
+  NSMutableArray<UIView *> *items = [NSMutableArray new];
+  for (UIView *container in containers) {
+    GSACollectFloatingBarItems(container, container, items, 0);
+  }
+  for (UIView *item in items) {
+    if (!GSAIsVisible(item) || GSAHasTabBarClass(item, 0)) {
+      continue;
+    }
+    const CGRect frame = [item convertRect:item.bounds toView:window];
+    if (CGRectIntersectsRect(frame, slotInWindow)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 /// The width of the vertical bar column on the iPhone Duo when the window's side inset is 0 (inner display, left Split
 /// View, where there is no status cluster in the leading column).
 static const CGFloat GSADefaultVerticalBarExtent = 84;

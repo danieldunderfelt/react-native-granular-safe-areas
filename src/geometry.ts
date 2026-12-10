@@ -1077,20 +1077,30 @@ export function getTabBarFrame(
 export const VERTICAL_BAR_ITEM_SIZE = 48;
 
 /**
- * Where a back button goes in the vertical bar: the top slot, right below the status cluster, where UIKit puts the
- * back button of a navigation controller. `null` when UIKit doesn't use the column for bars (such as the Duo open in
- * landscape), without a vertical bar, or when a UIKit bar item already sits there (a native header shows its own).
+ * The vertical bar's back button slot (right below the status cluster), without checking whether UIKit currently draws
+ * a bar item somewhere in the window at that position. `null` when UIKit doesn't use the column for bars (such as the
+ * Duo open in landscape) or when there isn't room for a button.
  */
-export function verticalBarBackButtonFrame(bar: VerticalBar): Rect | null {
+export function verticalBarBackButtonSlot(bar: VerticalBar): Rect | null {
   if (!bar.acceptsControls) return null;
   const size = VERTICAL_BAR_ITEM_SIZE;
   if (bar.bottom - bar.top < size) return null;
-  const frame = {
+  return {
     x: bar.centerX - size / 2,
     y: bar.top,
     width: size,
     height: size,
   };
+}
+
+/**
+ * Where a back button goes in the vertical bar: the top slot, right below the status cluster, where UIKit puts the
+ * back button of a navigation controller. `null` when UIKit doesn't use the column for bars (such as the Duo open in
+ * landscape), without a vertical bar, or when a UIKit bar item already sits there (a native header shows its own).
+ */
+export function verticalBarBackButtonFrame(bar: VerticalBar): Rect | null {
+  const frame = verticalBarBackButtonSlot(bar);
+  if (!frame) return null;
   return bar.items.some((item) => overlaps(item, frame)) ? null : frame;
 }
 

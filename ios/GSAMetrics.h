@@ -35,6 +35,12 @@ FOUNDATION_EXTERN void GSAObserveReservedRegions(UIView *view);
 /// snapshots and diagnostics include it even when `verticalBarEdge` is unset or no fold division is active.
 FOUNDATION_EXTERN void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSString *_Nullable hingeStatus);
 
+/// Whether `navController`'s own visible navigation bar items (in its floating bar container) overlap `slotInWindow`.
+/// Ignores tab bar platters and bars belonging to other navigation controllers or presentations.
+FOUNDATION_EXTERN BOOL GSANavigationControllerOccupiesSlot(
+    UINavigationController *navController,
+    CGRect slotInWindow);
+
 /// Everything the native side can see, for every window of the app. For bug reports and for working out new devices.
 FOUNDATION_EXTERN NSDictionary *GSADiagnostics(void);
 

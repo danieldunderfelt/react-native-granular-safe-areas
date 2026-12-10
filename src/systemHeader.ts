@@ -1,6 +1,7 @@
 import {
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
@@ -170,6 +171,11 @@ function useHasVerticalBar(): boolean {
   });
 }
 
+type FocusAwareNavigation = HeaderNavigation & {
+  isFocused?: () => boolean;
+  addListener?: (event: string, listener: () => void) => (() => void) | void;
+};
+
 /**
  * Header buttons drawn by the system, for native-stack screens (React Navigation or Expo Router) with a header of
  * their own (`headerShown: false`). Pass the screen's `navigation`: from React Navigation's or Expo Router's
@@ -208,7 +214,61 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
 ): UseSystemHeaderItemsResult {
   const store = useGranularSafeAreaStore();
   const hasVerticalBar = useHasVerticalBar();
-  const shown = enabled && hasVerticalBar;
+  const nav = navigation as FocusAwareNavigation;
+  const isFocused =
+    typeof nav.isFocused === 'function' ? nav.isFocused() : true;
+
+  // If the system header was already showing and `enabled` turns off while the route is blurred (for example,
+  // `enabled: isFocused` during a push or modal open/close), keep the system header active until the route unmounts or
+  // regains focus so buttons don't jump to their fallback locations while the user is still looking at the view.
+  const [heldWhileBlurred, setHeldWhileBlurred] = useState(false);
+  const [wasShown, setWasShown] = useState(false);
+  const [, setFocusTick] = useState(0);
+
+  let effectiveHeld = heldWhileBlurred;
+  if (enabled && hasVerticalBar) {
+    if (effectiveHeld) {
+      effectiveHeld = false;
+      setHeldWhileBlurred(false);
+    }
+    if (!wasShown) {
+      setWasShown(true);
+    }
+  } else if (!hasVerticalBar) {
+    if (effectiveHeld) {
+      effectiveHeld = false;
+      setHeldWhileBlurred(false);
+    }
+    if (wasShown) {
+      setWasShown(false);
+    }
+  } else if (!enabled) {
+    if (isFocused) {
+      if (effectiveHeld) {
+        effectiveHeld = false;
+        setHeldWhileBlurred(false);
+      }
+      if (wasShown) {
+        setWasShown(false);
+      }
+    } else if (wasShown) {
+      if (!effectiveHeld) {
+        effectiveHeld = true;
+        setHeldWhileBlurred(true);
+      }
+      setWasShown(false);
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!effectiveHeld || typeof nav.addListener !== 'function') return;
+    const unsubscribe = nav.addListener('focus', () => {
+      setFocusTick((tick) => tick + 1);
+    });
+    return typeof unsubscribe === 'function' ? unsubscribe : undefined;
+  }, [nav, effectiveHeld]);
+
+  const shown = (enabled || effectiveHeld) && hasVerticalBar;
   const autoBudget = useSyncExternalStore(store.subscribe, () => {
     if (maxVerticalItems !== 'auto') return null;
     const { metrics, fallbackToBands } = store.getSnapshot();

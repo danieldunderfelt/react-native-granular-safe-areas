@@ -24,6 +24,7 @@ import {
   safeAreaViewInsets,
   trackedRegions,
   verticalBarBackButtonFrame,
+  verticalBarBackButtonSlot,
   withoutMargins,
   bottomBarInsetEqual,
   systemBarsEqual,
@@ -1095,9 +1096,15 @@ describe('verticalBarBackButtonFrame', () => {
     expect(getVerticalBar(fixtures.iPhoneDuoInnerPortrait)).toBeNull();
   });
 
-  it('gives way to a back button UIKit already shows there', () => {
+  it('gives way to a back button UIKit already shows there, while verticalBarBackButtonSlot still reports the slot geometry', () => {
     const bar = getVerticalBar(fixtures.iPhoneDuoOuterPortraitWithNativeHeader);
     expect(bar && verticalBarBackButtonFrame(bar)).toBeNull();
+    expect(bar && verticalBarBackButtonSlot(bar)).toEqual({
+      x: 394,
+      y: 174,
+      width: 48,
+      height: 48,
+    });
   });
 
   it('shares the bar with a tab bar further down', () => {

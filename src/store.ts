@@ -15,6 +15,7 @@ import {
   systemControlsEqual,
   systemTabBarEqual,
   verticalBarBackButtonFrame,
+  verticalBarBackButtonSlot,
   type SystemBars,
 } from './geometry';
 import type { HostInstance } from 'react-native';
@@ -73,6 +74,11 @@ export type BackButtonRegistration = {
    * aren't), and not hidden or fully transparent through an ancestor.
    */
   inWindow: boolean;
+  /**
+   * When reported by a native anchor, whether this screen's own navigation bar already occupies the vertical bar's
+   * back button slot. Omitted on non-native hosts, which fall back to checking window-wide `systemBars`.
+   */
+  slotOccupied?: boolean;
 };
 
 type Registration = BackButtonRegistration & { order: number };
@@ -104,6 +110,7 @@ export class GranularSafeAreaStore {
   private providerRect: { version: number; rect: Rect | null } | null = null;
   private refreshScheduled = false;
   private readonly backButtons = new Map<number, Registration>();
+  private backButtonSlot: Rect | null = null;
   private nextId = 1;
   private nextOrder = 1;
 
@@ -115,6 +122,12 @@ export class GranularSafeAreaStore {
   ) {}
 
   getSnapshot = (): GranularSafeAreaSnapshot => this.snapshot;
+
+  /**
+   * The vertical bar's back button slot (ignoring window-wide UIKit bars on other screens), or `null` when there is no
+   * vertical bar accepting controls or while falling back to bands. Keeps its reference while unchanged.
+   */
+  getBackButtonSlot = (): Rect | null => this.backButtonSlot;
 
   subscribe = (listener: () => unknown): (() => void) => {
     this.listeners.add(listener);
@@ -228,6 +241,18 @@ export class GranularSafeAreaStore {
   updateBackButton(id: number, patch: Partial<BackButtonRegistration>) {
     const current = this.backButtons.get(id);
     if (!current) return;
+    if (
+      (patch.onPress === undefined || patch.onPress === current.onPress) &&
+      (patch.icon === undefined || patch.icon === current.icon) &&
+      (patch.accessibilityLabel === undefined ||
+        patch.accessibilityLabel === current.accessibilityLabel) &&
+      (patch.enabled === undefined || patch.enabled === current.enabled) &&
+      (patch.inWindow === undefined || patch.inWindow === current.inWindow) &&
+      (patch.slotOccupied === undefined ||
+        patch.slotOccupied === current.slotOccupied)
+    ) {
+      return;
+    }
     this.backButtons.set(id, { ...current, ...patch });
     this.update(this.snapshot.metrics);
   }
@@ -236,17 +261,26 @@ export class GranularSafeAreaStore {
     if (this.backButtons.delete(id)) this.update(this.snapshot.metrics);
   }
 
-  /** Runs the press handler of the back button currently shown. */
-  pressBackButton = () => {
-    const owner = this.snapshot.backButton?.owner;
-    if (owner !== undefined) this.backButtons.get(owner)?.onPress();
+  /** Runs the press handler of `id` (if given and enabled), or else the back button currently shown. */
+  pressBackButton = (id?: unknown) => {
+    const target =
+      typeof id === 'number' ? id : this.snapshot.backButton?.owner;
+    if (target === undefined) return;
+    const registration = this.backButtons.get(target);
+    if (registration?.enabled) registration.onPress();
   };
 
   private activeBackButton(): [number, Registration] | null {
     let active: [number, Registration] | null = null;
     for (const entry of this.backButtons) {
       const [, registration] = entry;
-      if (!registration.enabled || !registration.inWindow) continue;
+      if (
+        !registration.enabled ||
+        !registration.inWindow ||
+        registration.slotOccupied
+      ) {
+        continue;
+      }
       if (!active || registration.order > active[1].order) active = entry;
     }
     return active;
@@ -257,9 +291,18 @@ export class GranularSafeAreaStore {
     const fallingBack = this.fallbackToBands;
     const verticalBar =
       !fallingBack && metrics ? getVerticalBar(metrics) : null;
+    const slot = verticalBar ? verticalBarBackButtonSlot(verticalBar) : null;
+    const slotChanged = !rectsEqual(this.backButtonSlot, slot);
+    if (slotChanged) {
+      this.backButtonSlot = slot;
+    }
     const active = this.activeBackButton();
     const frame =
-      verticalBar && active ? verticalBarBackButtonFrame(verticalBar) : null;
+      verticalBar && active
+        ? active[1].slotOccupied !== undefined
+          ? slot
+          : verticalBarBackButtonFrame(verticalBar)
+        : null;
     const backButton: BackButtonState | null =
       frame && active
         ? {
@@ -344,7 +387,8 @@ export class GranularSafeAreaStore {
       !deviceChanged &&
       !systemBarsChanged &&
       !fallbackChanged &&
-      !backButtonChanged
+      !backButtonChanged &&
+      !slotChanged
     ) {
       return;
     }
