@@ -618,6 +618,31 @@ static BOOL GSAHostContainsRect(UIView *candidate, UIWindow *window, CGRect rect
   return YES;
 }
 
+/// Where `screen`, in `controller`'s presented modal, rests in `container` while the modal's own presentation (or
+/// dismissal) runs in it: from the frame its presentation controller gives the presented view, which can be anywhere
+/// (a full screen, a sheet at the bottom or floating above it, a form sheet in the middle of an iPad, a popover).
+/// `CGRectNull` for any other transition.
+static CGRect GSARestingFrameInPresentation(UIViewController *controller, UIView *screen, UIView *container)
+{
+  UIPresentationController *presentation = controller.presentationController;
+  UIView *presented = presentation.presentedView;
+  if (presentation == nil || presentation.containerView != container || presented == nil ||
+      ![screen isDescendantOfView:presented]) {
+    return CGRectNull;
+  }
+  const CGRect resting = presentation.frameOfPresentedViewInContainerView;
+  if (CGRectIsEmpty(resting)) {
+    return CGRectNull;
+  }
+  // The screen moves along with the presented view, wherever it is in it.
+  const CGRect inPresented = [screen convertRect:screen.bounds toView:presented];
+  return CGRectMake(
+      CGRectGetMinX(resting) + CGRectGetMinX(inPresented) - presented.bounds.origin.x,
+      CGRectGetMinY(resting) + CGRectGetMinY(inPresented) - presented.bounds.origin.y,
+      CGRectGetWidth(screen.bounds),
+      CGRectGetHeight(screen.bounds));
+}
+
 /// The direct child of `ancestor` that contains `descendant`, or `nil`.
 static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *descendant)
 {
@@ -692,10 +717,15 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   if (transition != nil && !isSizeTransition && transition.containerView != nil) {
     UIView *container = transition.containerView;
     if (vc != nil && vc.presentingViewController != nil && !CGRectIsEmpty(screen.bounds)) {
-      const CGFloat originX = (CGRectGetWidth(container.bounds) - CGRectGetWidth(screen.bounds)) / 2;
-      const CGFloat originY = CGRectGetHeight(container.bounds) - CGRectGetHeight(screen.bounds);
-      modalRestingInContainer =
-          CGRectMake(originX, originY, CGRectGetWidth(screen.bounds), CGRectGetHeight(screen.bounds));
+      modalRestingInContainer = GSARestingFrameInPresentation(vc, screen, container);
+      if (CGRectIsNull(modalRestingInContainer)) {
+        // Another transition in the modal, or its presentation controller doesn't say: a sheet resting at the bottom,
+        // centred.
+        const CGFloat originX = (CGRectGetWidth(container.bounds) - CGRectGetWidth(screen.bounds)) / 2;
+        const CGFloat originY = CGRectGetHeight(container.bounds) - CGRectGetHeight(screen.bounds);
+        modalRestingInContainer =
+            CGRectMake(originX, originY, CGRectGetWidth(screen.bounds), CGRectGetHeight(screen.bounds));
+      }
       const CGRect restingInWindow = [container convertRect:modalRestingInContainer toView:window];
       const BOOL fits = CGRectContainsRect(CGRectInset(restingInWindow, -1, -1), inWindow) &&
           GSAHostContainsRect(container, window, inWindow);
