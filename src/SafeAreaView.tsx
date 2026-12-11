@@ -26,6 +26,7 @@ import {
   edgeMask,
   insetsEqual,
   NO_SCROLL,
+  normalizeSpacing,
   safeAreaViewInsets,
   trackedRegions,
   ZERO_INSETS,
@@ -606,7 +607,8 @@ export function useNativeSafeArea({
       dynamic,
       underlying,
       paddings: padding,
-      spacing,
+      // As the geometry takes it: below 0, or not a finite number, it's none.
+      spacing: normalizeSpacing(spacing),
       initialInsets,
       ownerId: accessory?.owner ?? 0,
       // The regions are in the store's space, so the view measures itself there.

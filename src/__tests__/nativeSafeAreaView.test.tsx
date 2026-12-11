@@ -350,6 +350,27 @@ describe('SafeAreaView on iOS and Android', () => {
     expect(style.style).toEqual({ marginRight: 84 });
   });
 
+  it('hands the native view a spacing below 0 or not a finite number as none, and keeps its edges additive', () => {
+    rects = { pill: { x: 380, y: 40, width: 60, height: 30 } };
+    for (const spacing of [-4, NaN, Infinity]) {
+      const tree = render(
+        <SafeAreaView
+          testID="pill"
+          edges={['right']}
+          spacing={spacing}
+          style={{ paddingRight: 8 }}
+        />
+      );
+      expect(nativeView(tree, 'pill').props.spacing).toBe(0);
+      // Additive, as without spacing: the 58 pt overlap goes on top of the view's own padding.
+      expect(nativeView(tree, 'pill').props.style).toEqual([
+        { paddingRight: 8 },
+        { paddingRight: 66 },
+      ]);
+      act(() => tree.unmount());
+    }
+  });
+
   it('takes a region other views avoid when the native side says where an accessory is drawn, and gives it back', () => {
     const kinds = jest.fn();
     function Regions() {

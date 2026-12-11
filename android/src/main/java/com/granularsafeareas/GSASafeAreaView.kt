@@ -190,7 +190,8 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   }
 
   internal fun setSpacing(value: Double) {
-    spacing = PixelUtil.toPixelFromDIP(max(0.0, value))
+    // `max` passes NaN through: a spacing that isn't a number counts as none, as in JS and on iOS.
+    spacing = PixelUtil.toPixelFromDIP(if (value.isFinite()) max(0.0, value) else 0.0)
   }
 
   internal fun setInitialInsets(value: ReadableMap?) {
@@ -743,10 +744,14 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
 
     val NO_REGIONS = emptyArray<Region>()
 
+    private val FRAME_KEYS = arrayOf("x", "y", "width", "height")
+
     fun regionsFrom(value: ReadableArray?): Array<Region> {
       value ?: return NO_REGIONS
       return (0 until value.size()).mapNotNull { i ->
         val map = value.getMap(i) ?: return@mapNotNull null
+        // A frame that isn't made of numbers can't be avoided: it's left out, as on iOS.
+        if (FRAME_KEYS.any { !map.getDouble(it).isFinite() }) return@mapNotNull null
         val x = PixelUtil.toPixelFromDIP(map.getDouble("x"))
         val y = PixelUtil.toPixelFromDIP(map.getDouble("y"))
         Region(
@@ -765,14 +770,16 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       }.toTypedArray()
     }
 
-    /** Reads `{top, right, bottom, left}` in dp into `out`, in pixels, as left, top, right, bottom. */
+    /**
+     * Reads `{top, right, bottom, left}` in dp into `out`, in pixels, as left, top, right, bottom. A side that isn't a
+     * finite number reads as 0, as on iOS.
+     */
     fun read(value: ReadableMap?, out: RectF) {
-      fun side(name: String) =
-          if (value != null && value.hasKey(name) && !value.isNull(name)) {
-            PixelUtil.toPixelFromDIP(value.getDouble(name))
-          } else {
-            0f
-          }
+      fun side(name: String): Float {
+        if (value == null || !value.hasKey(name) || value.isNull(name)) return 0f
+        val dp = value.getDouble(name)
+        return if (dp.isFinite()) PixelUtil.toPixelFromDIP(dp) else 0f
+      }
       out.set(side("left"), side("top"), side("right"), side("bottom"))
     }
   }
