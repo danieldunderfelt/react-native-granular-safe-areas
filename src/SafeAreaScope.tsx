@@ -264,10 +264,8 @@ export function SafeAreaScope({
  * offers with `SystemBackButton`, over everything else.
  */
 function BackButtonStandInHost({ store }: { store: GranularSafeAreaStore }) {
-  const button = useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().backButton
-  );
+  const getButton = () => store.getSnapshot().backButton;
+  const button = useSyncExternalStore(store.subscribe, getButton, getButton);
   if (!button) return null;
   return (
     <BackButtonStandIn
