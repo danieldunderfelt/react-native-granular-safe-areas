@@ -139,21 +139,46 @@ const NATIVE_HEADER = {
   headerSearchBarOptions: undefined,
 } as const;
 
-const DEFAULT_FALLBACK = { headerShown: false };
+const DEFAULT_FALLBACK: Record<string, unknown> = { headerShown: false };
 
-/** Every key the native header sets, so switching to the fallback leaves none of them behind. */
-const NATIVE_KEYS = [
-  ...Object.keys(NATIVE_HEADER),
-  'headerBackVisible',
-  'unstable_headerRightItems',
-  'unstable_headerLeftItems',
-];
+/**
+ * What the hook has set on the screen. React Navigation lays every option given to `setOptions` over the screen's own
+ * (`screenOptions`, `<Stack.Screen options>`) key by key and keeps it, `undefined` included, so the hook only touches
+ * keys it has to and tracks which ones it set.
+ */
+type Applied = {
+  /** The native header is set. */
+  native: boolean;
+  /** The keys the hook set, so it can reset them when it stops setting them. */
+  keys: ReadonlySet<string>;
+  /** The `shapeKey` of the fallback set, while the fallback is set. */
+  fallbackKey: string | null;
+};
 
-/** The fallback, with every key the native header sets cleared, so none of them is left behind. */
-function fallbackOptions(fallback: object | undefined): object {
-  const reset: Record<string, unknown> = {};
-  for (const key of NATIVE_KEYS) reset[key] = undefined;
-  return { ...reset, ...(fallback ?? DEFAULT_FALLBACK) };
+const NOTHING_APPLIED: Applied = {
+  native: false,
+  keys: new Set(),
+  fallbackKey: null,
+};
+
+/**
+ * The fallback, with every other key the hook set before (the native header's, or an earlier fallback's) reset so
+ * none is left behind. Keys it never set are left out, so the screen's own options for them still apply. A reset key
+ * goes back to the default fallback's value (`headerShown: false`, as the hook is for screens with a header of their
+ * own) or else to `undefined`, native-stack's default: the screen's own value for it can't come back, as React
+ * Navigation keeps what `setOptions` set.
+ */
+function fallbackOptions(
+  fallback: object | undefined,
+  applied: Applied
+): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    ...(fallback ?? DEFAULT_FALLBACK),
+  };
+  for (const key of applied.keys) {
+    if (!(key in options)) options[key] = DEFAULT_FALLBACK[key];
+  }
+  return options;
 }
 
 /**
@@ -198,6 +223,9 @@ type FocusAwareNavigation = HeaderNavigation & {
  * ```
  *
  * It sets the screen's options, so don't set the same header options elsewhere for that screen; put them in `fallback`.
+ * Where the screen has never had the system's header, it gets `fallback` as given, over its own options. Switching
+ * from the system's header to the fallback resets each option the system's header set that `fallback` leaves out to
+ * native-stack's default, and `headerShown` to `false`.
  */
 export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   navigation: Nav,
@@ -288,8 +316,8 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   const leftKey = shapeKey(effectiveLeftItems);
   const fallbackKey = shapeKey(fallback);
 
-  // Whether the screen has the native header now, so it can be taken off when the hook goes away.
-  const nativeHeaderSet = useRef(false);
+  // What the hook has set on the screen, so it can be taken off when the hook goes away.
+  const applied = useRef(NOTHING_APPLIED);
 
   // In a layout effect, so the header is right before the screen is first drawn.
   useLayoutEffect(() => {
@@ -302,26 +330,43 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
       return () => current;
     };
     if (shown) {
-      setOptions(navigation, {
+      const options = {
         ...NATIVE_HEADER,
         headerBackVisible,
         unstable_headerRightItems: items('headerRightItems'),
         unstable_headerLeftItems: items('headerLeftItems'),
-      });
+      };
+      setOptions(navigation, options);
+      applied.current = {
+        native: true,
+        keys: new Set([...applied.current.keys, ...Object.keys(options)]),
+        fallbackKey: null,
+      };
     } else {
-      setOptions(navigation, fallbackOptions(latest.current.fallback));
+      // The items don't show in the fallback, so a change to them doesn't set it again.
+      const { native, fallbackKey: setKey } = applied.current;
+      if (!native && setKey === fallbackKey) return;
+      const { fallback: given } = latest.current;
+      setOptions(navigation, fallbackOptions(given, applied.current));
+      applied.current = {
+        native: false,
+        keys: new Set(Object.keys(given ?? DEFAULT_FALLBACK)),
+        fallbackKey,
+      };
     }
-    nativeHeaderSet.current = shown;
   }, [navigation, shown, headerBackVisible, rightKey, leftKey, fallbackKey]);
 
   // When the component unmounts while its screen stays (it's behind a feature flag, say), or the navigation object
-  // changes, the screen goes back to the fallback, so the system's controls don't outlive the hook. When the whole
-  // screen goes, React Navigation drops its options anyway.
+  // changes, the screen goes back to the fallback, so the system's controls don't outlive the hook. The hook can't
+  // tell that from its whole screen going, so it sets the fallback then too; React Navigation deletes a route's
+  // options when its screen unmounts, so that only costs the navigator a render at most.
   useLayoutEffect(
     () => () => {
-      if (!nativeHeaderSet.current) return;
-      nativeHeaderSet.current = false;
-      setOptions(navigation, fallbackOptions(latest.current.fallback));
+      const set = applied.current;
+      applied.current = NOTHING_APPLIED;
+      if (set.native) {
+        setOptions(navigation, fallbackOptions(latest.current.fallback, set));
+      }
     },
     [navigation]
   );

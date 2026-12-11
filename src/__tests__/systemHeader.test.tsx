@@ -72,9 +72,11 @@ function Screen({
   return null;
 }
 
-function setup(metrics: GranularSafeAreaMetrics) {
+function setup(
+  metrics: GranularSafeAreaMetrics,
+  navigation: { setOptions: jest.Mock } = { setOptions: jest.fn() }
+) {
   const store = storeFor(metrics);
-  const navigation = { setOptions: jest.fn() };
   const shown = jest.fn();
   let renderer!: ReturnType<typeof create>;
   const render = (
@@ -100,6 +102,39 @@ function setup(metrics: GranularSafeAreaMetrics) {
 
 const lastOptions = (navigation: { setOptions: jest.Mock }) =>
   navigation.setOptions.mock.calls.at(-1)![0] as Record<string, unknown>;
+
+/**
+ * A screen in a navigator, with its options worked out as React Navigation 7 does (core's useDescriptors and
+ * useNavigationCache): the navigator's `screenOptions`, then the screen's `options`, then everything given to
+ * `setOptions`, merged key by key and kept. Each is laid over the last with Object.assign, so `undefined` overrides too.
+ */
+function navigatorScreen(
+  screenOptions: Record<string, unknown>,
+  screen: Record<string, unknown>
+) {
+  let overrides: Record<string, unknown> = {};
+  const navigation = {
+    setOptions: jest.fn((options: Record<string, unknown>) => {
+      overrides = { ...overrides, ...options };
+    }),
+  };
+  const options = (): Record<string, unknown> =>
+    Object.assign({}, screenOptions, screen, overrides);
+  return { navigation, options };
+}
+
+function publish(
+  store: GranularSafeAreaStore,
+  metrics: GranularSafeAreaMetrics
+) {
+  act(() =>
+    store.publish(
+      buildRegions(metrics),
+      metrics,
+      buildRegions(metrics, { granular: false })
+    )
+  );
+}
 
 describe('useSystemHeaderItems', () => {
   it('gives the screen a transparent, empty native header with the items on the iPhone Duo', () => {
@@ -131,15 +166,9 @@ describe('useSystemHeaderItems', () => {
       headerRightItems: [{ type: 'button', label: 'Share', onPress() {} }],
     });
     expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
-    expect(lastOptions(navigation)).toHaveProperty(
-      'headerTransparent',
-      undefined
-    );
-    expect(lastOptions(navigation)).toHaveProperty(
-      'unstable_headerRightItems',
-      undefined
-    );
+    // Only the fallback: no other key, not even an undefined one, which would override the screen's own options.
+    expect(Object.keys(lastOptions(navigation))).toEqual(['headerShown']);
+    expect(lastOptions(navigation)).toEqual({ headerShown: false });
   });
 
   it('applies a fallback of your own, and turns off with enabled', () => {
@@ -148,10 +177,13 @@ describe('useSystemHeaderItems', () => {
     );
     render({ enabled: false, fallback: { headerShown: true, title: 'Trip' } });
     expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({
+    expect(Object.keys(lastOptions(navigation))).toEqual([
+      'headerShown',
+      'title',
+    ]);
+    expect(lastOptions(navigation)).toEqual({
       headerShown: true,
       title: 'Trip',
-      headerTransparent: undefined,
     });
   });
 
@@ -303,6 +335,126 @@ describe('useSystemHeaderItems', () => {
       expect(shown).toHaveBeenLastCalledWith(false);
     }
   );
+});
+
+describe("useSystemHeaderItems and the screen's own options", () => {
+  const share: Item = { type: 'button', label: 'Share', onPress() {} };
+
+  it("leaves the screen's own options alone where it never had the system header", () => {
+    const screen = navigatorScreen(
+      { headerShown: false },
+      {
+        title: 'Trip',
+        headerStyle: { backgroundColor: 'red' },
+        headerBackVisible: false,
+      }
+    );
+    const { render } = setup(fixtures.iPhone18ProPortrait, screen.navigation);
+    render({ headerRightItems: [share] });
+    expect(screen.options()).toEqual({
+      headerShown: false,
+      title: 'Trip',
+      headerStyle: { backgroundColor: 'red' },
+      headerBackVisible: false,
+    });
+  });
+
+  it("keeps the navigator's headerShown under a fallback of your own without one", () => {
+    const screen = navigatorScreen({ headerShown: false }, {});
+    const { render } = setup(fixtures.iPhone18ProPortrait, screen.navigation);
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    expect(screen.options()).toEqual({ headerShown: false, title: 'Trip' });
+  });
+
+  it('resets only what the system header set, going from it to the fallback and back', () => {
+    const screen = navigatorScreen(
+      { headerShown: false, animation: 'fade' },
+      { headerTintColor: 'red' }
+    );
+    const { store, render } = setup(
+      fixtures.iPhoneDuoOuterPortrait,
+      screen.navigation
+    );
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    expect(screen.options()).toMatchObject({
+      headerShown: true,
+      headerTransparent: true,
+      title: '',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+
+    // Opened: no place for the system's controls.
+    publish(store, fixtures.iPhoneDuoInnerPortrait);
+    const fallback = screen.options();
+    expect(fallback).toMatchObject({
+      // Not given by the fallback, so back to the default fallback's rather than native-stack's default (shown).
+      headerShown: false,
+      title: 'Trip',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+    expect(fallback.headerTransparent).toBeUndefined();
+    expect(fallback.headerStyle).toBeUndefined();
+    expect(fallback.headerBackButtonDisplayMode).toBeUndefined();
+    expect(fallback.unstable_headerRightItems).toBeUndefined();
+
+    // Closed again.
+    publish(store, fixtures.iPhoneDuoOuterPortrait);
+    expect(screen.options()).toMatchObject({
+      headerShown: true,
+      headerTransparent: true,
+      title: '',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+    expect(
+      (screen.options().unstable_headerRightItems as () => Item[])()
+    ).toHaveLength(1);
+  });
+
+  it('takes the system header off when it unmounts, keeping your own options', () => {
+    const screen = navigatorScreen(
+      { headerShown: false },
+      { headerTintColor: 'red' }
+    );
+    const { render } = setup(
+      fixtures.iPhoneDuoOuterPortrait,
+      screen.navigation
+    );
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    render(null);
+    const options = screen.options();
+    expect(options).toMatchObject({
+      headerShown: false,
+      title: 'Trip',
+      headerTintColor: 'red',
+    });
+    expect(options.headerTransparent).toBeUndefined();
+    expect(options.unstable_headerRightItems).toBeUndefined();
+  });
+
+  it('sets the fallback again only when it changes, resetting what an earlier one set', () => {
+    const { navigation, render } = setup(fixtures.iPhone18ProPortrait);
+    render({
+      headerRightItems: [share],
+      fallback: { headerShown: true, title: 'Trip' },
+    });
+    // The items don't show in the fallback.
+    render({
+      headerRightItems: [{ ...share, label: 'Send' }],
+      fallback: { headerShown: true, title: 'Trip' },
+    });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+
+    render({ headerRightItems: [share], fallback: { headerShown: true } });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(2);
+    expect(Object.keys(lastOptions(navigation)).sort()).toEqual([
+      'headerShown',
+      'title',
+    ]);
+    expect(lastOptions(navigation)).toEqual({ headerShown: true });
+  });
 });
 
 describe('useSystemHeaderItems going away', () => {
