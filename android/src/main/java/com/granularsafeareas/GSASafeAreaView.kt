@@ -3,6 +3,7 @@ package com.granularsafeareas
 import android.graphics.PointF
 import android.graphics.RectF
 import android.view.View
+import android.view.ViewParent
 import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
@@ -47,7 +48,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     var covers = owner == 0
     /** What [covers] was worked out from: the owner's view, its parent, and whether it was in a window. */
     var checkedView: WeakReference<View>? = null
-    var checkedParent: Any? = null
+    var checkedParent: WeakReference<ViewParent>? = null
     var checkedAttached = false
   }
 
@@ -204,7 +205,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     if (wasAttached) {
       // Coming back (a Modal dismissed, a screen popped back to, a tab selected again) can change what's around the
       // provider, and the views coming back together share one re-read.
-      GSAProviderView.forScope(scopeId)?.scheduleRefresh()
+      GSAProviderView.forScope(this, scopeId)?.scheduleRefresh()
       GSAWindowObserver.scheduleRefresh()
     }
     wasAttached = true
@@ -242,7 +243,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
    * default store's metrics are reported in. `null` while the scope's provider isn't mounted or isn't in a window.
    */
   private fun space(): View? {
-    if (scopeId != 0) return GSAProviderView.forScope(scopeId)?.takeIf { it.isAttachedToWindow }
+    if (scopeId != 0) return GSAProviderView.forScope(this, scopeId)?.takeIf { it.isAttachedToWindow }
     val window =
         GSAWindowObserver.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView
     return window?.takeIf { it.isAttachedToWindow } ?: rootView
@@ -255,16 +256,16 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private fun updateCovers(list: List<Region>, force: Boolean) {
     for (region in list) {
       if (region.owner == 0) continue
-      val owner = GSAOwners.view(region.owner)
+      val owner = GSAOwners[this, region.owner]
       val attached = owner?.isAttachedToWindow == true
       if (!force &&
           region.checkedView?.get() === owner &&
-          region.checkedParent === owner?.parent &&
+          region.checkedParent?.get() === owner?.parent &&
           region.checkedAttached == attached) {
         continue
       }
       region.checkedView = owner?.let { WeakReference(it) }
-      region.checkedParent = owner?.parent
+      region.checkedParent = owner?.parent?.let { WeakReference(it) }
       region.checkedAttached = attached
       region.covers =
           owner != null &&

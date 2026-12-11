@@ -1,8 +1,10 @@
 package com.granularsafeareas
 
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.RectF
 import android.util.Log
+import android.util.SparseArray
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -10,10 +12,12 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import androidx.core.widget.NestedScrollView
 import com.facebook.react.uimanager.ReactOverflowView
+import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.views.scroll.ReactHorizontalScrollView
 import com.facebook.react.views.scroll.ReactScrollView
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
+import java.util.WeakHashMap
 
 /**
  * Geometry and draw order of Android views.
@@ -213,19 +217,43 @@ internal object GSAViews {
 }
 
 /**
+ * Views by an id JS gave them, for each React instance: every JS runtime counts its ids up from 1, so views of two
+ * instances (two React hosts in one app) mustn't take each other's ids. The latest registration for an id wins. Only
+ * used on the UI thread.
+ */
+internal class GSARegistry<T : View> {
+  private val instances = WeakHashMap<Context, SparseArray<WeakReference<T>>>()
+
+  /** Registers `view` under `id`. 0 registers nothing. */
+  fun register(id: Int, view: T) {
+    if (id == 0) return
+    val views = instances.getOrPut(instanceOf(view)) { SparseArray() }
+    // A view dropped without unregistering (its React instance torn down) leaves a cleared reference. Swept here, so
+    // there are never more entries than views registered at once.
+    for (i in views.size() - 1 downTo 0) {
+      if (views.valueAt(i).get() == null) views.removeAt(i)
+    }
+    views.put(id, WeakReference(view))
+  }
+
+  /** Unregisters `view` from `id`, unless another view has registered under it since. */
+  fun unregister(id: Int, view: T) {
+    if (id == 0) return
+    val instance = instanceOf(view)
+    val views = instances[instance] ?: return
+    if (views[id]?.get() === view) views.remove(id)
+    if (views.size() == 0) instances.remove(instance)
+  }
+
+  /** The view registered under `id` in the React instance `from` belongs to, or `null` (always for 0). */
+  operator fun get(from: View, id: Int): T? = if (id == 0) null else instances[instanceOf(from)]?.get(id)?.get()
+
+  private fun instanceOf(view: View): Context =
+      (view.context as? ThemedReactContext)?.reactApplicationContext ?: view.context
+}
+
+/**
  * The views that draw app UI with a region of its own (`<SafeAreaView accessory>`), by the owner id JS gave them, so views can
  * tell whether it's drawn on top of them.
  */
-internal object GSAOwners {
-  private val views = HashMap<Int, WeakReference<View>>()
-
-  fun register(ownerId: Int, view: View) {
-    if (ownerId != 0) views[ownerId] = WeakReference(view)
-  }
-
-  fun unregister(ownerId: Int, view: View) {
-    if (ownerId != 0 && views[ownerId]?.get() === view) views.remove(ownerId)
-  }
-
-  fun view(ownerId: Int): View? = if (ownerId != 0) views[ownerId]?.get() else null
-}
+internal val GSAOwners = GSARegistry<View>()

@@ -1,12 +1,11 @@
 package com.granularsafeareas
 
-import android.util.SparseArray
+import android.view.View
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.ReactViewManager
-import java.lang.ref.WeakReference
 
 /**
  * `SafeAreaScope`'s native view: reports its metrics, in its own coordinates, whenever they change. It registers under
@@ -40,22 +39,22 @@ class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewG
   /** Registers under `value`, for the views JS gives the scope's regions. The latest registration for an id wins. */
   internal fun setScopeId(value: Int) {
     if (value == scopeId) return
-    if (scopeId != 0 && scopes[scopeId]?.get() === this) scopes.remove(scopeId)
+    scopes.unregister(scopeId, this)
     scopeId = value
-    if (value != 0) scopes.put(value, WeakReference(this))
+    scopes.register(value, this)
   }
 
   companion object {
     /** Every mounted provider, by the scope id JS gave it. */
-    private val scopes = SparseArray<WeakReference<GSAProviderView>>()
+    private val scopes = GSARegistry<GSAProviderView>()
 
     /**
-     * The provider registered under `scopeId`, while it's mounted: the space the views JS hands that scope's regions
-     * measure in, wherever they are. JS picks the regions from React context, and only it knows which scope that is: a
-     * Modal's content is in a window of its own, and a scope around part of the app isn't where views outside it are.
-     * `null` for 0.
+     * The provider registered under `scopeId` in `view`'s React instance, while it's mounted: the space the views JS
+     * hands that scope's regions measure in, wherever they are. JS picks the regions from React context, and only it
+     * knows which scope that is: a Modal's content is in a window of its own, and a scope around part of the app isn't
+     * where views outside it are. `null` for 0.
      */
-    fun forScope(scopeId: Int): GSAProviderView? = if (scopeId != 0) scopes[scopeId]?.get() else null
+    fun forScope(view: View, scopeId: Int): GSAProviderView? = scopes[view, scopeId]
   }
 }
 
