@@ -419,6 +419,43 @@ describe('SafeAreaView on iOS and Android', () => {
     expect(object.current).toBeNull();
   });
 
+  it('lets go of the store when it unmounts', () => {
+    const store = storeWith(duo);
+    const subscribe = store.subscribe;
+    let listening = 0;
+    store.subscribe = (listener) => {
+      listening++;
+      const unsubscribe = subscribe(listener);
+      return () => {
+        listening--;
+        unsubscribe();
+      };
+    };
+    function Styled() {
+      return useSafeAreaStyle({ granular: 'dynamic' }).probe;
+    }
+    const tree = render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <SafeAreaView testID="plain" />
+        <SafeAreaView testID="dynamic" granular="dynamic" />
+        <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
+        <Styled />
+      </GranularSafeAreaContext.Provider>
+    );
+    const owner = nativeView(tree, 'bar').props.ownerId as number;
+    act(() =>
+      (nativeView(tree, 'bar').props.onAccessoryChange as (e: unknown) => void)(
+        { nativeEvent: { visible: true, x: 0, y: 600, width: 466, height: 78 } }
+      )
+    );
+    expect(listening).toBeGreaterThan(0);
+    expect(store.getAccessoryNode(owner)).toBeDefined();
+    act(() => tree.unmount());
+    expect(listening).toBe(0);
+    expect(store.getAccessory(owner)).toBeUndefined();
+    expect(store.getAccessoryNode(owner)).toBeUndefined();
+  });
+
   it('measures and cleans up the same way under StrictMode', () => {
     const onInsetsChange = jest.fn();
     const scoped = jest.fn();
