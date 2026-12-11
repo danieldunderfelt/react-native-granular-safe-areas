@@ -22,9 +22,16 @@
 #define GSA_HAS_IOS_26_SDK 0
 #endif
 
+/// Rounded to a hundredth of a point, far below a pixel, so the rounding errors of converting between coordinate spaces
+/// don't make the same metrics serialize differently and be reported again.
 static NSNumber *GSANumber(CGFloat value)
 {
-  return @(isfinite(value) ? value : 0);
+  if (!isfinite(value)) {
+    return @0;
+  }
+  const CGFloat rounded = round(value * 100) / 100;
+  // No negative zero, which serializes as "-0".
+  return @(rounded == 0 ? 0 : rounded);
 }
 
 static NSDictionary *GSARect(CGRect rect)
