@@ -1,6 +1,7 @@
-import { rectOf } from './rect';
+import { clip } from './rect';
 import type {
   GranularSafeAreaMetrics,
+  Rect,
   ReservedRegionFrame,
   SafeAreaRegion,
 } from './types';
@@ -28,13 +29,29 @@ export function isFoldActive(metrics: GranularSafeAreaMetrics): boolean {
   );
 }
 
-/** The regions of the folds that divide the app. They float: an element moves off them the cheapest allowed way. */
+/** Which way a whole fold runs: along its longer side. `null` for a square, which says neither. */
+export function foldOrientation(fold: Rect): 'vertical' | 'horizontal' | null {
+  if (fold.height > fold.width) return 'vertical';
+  if (fold.width > fold.height) return 'horizontal';
+  return null;
+}
+
+/**
+ * The regions of the folds that divide the app, inside the provider. They float: an element moves off them across
+ * the fold, whichever way is cheapest. Their orientation is the whole fold's, which the part inside the provider can't
+ * always tell.
+ */
 export function foldRegions(
   metrics: GranularSafeAreaMetrics
 ): SafeAreaRegion[] {
-  return metrics.divisions.flatMap((division) =>
-    isDivisionActive(metrics, division)
-      ? [{ kind: 'fold', edge: null, frame: rectOf(division) }]
-      : []
-  );
+  const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
+  return metrics.divisions.flatMap((division): SafeAreaRegion[] => {
+    if (!isDivisionActive(metrics, division)) return [];
+    const frame = clip(division, bounds);
+    if (!frame) return [];
+    const orientation = foldOrientation(division);
+    return [
+      { kind: 'fold', edge: null, frame, ...(orientation && { orientation }) },
+    ];
+  });
 }

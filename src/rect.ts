@@ -61,6 +61,21 @@ export function intersection(a: Rect, b: Rect): Rect | null {
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
+/**
+ * The part of `r` inside `bounds`, like {@link intersection}, except that a line (no width or no height, such as a fold
+ * without a hinge) that crosses `bounds` is kept as the part of it inside them. A line along their outer edge isn't.
+ */
+export function clip(r: Rect, bounds: Rect): Rect | null {
+  const x = Math.max(r.x, bounds.x);
+  const y = Math.max(r.y, bounds.y);
+  const width = Math.min(maxX(r), maxX(bounds)) - x;
+  const height = Math.min(maxY(r), maxY(bounds)) - y;
+  if (width < 0 || height < 0 || (width === 0 && height === 0)) return null;
+  if (width === 0 && (x <= bounds.x || x >= maxX(bounds))) return null;
+  if (height === 0 && (y <= bounds.y || y >= maxY(bounds))) return null;
+  return { x, y, width, height };
+}
+
 export function expand(r: Rect, by: number): Rect {
   return {
     x: r.x - by,

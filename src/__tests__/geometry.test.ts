@@ -265,6 +265,7 @@ describe('buildRegions', () => {
       kind: 'fold',
       edge: null,
       frame: { x: 455.5, y: 0, width: 40, height: 669 },
+      orientation: 'vertical',
     });
   });
 

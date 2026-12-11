@@ -42,6 +42,13 @@ export type SafeAreaRegion = {
   side?: Edge;
   frame: Rect;
   /**
+   * For a fold: which way it runs, `'vertical'` for a book hinge and `'horizontal'` for a tabletop one, taken from the
+   * whole fold rather than `frame`, the part of it inside the provider (a provider only a few points tall sees a piece
+   * of a vertical hinge that is wider than it is tall). An element moves across it: sideways off a vertical fold, up or
+   * down off a horizontal one. Without it, the longer side of `frame` says.
+   */
+  orientation?: 'vertical' | 'horizontal';
+  /**
    * The view that draws it, for app UI: bars, accessories, the vertical bar back button. Such a region only covers
    * what's drawn beneath it, so a sheet or modal on top of it ignores it. System UI (the status bar, cameras, the
    * home indicator) has no owner: it's drawn on top of everything.

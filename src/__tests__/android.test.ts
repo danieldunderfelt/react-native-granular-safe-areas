@@ -206,6 +206,7 @@ describe('buildRegions on Android', () => {
       kind: 'fold',
       edge: null,
       frame: { x: 0, y: 440, width: 412, height: 0 },
+      orientation: 'horizontal',
     });
     expect(buildRegions(folded).filter((r) => r.kind === 'fold')).toHaveLength(
       1

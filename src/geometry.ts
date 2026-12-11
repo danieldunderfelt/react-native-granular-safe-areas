@@ -1,7 +1,8 @@
 import { buildAndroidRegions, getAndroidSystemControls } from './android';
-import { foldRegions, isDivisionActive } from './folds';
+import { foldOrientation, foldRegions, isDivisionActive } from './folds';
 import {
   bandRect,
+  clip,
   CLEARANCE_TOLERANCE,
   contains,
   EDGE_TOLERANCE,
@@ -339,9 +340,11 @@ export function buildRegions(
     regions.some((region) => contains(region.frame, frame, ROUNDING_TOLERANCE));
   const bounds = { x: 0, y: 0, width, height };
 
+  // Cameras, like everything else, only where they're inside the provider: one that reaches past its edge hugs that
+  // edge, so an element moves away from it rather than towards it.
   for (const occlusion of metrics.occlusions) {
-    if (!occlusion.active || covered(occlusion)) continue;
-    const frame = rectOf(occlusion);
+    const frame = occlusion.active ? intersection(occlusion, bounds) : null;
+    if (!frame || covered(frame)) continue;
     regions.push({
       kind: 'cutout',
       edge: attachedEdge(frame, width, height),
@@ -646,17 +649,22 @@ export function getSafeAreaFold(
   if (!metrics || metrics.width <= 0 || metrics.height <= 0) return null;
   const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
   const valid = metrics.divisions.flatMap((d) => {
-    const clipped = intersection(d, bounds);
+    const clipped = clip(d, bounds);
     return clipped
-      ? [{ frame: clipped, active: isDivisionActive(metrics, d) }]
+      ? [
+          {
+            frame: clipped,
+            active: isDivisionActive(metrics, d),
+            // The whole fold's, as for its region: the part inside the provider can be wider than tall.
+            orientation: foldOrientation(d) ?? 'vertical',
+          },
+        ]
       : [];
   });
   const chosen = valid.find((d) => d.active) ?? valid[0];
   if (!chosen) return null;
   // Active by the same rule as the fold regions and the device's `'half-opened'` posture.
-  const { frame, active } = chosen;
-  const orientation: 'vertical' | 'horizontal' =
-    frame.width > frame.height ? 'horizontal' : 'vertical';
+  const { frame, active, orientation } = chosen;
   const tolerance = EDGE_TOLERANCE;
   let placement: 'interior' | Edge = 'interior';
   if (orientation === 'vertical') {
@@ -1533,6 +1541,14 @@ const EDGE_CODES: Record<Edge, number> = {
   left: 4,
 };
 
+/** Which way a fold region runs: its own `orientation`, or else the longer side of its frame. */
+function foldAxis(region: SafeAreaRegion): 'vertical' | 'horizontal' | null {
+  return region.orientation ?? foldOrientation(region.frame);
+}
+
+/** A floating fold's axis as the native side takes it: 2 moves off a vertical fold sideways, 1 off a horizontal one up or down. */
+const FOLD_AXIS_CODES = { vertical: 2, horizontal: 1, none: 0 } as const;
+
 /** The regions to hand the native side: only the kinds in `avoid`, grown by `spacing`. */
 export function trackedRegions(
   regions: readonly SafeAreaRegion[],
@@ -1549,11 +1565,7 @@ export function trackedRegions(
       side: region.side
         ? EDGE_CODES[region.side]
         : !region.edge && region.kind === 'fold'
-          ? region.frame.height > region.frame.width
-            ? 2
-            : region.frame.width > region.frame.height
-              ? 1
-              : 0
+          ? FOLD_AXIS_CODES[foldAxis(region) ?? 'none']
           : 0,
       owner: region.owner ?? 0,
       band: region.kind === 'inset',
@@ -1744,14 +1756,13 @@ export function computeElementInsets(
       bottom: maxY(inner) - frame.y,
       left: maxX(frame) - inner.x,
     };
+    const axis = region.kind === 'fold' ? foldAxis(region) : null;
     const candidates: readonly Edge[] =
-      region.kind === 'fold'
-        ? region.frame.height > region.frame.width
-          ? ['left', 'right']
-          : region.frame.width > region.frame.height
-            ? ['top', 'bottom']
-            : EDGES
-        : EDGES;
+      axis === 'vertical'
+        ? ['left', 'right']
+        : axis === 'horizontal'
+          ? ['top', 'bottom']
+          : EDGES;
     let best: Edge | null = null;
     for (const edge of candidates) {
       if (!edges.includes(edge)) continue;
@@ -1918,6 +1929,7 @@ export function regionsEqual(
         region.kind === other.kind &&
         region.edge === other.edge &&
         region.side === other.side &&
+        region.orientation === other.orientation &&
         region.owner === other.owner &&
         rectsEqual(region.frame, other.frame)
       );
