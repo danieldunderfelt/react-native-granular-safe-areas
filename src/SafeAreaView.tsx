@@ -574,24 +574,24 @@ export function useNativeSafeArea({
   useLayoutEffect(() => {
     settling.current = true;
     if (!nativeReported.current) measureRef.current();
-    const unsubscribe = store.subscribe(() => {
+    const remeasure = () => {
       if (settling.current && !nativeReported.current) measureRef.current();
-    });
+    };
+    const unsubscribeStore = store.subscribe(remeasure);
+    const unsubscribeLayout = enclosingLayout.subscribe(remeasure);
+    const stop = () => {
+      unsubscribeStore();
+      unsubscribeLayout();
+    };
     const timer = setTimeout(() => {
       settling.current = false;
-      unsubscribe();
+      stop();
     }, 0);
     return () => {
       clearTimeout(timer);
-      unsubscribe();
+      stop();
     };
-  }, [store]);
-  const enclosingLayoutRef = useRef(enclosingLayout);
-  useLayoutEffect(() => {
-    if (enclosingLayoutRef.current === enclosingLayout) return;
-    enclosingLayoutRef.current = enclosingLayout;
-    if (settling.current && !nativeReported.current) measureRef.current();
-  }, [enclosingLayout]);
+  }, [store, enclosingLayout]);
 
   // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
   // they're mostly list rows mounting as it scrolls.

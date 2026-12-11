@@ -92,6 +92,7 @@ jest.mock('../nativeBridge', () => {
 });
 
 import {
+  memo,
   Profiler,
   StrictMode,
   useState,
@@ -744,6 +745,33 @@ describe('onInsetsChange and re-renders on iOS and Android', () => {
       )
     );
     expect(applied(tree, 'view')).toEqual({ paddingRight: 60 });
+  });
+
+  it("doesn't re-render the views inside a padded view when its insets change", async () => {
+    const renders = jest.fn();
+    const Row = memo(function ListRow() {
+      return (
+        <Profiler id="row" onRender={renders}>
+          <SafeAreaView edges={['right']}>
+            <SafeAreaView edges={['left']} />
+          </SafeAreaView>
+        </Profiler>
+      );
+    });
+    const tree = render(
+      <SafeAreaView testID="list" edges={['bottom']}>
+        <Row />
+        <Row />
+        <Row />
+      </SafeAreaView>
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    renders.mockClear();
+    for (const bottom of [10, 20, 30]) {
+      reportFromNative(tree, 'list', { top: 0, right: 0, bottom, left: 0 });
+    }
+    expect(applied(tree, 'list')).toEqual({ paddingBottom: 30 });
+    expect(renders).not.toHaveBeenCalled();
   });
 });
 

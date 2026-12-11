@@ -3,8 +3,10 @@
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -51,11 +53,34 @@ const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
 SafeAreaViewInsetsContext.displayName = 'SafeAreaViewInsetsContext';
 
 /**
- * A new object whenever a view around the component changes the padding or margin it applies its insets with, which
- * moves everything inside it. A view that measured itself from JS before that happened measures again.
+ * Tells the views inside a safe-area view when a view around them changes the padding or margin it applies its insets
+ * with, which moves everything inside it: a view that measured itself from JS before that happened measures again. A
+ * subscription rather than a value that changes, so the views inside don't re-render whenever it does.
  */
-export const EnclosingLayoutContext = createContext<object>(Object.freeze({}));
+export type EnclosingLayout = {
+  /** Calls `listener` whenever a view around this point moves what's inside it, until the returned function is called. */
+  subscribe: (listener: () => void) => () => void;
+};
+
+export const EnclosingLayoutContext = createContext<EnclosingLayout>(
+  Object.freeze({ subscribe: () => () => {} })
+);
 EnclosingLayoutContext.displayName = 'EnclosingLayoutContext';
+
+function createEnclosingLayout() {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notify() {
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
 
 export type ParentSafeAreaStyleOptions = {
   /**
@@ -166,10 +191,21 @@ export function ChildInsets({
     }),
     [insets, modes, applied]
   );
+  // What moves the content: the views around this one, and the padding or margin this one applies. Layout effects run
+  // inside out, so the views inside have subscribed by the time this one tells them.
   const enclosing = useContext(EnclosingLayoutContext);
+  const [layout] = useState(createEnclosingLayout);
+  useLayoutEffect(
+    () => enclosing.subscribe(layout.notify),
+    [enclosing, layout]
+  );
   const layoutInsets = applied ? insets : ZERO_INSETS;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const layout = useMemo(() => ({}), [enclosing, layoutInsets]);
+  const layoutInsetsRef = useRef(layoutInsets);
+  useLayoutEffect(() => {
+    if (layoutInsetsRef.current === layoutInsets) return;
+    layoutInsetsRef.current = layoutInsets;
+    layout.notify();
+  }, [layout, layoutInsets]);
   return (
     <EnclosingLayoutContext.Provider value={layout}>
       <SafeAreaViewInsetsContext.Provider value={value}>
