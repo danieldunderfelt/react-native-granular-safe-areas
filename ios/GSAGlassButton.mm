@@ -1,5 +1,10 @@
 #import "GSAGlassButton.h"
 
+#import <objc/runtime.h>
+
+/// The key of the SF Symbol name a button was last configured with.
+static char GSAGlassButtonSymbolKey;
+
 static UIButtonConfiguration *GSAGlassButtonConfiguration(void)
 {
   UIButtonConfiguration *configuration = nil;
@@ -30,9 +35,14 @@ UIButton *GSAMakeGlassButton(void (^onPress)(void))
 
 void GSAConfigureGlassButton(UIButton *button, NSString *systemImage, NSString *_Nullable label)
 {
-  UIButtonConfiguration *configuration = button.configuration;
-  configuration.image = [UIImage systemImageNamed:systemImage];
-  button.configuration = configuration;
+  // This runs on every props update, and setting the configuration rebuilds the button's content, so only when the
+  // symbol changes.
+  if (![objc_getAssociatedObject(button, &GSAGlassButtonSymbolKey) isEqualToString:systemImage]) {
+    UIButtonConfiguration *configuration = button.configuration;
+    configuration.image = [UIImage systemImageNamed:systemImage];
+    button.configuration = configuration;
+    objc_setAssociatedObject(button, &GSAGlassButtonSymbolKey, systemImage, OBJC_ASSOCIATION_COPY_NONATOMIC);
+  }
   button.accessibilityLabel = label.length > 0 ? label : nil;
 }
 
