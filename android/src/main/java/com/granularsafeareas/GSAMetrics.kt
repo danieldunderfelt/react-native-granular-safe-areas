@@ -292,6 +292,9 @@ internal object GSAMetrics {
             .put("bars", overlap(insets.getInsets(BARS)))
             .put("caption", overlap(insets.getInsets(CAPTION)))
             .put("cutout", overlap(insets.getInsets(CUTOUT)))
+            // The part of the cutout inset that's a curved display edge (API 30+): in the cutout's inset, but not in
+            // its bounding rects, so a band with it in can't be broken down into the cameras.
+            .put("waterfall", overlap(insets.displayCutout?.waterfallInsets ?: Insets.NONE))
             .put("captionTransparent", appearance(view) and TRANSPARENT_CAPTION != 0)
             .put("corners", corners)
 
@@ -412,6 +415,7 @@ internal object GSAMetrics {
                       .put("left", c.safeInsetLeft),
               )
               .put("boundingRects", JSONArray(c.boundingRects.map(::pxRect)))
+              .put("waterfallInsets", insetsJSON(c.waterfallInsets))
         }
     val caption = JSONArray()
     if (Build.VERSION.SDK_INT >= 35) {
