@@ -95,14 +95,20 @@ export type UseSystemHeaderItemsOptions<
    * Maximum number of interactive items to show in the vertical bar before collapsing excess items into an overflow
    * menu (an ellipsis `UIMenu` button). Pass a positive integer for a fixed cap, or `'auto'` to compute the stable
    * vertical-bar slot capacity from the column height, status cluster, back button, and vertical tab bar so items never
-   * collide with the tab bar in compact orientations. Omit to pass all items through unchanged.
+   * collide with the tab bar in compact orientations. With `'auto'`, where the column has no room left for an item,
+   * the items that can go into a menu are left out instead of an overflow button drawn over the tab bar; a number keeps
+   * the overflow button. Items that can't go into a menu (custom elements, a `menu` item without its `menu`) always
+   * stay. Omit to pass all items through unchanged.
    */
   maxVerticalItems?: number | 'auto';
   /** Customizes the overflow menu button created when `maxVerticalItems` collapses excess items. */
   overflowMenu?: OverflowMenuOptions;
   /**
    * The screen's header options where the system has no place for its controls (everywhere except the iPhone Duo
-   * closed, or inner-display Split View). Defaults to `{ headerShown: false }`: your own header.
+   * closed, or inner-display Split View). Defaults to `{ headerShown: false }`: your own header. Where the screen has
+   * never had the system's header, it's set as given, over the screen's own options. Switching to it from the system's
+   * header resets each option that header set and `fallback` leaves out to native-stack's default, and `headerShown`
+   * to `false`.
    */
   fallback?: Partial<Options>;
   /** `false` always uses `fallback`. Defaults to `true`. */
