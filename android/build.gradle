@@ -35,6 +35,7 @@ android {
   defaultConfig {
     minSdkVersion getExtOrDefault("minSdkVersion", 24)
     targetSdkVersion getExtOrDefault("targetSdkVersion", 36)
+    consumerProguardFiles "proguard-rules.pro"
   }
 
   lintOptions {

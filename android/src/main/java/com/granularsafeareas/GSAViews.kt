@@ -1,6 +1,8 @@
 package com.granularsafeareas
 
+import android.content.pm.ApplicationInfo
 import android.graphics.RectF
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -11,6 +13,7 @@ import com.facebook.react.uimanager.ReactOverflowView
 import com.facebook.react.views.scroll.ReactHorizontalScrollView
 import com.facebook.react.views.scroll.ReactScrollView
 import java.lang.ref.WeakReference
+import java.lang.reflect.Field
 
 /**
  * Geometry and draw order of Android views.
@@ -76,37 +79,91 @@ internal object GSAViews {
       when (view) {
         is ReactScrollView -> if (view.scrollEnabled) VERTICAL else 0
         is ReactHorizontalScrollView -> if (view.scrollEnabled) HORIZONTAL else 0
-        is ScrollView, is NestedScrollView -> VERTICAL
+        is ScrollView -> VERTICAL
+        // React Native's nested scroll view (0.87+, experimental) has the same flags as its other scroll views.
+        is NestedScrollView -> if (flag(view, SCROLL_ENABLED) != false) VERTICAL else 0
         is HorizontalScrollView -> HORIZONTAL
         else -> 0
       }
 
-  private val pagingFields = HashMap<Class<*>, java.lang.reflect.Field?>()
+  /** Whether a React Native scroll view pages. `false` for any other view, and if its flag can't be read. */
+  fun pagingEnabled(view: View): Boolean = flag(view, PAGING) == true
 
-  /** Whether a React Native scroll view pages. Its flag is private, so it's read by reflection; `false` if that fails. */
-  fun pagingEnabled(view: View): Boolean {
-    if (view !is ReactScrollView && view !is ReactHorizontalScrollView) return false
-    val field =
-        pagingFields.getOrPut(view.javaClass) {
-          var type: Class<*>? = view.javaClass
-          var found: java.lang.reflect.Field? = null
-          while (type != null && found == null) {
-            found =
-                try {
-                  type.getDeclaredField("pagingEnabled").apply { isAccessible = true }
-                } catch (_: Exception) {
-                  null
-                }
-            type = type.superclass
-          }
-          found
-        }
+  private const val PAGING = 0
+  private const val SCROLL_ENABLED = 1
+
+  /**
+   * The names React Native's scroll views have given each flag: `mPagingEnabled` in the Java views up to 0.86,
+   * `pagingEnabled` in the Kotlin ones since. The consumer ProGuard rules (`proguard-rules.pro`) keep them in minified
+   * builds.
+   */
+  private val FLAG_NAMES = arrayOf(arrayOf("pagingEnabled", "mPagingEnabled"), arrayOf("scrollEnabled"))
+
+  /** By class: the fields of each flag, `null` where it has none. Looked up once per class, found or not. */
+  private val flagFields = HashMap<Class<*>, Array<Field?>>()
+  private var warnedPaging = false
+
+  /**
+   * A private flag of a React Native scroll view, read by reflection: there's no getter for it. `null` for any other
+   * view, or when the flag can't be found.
+   */
+  private fun flag(view: View, flag: Int): Boolean? {
+    if (!isReactScrollView(view)) return null
+    val field = fieldsOf(view)[flag] ?: return null
     return try {
-      field?.getBoolean(view) == true
+      field.getBoolean(view)
     } catch (_: Exception) {
-      false
+      null
     }
   }
+
+  private fun isReactScrollView(view: View): Boolean =
+      view is ReactScrollView ||
+          view is ReactHorizontalScrollView ||
+          (view is NestedScrollView && view.javaClass.name.startsWith("com.facebook.react."))
+
+  private fun fieldsOf(view: View): Array<Field?> {
+    flagFields[view.javaClass]?.let {
+      return it
+    }
+    val fields = Array(FLAG_NAMES.size) { flag -> findField(view.javaClass, FLAG_NAMES[flag]) }
+    flagFields[view.javaClass] = fields
+    if (fields[PAGING] == null && !warnedPaging && isDebuggable(view)) {
+      // Without it, a horizontal pager is measured like any other scroll view: its views avoid whole bands.
+      warnedPaging = true
+      Log.w(
+          TAG,
+          "Can't tell whether ${view.javaClass.name} pages: none of its fields is named " +
+              "${FLAG_NAMES[PAGING].joinToString(" or ")}. SafeAreaViews in a pager will avoid whole inset bands.",
+      )
+    }
+    return fields
+  }
+
+  private fun findField(type: Class<*>, names: Array<String>): Field? {
+    var current: Class<*>? = type
+    while (current != null && current != View::class.java) {
+      for (name in names) {
+        val field =
+            try {
+              current.getDeclaredField(name).takeIf { it.type == Boolean::class.javaPrimitiveType }
+            } catch (_: Exception) {
+              null
+            } ?: continue
+        try {
+          field.isAccessible = true
+          return field
+        } catch (_: Exception) {}
+      }
+      current = current.superclass
+    }
+    return null
+  }
+
+  private fun isDebuggable(view: View): Boolean =
+      view.context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+  private const val TAG = "GranularSafeAreas"
 
   fun isAncestor(ancestor: View, view: View): Boolean {
     var current = view.parent
