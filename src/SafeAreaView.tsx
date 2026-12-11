@@ -349,7 +349,10 @@ export type NativeSafeArea = {
    * `latest`.
    */
   insets: EdgeInsets;
-  /** The latest insets, whether or not they're kept in `insets`. Read it outside of rendering. */
+  /**
+   * The latest insets JS has, from its own measurement or `report`, whether or not they're kept in `insets`. Read it
+   * outside of rendering.
+   */
   latest: { readonly current: EdgeInsets };
   /** Takes the insets the native side reported. */
   report: (insets: EdgeInsets) => void;

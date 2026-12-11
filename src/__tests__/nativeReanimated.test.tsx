@@ -112,7 +112,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
-import { AnimatedSafeAreaView } from '../reanimated';
+import {
+  AnimatedSafeAreaView,
+  type AnimatedSafeAreaViewProps,
+} from '../reanimated';
 import { GranularSafeAreaStore } from '../store';
 import type { EdgeInsets, Rect } from '../types';
 
@@ -247,6 +250,48 @@ describe('AnimatedSafeAreaView on iOS and Android', () => {
     const right = { top: 0, right: 60, bottom: 0, left: 0 };
     reportFromNative(tree, 'badge', right);
     expect(onInsetsChange).toHaveBeenLastCalledWith(right);
+  });
+
+  describe('an offset JS has not heard about', () => {
+    const right10 = { top: 0, right: 10, bottom: 0, left: 0 };
+    /** A badge clear of everything when JS measures it, which the native side then reports 10 pt into the column. */
+    const offsetBadge = (props: AnimatedSafeAreaViewProps) => (
+      <AnimatedSafeAreaView
+        testID="badge"
+        granular="dynamic"
+        mode="offset"
+        edges={['right']}
+        {...props}
+      />
+    );
+    beforeEach(() => {
+      rects = { badge: { x: 0, y: 300, width: 100, height: 40 } };
+    });
+
+    it('carries over to an insets shared value swapped in', () => {
+      const first = { value: ZERO };
+      const second = { value: ZERO };
+      const { tree, update } = render(offsetBadge({ insets: first as never }));
+      reportFromNative(tree, 'badge', right10);
+      expect(mockToJS).not.toHaveBeenCalled();
+      update(offsetBadge({ insets: second as never }));
+      expect(second.value).toEqual(right10);
+    });
+
+    it('is applied when the view leaves offset mode', () => {
+      const { tree, update } = render(offsetBadge({}));
+      reportFromNative(tree, 'badge', right10);
+      update(offsetBadge({ mode: 'margin' }));
+      expect(nativeView(tree, 'badge').props.margins).toEqual(right10);
+    });
+
+    it('goes to an onInsetsChange given later', () => {
+      const { tree, update } = render(offsetBadge({}));
+      reportFromNative(tree, 'badge', right10);
+      const onInsetsChange = jest.fn();
+      update(offsetBadge({ onInsetsChange }));
+      expect(onInsetsChange).toHaveBeenLastCalledWith(right10);
+    });
   });
 
   it("keeps a percentage padding while there's nothing to add, and replaces it with a warning when there is", () => {

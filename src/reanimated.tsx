@@ -190,18 +190,38 @@ function NativeAnimatedSafeAreaView({
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
   const insets = external ?? own;
 
-  // Start from what JS measured before the first frame, and keep a newly swapped `insets` shared value up to date
-  // without overwriting UI-thread writes on ordinary re-renders.
-  const { initialInsets } = native.props;
-  const { latest } = native;
-  useLayoutEffect(() => {
-    insets.value = latest.current;
-  }, [insets, initialInsets, latest]);
-
   const { report } = native;
   // JS only needs the insets to apply margin, to hand them to the children, or for `onInsetsChange`: an offset applied
   // on the UI thread doesn't make a trip to JS for nothing.
   const toJS = mode !== 'offset' || onInsetsChange !== undefined;
+
+  // Start from what JS measured before the first frame, without overwriting UI-thread writes on ordinary re-renders.
+  // After that, the shared value has every report from the native side, and JS only the ones it needed: a newly swapped
+  // `insets` shared value takes over from the one before, and JS catches up when it starts needing them. The native
+  // side only reports changes, so it wouldn't say again.
+  const { initialInsets } = native.props;
+  const { latest } = native;
+  const synced = useRef<{
+    insets: SharedValue<EdgeInsets>;
+    initialInsets: EdgeInsets;
+    toJS: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const previous = synced.current;
+    synced.current = { insets, initialInsets, toJS };
+    if (!previous || previous.initialInsets !== initialInsets) {
+      insets.value = latest.current;
+      return;
+    }
+    const carried =
+      previous.insets !== insets ? previous.insets.value : undefined;
+    if (carried) insets.value = carried;
+    if (toJS && !previous.toJS) {
+      // Read from the one before when it was just swapped: a write from JS reaches the UI thread later.
+      const current = carried ?? insets.value;
+      if (!insetsEqual(current, latest.current)) report(current);
+    }
+  }, [insets, initialInsets, latest, toJS, report]);
   const handleInsetsChange = useEvent<InsetsChangeEvent>(
     (event) => {
       'worklet';
