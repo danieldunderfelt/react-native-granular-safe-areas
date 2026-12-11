@@ -14,7 +14,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { EDGES, insetsEqual, ZERO_INSETS } from './geometry';
+import { insetsEqual, ZERO_INSETS } from './geometry';
 import { useInsetsCallback } from './insetsCallback';
 import { NativeSafeAreaView } from './nativeBridge';
 import {
@@ -23,8 +23,10 @@ import {
   useAccessoryOption,
   useEdgeModes,
   useNativeSafeArea,
+  offsetCorrection,
   useOwnPadding,
   useResolvedProps,
+  useStableInsets,
   type SafeAreaViewProps,
 } from './SafeAreaView';
 import type {
@@ -311,15 +313,9 @@ function MeasuredAnimatedSafeAreaView({
 
   // In offset mode, Reanimated applies translateX/Y directly to this view while the inner view runs in `mode="none"`,
   // so pass a correction to cancel the view's own transform out of `getBoundingClientRect()`.
-  const dx = measuredInsets.left - measuredInsets.right;
-  const dy = measuredInsets.top - measuredInsets.bottom;
-  const correction =
-    mode === 'offset'
-      ? { top: dy, right: -dx, bottom: -dy, left: dx }
-      : ZERO_INSETS;
-  const correctionKey = EDGES.map((edge) => correction[edge]).join(',');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stableCorrection = useMemo(() => correction, [correctionKey]);
+  const correction = useStableInsets(
+    mode === 'offset' ? offsetCorrection(measuredInsets) : ZERO_INSETS
+  );
 
   const ownPadding = useOwnPadding(style, mode === 'padding');
   const animatedStyle = useInsetsStyle(
@@ -350,7 +346,7 @@ function MeasuredAnimatedSafeAreaView({
       edges={edges}
       granular={granular}
       accessory={accessoryOption}
-      correction={stableCorrection}
+      correction={correction}
       padding={ownPadding}
       mode={mode === 'margin' ? 'margin' : 'none'}
       onInsetsChange={handleInsetsChange}
