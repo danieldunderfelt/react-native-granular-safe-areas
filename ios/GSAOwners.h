@@ -50,6 +50,11 @@ FOUNDATION_EXTERN BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordina
 
 @end
 
+/// Starts following the main run loop around Core Animation's commit, which `GSAUpdateBeforeCommit`,
+/// `GSAIsCommitting` and `GSARunLoopTurn` go by. Each of them starts it too, but only knows where the run loop is from
+/// its next turn on, so a view that uses them starts it when it's created, before it can need them.
+FOUNDATION_EXTERN void GSAObserveRunLoop(void);
+
 /// Something that updates at most once per frame, however often it's told to.
 @protocol GSABeforeCommitUpdating <NSObject>
 - (void)updateBeforeCommit;

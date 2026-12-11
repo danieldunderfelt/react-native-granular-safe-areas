@@ -249,7 +249,7 @@ static void GSARunPendingUpdates(void)
 }
 
 /// Follows the main run loop around Core Animation's commit, on every common mode (scrolling runs the tracking mode).
-static void GSAObserveRunLoop(void)
+void GSAObserveRunLoop(void)
 {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -283,6 +283,10 @@ static void GSAObserveRunLoop(void)
     CFRunLoopAddObserver(runLoop, started, kCFRunLoopCommonModes);
     CFRunLoopAddObserver(runLoop, beforeCommit, kCFRunLoopCommonModes);
     CFRunLoopAddObserver(runLoop, afterCommit, kCFRunLoopCommonModes);
+    // Where the run loop is in its turn isn't known until the observers first run: added in the middle of Core
+    // Animation's commit, they'd miss this pass, and an update asked for now would wait for something else to wake the
+    // run loop. Have it go round once more instead.
+    CFRunLoopWakeUp(runLoop);
   });
 }
 

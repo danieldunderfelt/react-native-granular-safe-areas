@@ -419,6 +419,8 @@ static BOOL GSAIsBeingPresented(UIView *view)
     _edges = GSATop | GSARight | GSABottom | GSALeft;
     _baseTransform = CATransform3DIdentity;
     _appliedTransform = CATransform3DIdentity;
+    // Knows where the run loop is by the time an ancestor first moves, which can be while Core Animation commits.
+    GSAObserveRunLoop();
   }
   return self;
 }

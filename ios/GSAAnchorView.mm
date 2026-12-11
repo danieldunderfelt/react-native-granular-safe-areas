@@ -181,6 +181,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
     _systemImage = @"chevron.backward";
     self.userInteractionEnabled = NO;
     [GSAAllAnchors() addObject:self];
+    // Knows where the run loop is by the time an ancestor first changes.
+    GSAObserveRunLoop();
   }
   return self;
 }
