@@ -657,7 +657,8 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     // lives inside that detached screen and this anchor is still mounted in it, keep the button attached so it is
     // already in place on Frame 0 when the screen slides back in, without re-playing an appear animation.
     GSAUnregisterOwner(_ownerId, _button);
-    if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost) {
+    if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost ||
+        ![self isDescendantOfView:_screenHost]) {
       [self removeButtonFromHost];
       _screenHost = nil;
       _hostedInScreen = NO;
@@ -800,8 +801,12 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     return NO;
   }
   const CGRect frame = [_button convertRect:_button.bounds toView:nil];
-  return fabs(CGRectGetMidX(frame) - CGRectGetMidX(GSARemovedButtonFrame)) < 1 &&
+  const BOOL matches = fabs(CGRectGetMidX(frame) - CGRectGetMidX(GSARemovedButtonFrame)) < 1 &&
       fabs(CGRectGetMidY(frame) - CGRectGetMidY(GSARemovedButtonFrame)) < 1;
+  if (matches) {
+    GSARemovedButtonWindow = nil;
+  }
+  return matches;
 }
 
 - (void)placeAfterTransition:(id<UIViewControllerTransitionCoordinator>)transition
