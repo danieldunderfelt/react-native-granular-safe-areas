@@ -732,6 +732,47 @@ describe('vertical overflow support', () => {
     expect(landscapeItems[0]).toMatchObject({ type: 'menu', label: 'More' });
   });
 
+  it("gives the right side no overflow menu under 'auto' when the left side took the column's only slot", () => {
+    const fn = jest.fn();
+    // One slot below the back button, above a tall vertical tab bar.
+    const compactLandscapeWithTabs: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'left',
+      tabBarFrame: { x: 24, y: 232, width: 48, height: 200 },
+      systemBars: [{ x: 24, y: 232, width: 48, height: 200 }],
+    };
+    const items = (navigation: ReturnType<typeof setup>['navigation']) =>
+      (['unstable_headerLeftItems', 'unstable_headerRightItems'] as const).map(
+        (key) =>
+          (lastOptions(navigation)[key] as () => Record<string, unknown>[])()
+      );
+    function Badge() {
+      return null;
+    }
+    const badge = { type: 'custom', element: <Badge /> } as unknown as Item;
+    const options = {
+      headerLeftItems: [badge],
+      headerRightItems: [
+        { type: 'button' as const, label: 'R1', onPress: fn },
+        { type: 'button' as const, label: 'R2', onPress: fn },
+      ],
+    };
+
+    // An overflow button would land on the tab bar: the column has no room left for it.
+    const auto = setup(compactLandscapeWithTabs);
+    auto.render({ maxVerticalItems: 'auto', ...options });
+    const [autoLeft, autoRight] = items(auto.navigation);
+    expect(autoLeft).toEqual([badge]);
+    expect(autoRight).toEqual([]);
+
+    // A number you pass still keeps an overflow menu on each side.
+    const capped = setup(compactLandscapeWithTabs);
+    capped.render({ maxVerticalItems: 1, ...options });
+    const [, cappedRight] = items(capped.navigation);
+    expect(cappedRight).toHaveLength(1);
+    expect(cappedRight![0]).toMatchObject({ type: 'menu', label: 'More' });
+  });
+
   it('respects maxVerticalItems across combined left and right items when budget >= 2', () => {
     const fn = jest.fn();
     const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);

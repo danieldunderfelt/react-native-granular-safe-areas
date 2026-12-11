@@ -1115,6 +1115,36 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     });
     expect(b).toHaveBeenCalledTimes(1);
   });
+
+  it("gives the right side no overflow menu under 'auto' when the left side took the column's only slot", () => {
+    function Badge() {
+      return null;
+    }
+    const badge = { type: 'custom' as const, element: <Badge /> };
+    function CrowdedScreen() {
+      useSystemHeaderItems(navigation, {
+        maxVerticalItems: 'auto',
+        headerLeftItems: [badge],
+        headerRightItems: [
+          { type: 'button', label: 'A', onPress: () => {} },
+          { type: 'button', label: 'B', onPress: () => {} },
+        ],
+      });
+      return null;
+    }
+    // One slot below the back button, above a tall vertical tab bar.
+    const platter = { x: 24, y: 232, width: 48, height: 200 };
+    mockSafeAreaMetrics({
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'left',
+      tabBarFrame: platter,
+      systemBars: [platter],
+    });
+    render(<CrowdedScreen />);
+    const items = getSystemHeaderItems()!;
+    expect(items.headerLeftItems).toEqual([badge]);
+    expect(items.headerRightItems).toEqual([]);
+  });
 });
 
 describe('the Jest entry', () => {

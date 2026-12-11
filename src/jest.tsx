@@ -920,8 +920,14 @@ export function getSystemHeaderItems<
     const leftUsed = leftCollapsed.filter(
       (item) => !isSpacingHeaderItem(item)
     ).length;
+    // As on the device: under 'auto' the left side's items leave the right side less room, possibly none.
     const rightBudget =
-      budget != null && leftUsed > 0 ? Math.max(1, budget - leftUsed) : budget;
+      budget != null && leftUsed > 0
+        ? Math.max(
+            typeof options.maxVerticalItems === 'number' ? 1 : 0,
+            budget - leftUsed
+          )
+        : budget;
     const rightCollapsed =
       collapseVerticalHeaderItems(
         options.headerRightItems,

@@ -292,8 +292,15 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   const leftUsed = effectiveLeftItems
     ? effectiveLeftItems.filter((item) => !isSpacingHeaderItem(item)).length
     : 0;
+  // Under 'auto' the budget is the room in the column, so what the left side used is gone: an overflow button on the
+  // right would land on the tab bar. A number you pass keeps at least the overflow button.
   const rightBudget =
-    budget != null && leftUsed > 0 ? Math.max(1, budget - leftUsed) : budget;
+    budget != null && leftUsed > 0
+      ? Math.max(
+          typeof maxVerticalItems === 'number' ? 1 : 0,
+          budget - leftUsed
+        )
+      : budget;
   const effectiveRightItems = shown
     ? collapseVerticalHeaderItems(headerRightItems, rightBudget, overflowMenu)
     : headerRightItems;
