@@ -1030,6 +1030,29 @@ describe('followsOwnPadding', () => {
     ).toBe(false);
   });
 
+  it('ignores an element moving as fast as its padding changes, which keeps its size', () => {
+    // A dynamic view sliding 4 pt into the region got 4 pt more padding: its right edge moved by the change too.
+    const moved = { ...box, x: box.x + 4 };
+    expect(
+      followsOwnPadding(
+        { rect: box, applied: { ...none, right: 2 } },
+        moved,
+        { ...none, right: 6 },
+        'right'
+      )
+    ).toBe(false);
+    // Sliding away, as a bar riding up out of the home indicator's band does.
+    const dock = { x: 0, y: 600, width: 466, height: 68 };
+    expect(
+      followsOwnPadding(
+        { rect: dock, applied: { ...none, bottom: 20 } },
+        { ...dock, y: 596 },
+        { ...none, bottom: 16 },
+        'bottom'
+      )
+    ).toBe(false);
+  });
+
   it('ignores a content-sized bar pinned to the bottom, which grows away from the region', () => {
     // A dock at the bottom of a 678 pt screen gets 34 pt of bottom padding: its top moves up, its bottom stays.
     const dock = { x: 0, y: 610, width: 466, height: 68 };

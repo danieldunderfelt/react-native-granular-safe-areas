@@ -814,6 +814,30 @@ describe('content-sized views on iOS and Android', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
+
+  it('takes every report from a view moving as fast as its padding changes, which keeps its size', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // A badge sliding 4 pt into the status cluster (x 382) between reports.
+    let x = 324;
+    rects = { badge: () => ({ x, y: 40, width: 60, height: 30 }) };
+    const tree = render(
+      <SafeAreaView testID="badge" granular="dynamic" edges={['right']} />
+    );
+    expect(applied(tree, 'badge')).toEqual({ paddingRight: 2 });
+    for (const right of [6, 10, 14]) {
+      x += 4;
+      reportFromNative(tree, 'badge', { top: 0, right, bottom: 0, left: 0 });
+      expect(applied(tree, 'badge')).toEqual({ paddingRight: right });
+    }
+    // And back out again.
+    for (const right of [10, 6, 2]) {
+      x -= 4;
+      reportFromNative(tree, 'badge', { top: 0, right, bottom: 0, left: 0 });
+      expect(applied(tree, 'badge')).toEqual({ paddingRight: right });
+    }
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });
 
 describe('refreshing on iOS and Android', () => {

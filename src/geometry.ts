@@ -1989,12 +1989,14 @@ function cornerExit(
 }
 
 /**
- * True when, after a padding change on `edge`, that edge of the element moved outwards by exactly the change. Such an
- * element is sized by its content and grows towards the region it is avoiding: padding can't move its content, and
- * recomputing from the grown box would only grow it more.
+ * True when, after a padding change on `edge`, the element grew by exactly the change, all of it on that edge: that
+ * edge moved outwards by the change and the opposite one stayed. Such an element is sized by its content and grows
+ * towards the region it is avoiding: padding can't move its content, and recomputing from the grown box would only grow
+ * it more.
  *
  * An element that grows the other way is fine, such as a content-sized bar pinned to the bottom getting bottom
- * padding: its top moves up, its bottom stays, and the padding moves its content.
+ * padding: its top moves up, its bottom stays, and the padding moves its content. So is one that moves, such as a
+ * dynamic view sliding towards a region (or away from it) as fast as its padding changes: its size stays the same.
  */
 export function followsOwnPadding(
   previous: { rect: Rect; applied: EdgeInsets },
@@ -2010,7 +2012,14 @@ export function followsOwnPadding(
     bottom: maxY(rect) - maxY(previous.rect),
     right: maxX(rect) - maxX(previous.rect),
   }[edge];
-  return Math.abs(moved - change) < ROUNDING_TOLERANCE;
+  const grew =
+    edge === 'left' || edge === 'right'
+      ? rect.width - previous.rect.width
+      : rect.height - previous.rect.height;
+  return (
+    Math.abs(moved - change) < ROUNDING_TOLERANCE &&
+    Math.abs(grew - change) < ROUNDING_TOLERANCE
+  );
 }
 
 /** Removes an `offset`-mode translation from a measured rectangle, so applying a result never feeds back into it. */
