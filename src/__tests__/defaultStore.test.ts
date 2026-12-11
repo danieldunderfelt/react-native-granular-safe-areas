@@ -36,6 +36,7 @@ import type { GranularSafeAreaMetrics } from '../types';
 
 type Loaded = {
   getDefaultStore: typeof import('../defaultStore').getDefaultStore;
+  getWindowMetrics: typeof import('../defaultStore').getWindowMetrics;
   refreshSafeAreas: typeof import('../refresh').refreshSafeAreas;
   resetDevWarnings: typeof import('../fallback').resetDevWarnings;
 };
@@ -46,6 +47,7 @@ function load(): Loaded {
   jest.isolateModules(() => {
     loaded = {
       getDefaultStore: require('../defaultStore').getDefaultStore,
+      getWindowMetrics: require('../defaultStore').getWindowMetrics,
       refreshSafeAreas: require('../refresh').refreshSafeAreas,
       resetDevWarnings: require('../fallback').resetDevWarnings,
     };
@@ -173,5 +175,21 @@ describe('the default store', () => {
     mockNative.listener!(duo);
     expect(listener).not.toHaveBeenCalled();
     expect(current.getSnapshot().regions).toEqual(buildRegions(duo));
+  });
+
+  it("gives the window's metrics as they are now without following the window, unless something already does", () => {
+    const landscape = fixtures.iPhoneDuoOuterLandscape;
+    mockNative.initial = JSON.stringify(duo);
+    const { getDefaultStore, getWindowMetrics } = load();
+    expect(getWindowMetrics()).toEqual(duo);
+    // Read again each time, so after a rotation it's the new ones.
+    mockNative.initial = JSON.stringify(landscape);
+    expect(getWindowMetrics()).toEqual(landscape);
+    expect(mockNative.listener).toBeNull();
+
+    // Once views outside any scope follow the window, it's what they follow.
+    getDefaultStore();
+    mockNative.listener!(duo);
+    expect(getWindowMetrics()).toBe(duo);
   });
 });

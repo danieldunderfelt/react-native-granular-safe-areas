@@ -66,3 +66,15 @@ export function getDefaultStore(): GranularSafeAreaStore {
   };
   return store;
 }
+
+/**
+ * The window's metrics as they are now, without following the window for them: the default store's while something
+ * uses it (it follows them), otherwise read from the native side. For a `SafeAreaScope`'s first frame, which follows
+ * its own native view afterwards, so an app that only uses scopes never has the window followed.
+ */
+export function getWindowMetrics(): GranularSafeAreaMetrics | null {
+  return (
+    defaultStore?.getSnapshot().metrics ??
+    parseMetrics(getInitialWindowMetricsJSON())
+  );
+}

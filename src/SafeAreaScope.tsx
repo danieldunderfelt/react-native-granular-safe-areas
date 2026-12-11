@@ -39,7 +39,7 @@ import {
 } from './nativeBridge';
 import { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 import { GranularSafeAreaContext } from './context';
-import { getDefaultStore } from './defaultStore';
+import { getWindowMetrics } from './defaultStore';
 import { measureRect } from './measure';
 import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
@@ -179,13 +179,11 @@ export function SafeAreaScope({
     // Reported by the provider's own native view, already in its coordinates.
     if (nativeMetrics) return nativeMetrics;
     if (!layout) return null;
-    // Until the native view reports, use the window's metrics as they are now (the default store follows them, through
-    // rotation and folding), so the first frame is already right. This assumes the root view sits at the window's
-    // origin, which holds for the main app view.
+    // Until the native view reports, use the window's metrics as they are now (after rotating or folding too), so the
+    // first frame is already right. Reading them doesn't start following the window. This assumes the root view sits
+    // at the window's origin, which holds for the main app view.
     const windowMetrics =
-      isNested || !isNativeModuleAvailable
-        ? null
-        : getDefaultStore().getSnapshot().metrics;
+      isNested || !isNativeModuleAvailable ? null : getWindowMetrics();
     if (windowMetrics) return metricsForSubrect(windowMetrics, layout);
     // Platforms without granular metrics: plain bands from react-native-safe-area-context.
     const fallbackPlatform: GranularSafeAreaMetrics['platform'] =
