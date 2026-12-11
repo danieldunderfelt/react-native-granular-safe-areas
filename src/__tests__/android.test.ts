@@ -7,6 +7,7 @@ import {
   safeAreaViewInsets,
   trackedRegions,
 } from '../geometry';
+import { detectMetricsFallback } from '../fallback';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics, Rect } from '../types';
 
@@ -214,6 +215,57 @@ describe('buildRegions on Android', () => {
   });
 });
 
+describe('a waterfall display', () => {
+  // The left band is the display cutout, made of the waterfall's curved edge and the camera in it.
+  const curved = android({
+    ...landscape,
+    android: {
+      ...landscape.android!,
+      waterfall: { top: 0, right: 0, bottom: 0, left: 12 },
+    },
+  });
+
+  it('keeps the cutout band on a curved edge whole', () => {
+    expect(buildRegions(curved)).toEqual(
+      buildRegions(curved, { granular: false })
+    );
+    expect(buildRegions(curved)).toContainEqual(
+      band('left', { x: 0, y: 0, width: 52, height: 412 })
+    );
+  });
+
+  it("doesn't count it as a fallback, since the band has nothing to break down into", () => {
+    expect(detectMetricsFallback(curved)).toBeNull();
+    expect(detectMetricsFallback({ ...curved, occlusions: [] })).toBeNull();
+  });
+
+  it('still breaks down a cutout band on an edge that is straight', () => {
+    const otherEdge = android({
+      ...landscape,
+      android: {
+        ...landscape.android!,
+        waterfall: { top: 0, right: 12, bottom: 0, left: 0 },
+      },
+    });
+    expect(buildRegions(otherEdge)).toEqual(buildRegions(landscape));
+  });
+
+  it('moves the waterfall with a provider that starts inside the window', () => {
+    const sub = metricsForSubrect(curved, {
+      x: 5,
+      y: 0,
+      width: 910,
+      height: 412,
+    });
+    expect(sub.android?.waterfall).toEqual({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 7,
+    });
+  });
+});
+
 describe('recorded on the Pixel 10 emulator', () => {
   it('keeps the portrait bands whole: the camera is inside the status bar band', () => {
     expect(buildRegions(pixel10Portrait)).toEqual([
@@ -352,7 +404,23 @@ describe('Android insets', () => {
 describe('parseMetrics on Android', () => {
   it('keeps the breakdown of the insets', () => {
     const parsed = parseMetrics(JSON.stringify(landscape));
-    expect(parsed).toEqual(landscape);
+    // A native side older than the waterfall insets reports none.
+    expect(parsed).toEqual({
+      ...landscape,
+      android: { ...landscape.android!, waterfall: ZERO },
+    });
+    for (const fixture of [pixel10Portrait, pixel10Landscape]) {
+      expect(parseMetrics(JSON.stringify(fixture))).toEqual(fixture);
+    }
+    const waterfall = { top: 0, right: 0, bottom: 0, left: 12 };
+    expect(
+      parseMetrics(
+        JSON.stringify({
+          ...landscape,
+          android: { ...landscape.android, waterfall },
+        })
+      )?.android?.waterfall
+    ).toEqual(waterfall);
   });
 
   it('drops an incomplete breakdown, which keeps the bands whole', () => {

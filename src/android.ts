@@ -20,7 +20,8 @@ import type {
 // is only broken down where the system says exactly what's in it, and everything else in it is the app's to draw on:
 //
 // - A band made only of the display cutout (a punch-hole camera on the side, in landscape) becomes the camera housings
-//   in it, plus the display's rounded corners at its ends, which the whole band kept clear of too.
+//   in it, plus the display's rounded corners at its ends, which the whole band kept clear of too. Not on an edge where
+//   a waterfall display curves away, which the cutout covers along its whole length.
 // - A top band made only of a caption bar whose background the app draws (desktop windowing, with
 //   `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`) becomes the window buttons in it.
 //
@@ -42,7 +43,8 @@ function bandSource(
     android.caption[edge] <= 0 &&
     android.cutout[edge] + ROUNDING_TOLERANCE >= size
   ) {
-    return 'cutout';
+    // A waterfall display curves away along the whole edge, so the cutout there is more than its camera housings.
+    return (android.waterfall?.[edge] ?? 0) > 0 ? null : 'cutout';
   }
   if (
     edge === 'top' &&

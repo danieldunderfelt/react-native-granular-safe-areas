@@ -162,6 +162,12 @@ export type AndroidInsetSources = {
   captionTransparent: boolean;
   /** The display's rounded corners inside the provider: a square the size of each corner's radius. */
   corners: Rect[];
+  /**
+   * The curved edges of a waterfall display (`DisplayCutout.getWaterfallInsets()`), part of the display cutout. A band
+   * on an edge with any is kept whole: the display curves away along all of it, not only at a camera. Absent counts as
+   * none.
+   */
+  waterfall?: EdgeInsets;
 };
 
 /**

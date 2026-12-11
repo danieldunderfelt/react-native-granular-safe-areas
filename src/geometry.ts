@@ -1382,6 +1382,9 @@ export function metricsForSubrect(
         caption: clampInsets(shift(android.caption)),
         cutout: clampInsets(shift(android.cutout)),
         corners: android.corners.map(move),
+        ...(android.waterfall && {
+          waterfall: clampInsets(shift(android.waterfall)),
+        }),
       },
     }),
   };

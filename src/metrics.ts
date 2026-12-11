@@ -94,6 +94,13 @@ function parseAndroid(v: unknown): AndroidInsetSources | null {
           return rect ? [rect] : [];
         })
       : [],
+    // A native side older than the field reports none, which is what a display without curved edges has.
+    waterfall: parseInsets(v.waterfall) ?? {
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    },
   };
 }
 
