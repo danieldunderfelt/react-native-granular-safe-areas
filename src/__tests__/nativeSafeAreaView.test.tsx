@@ -404,6 +404,101 @@ describe('SafeAreaView on iOS and Android', () => {
   });
 });
 
+describe('onInsetsChange and re-renders on iOS and Android', () => {
+  const right84 = { top: 0, right: 84, bottom: 0, left: 0 };
+
+  it('calls onInsetsChange only when the insets change, though the native side repeats what JS measured', () => {
+    const onInsetsChange = jest.fn();
+    const styleChange = jest.fn();
+    function Styled() {
+      return useSafeAreaStyle({
+        edges: ['right'],
+        onInsetsChange: styleChange,
+      }).probe;
+    }
+    const tree = render(
+      <>
+        <SafeAreaView
+          testID="view"
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+        <Styled />
+      </>
+    );
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+    expect(styleChange).toHaveBeenCalledTimes(1);
+    reportFromNative(tree, 'view', right84);
+    const probe = tree.root.find(
+      (node) =>
+        isHost(node, 'NativeSafeArea') && node.props.testID === undefined
+    );
+    act(() =>
+      (probe.props.onInsetsChange as (event: unknown) => void)({
+        nativeEvent: right84,
+      })
+    );
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+    expect(styleChange).toHaveBeenCalledTimes(1);
+    reportFromNative(tree, 'view', ZERO);
+    expect(onInsetsChange).toHaveBeenCalledTimes(2);
+    expect(onInsetsChange).toHaveBeenLastCalledWith(ZERO);
+  });
+
+  it('renders once on mount where there is nothing to avoid', () => {
+    rects = { view: { x: 0, y: 300, width: 300, height: 44 } };
+    const renders = jest.fn();
+    const tree = render(
+      <SafeAreaView testID="view" edges={['left']}>
+        {({ insets }) => {
+          renders(insets);
+          return null;
+        }}
+      </SafeAreaView>
+    );
+    expect(renders).toHaveBeenCalledTimes(1);
+    expect(nativeView(tree, 'view').props.initialInsets).toEqual(ZERO);
+  });
+
+  it("doesn't re-render a view the native side translates, but still calls its onInsetsChange", () => {
+    const onInsetsChange = jest.fn();
+    const renders = jest.fn();
+    const tree = render(
+      <SafeAreaView
+        testID="view"
+        edges={['right']}
+        mode="offset"
+        onInsetsChange={onInsetsChange}
+      >
+        {({ insets }) => {
+          renders(insets);
+          return null;
+        }}
+      </SafeAreaView>
+    );
+    const count = renders.mock.calls.length;
+    reportFromNative(tree, 'view', { top: 0, right: 30, bottom: 0, left: 0 });
+    reportFromNative(tree, 'view', { top: 0, right: 60, bottom: 0, left: 0 });
+    expect(renders).toHaveBeenCalledTimes(count);
+    expect(onInsetsChange.mock.calls).toEqual([
+      [right84],
+      [{ top: 0, right: 30, bottom: 0, left: 0 }],
+      [{ top: 0, right: 60, bottom: 0, left: 0 }],
+    ]);
+    // Out of offset mode, it applies the latest.
+    act(() =>
+      tree.update(
+        <SafeAreaView
+          testID="view"
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+      )
+    );
+    expect(applied(tree, 'view')).toEqual({ paddingRight: 60 });
+  });
+});
+
 describe('useSafeAreaInsetsFor', () => {
   it('gives the insets at a placement, and updates only when they change', () => {
     const store = storeWith(duo);

@@ -26,6 +26,7 @@ import {
 } from './geometry';
 import { measureRect } from './measure';
 import { useGranularSafeAreaStore } from './hooks';
+import { useInsetsCallback } from './insetsCallback';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
 import {
@@ -117,11 +118,7 @@ export function useMeasuredSafeArea({
     applied: EdgeInsets;
     version: number;
   } | null>(null);
-  const reported = useRef<EdgeInsets | null>(null);
-  const onInsetsChangeRef = useRef(onInsetsChange);
-  useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
+  const notify = useInsetsCallback(onInsetsChange);
   const warnedContentSized = useRef(false);
 
   // A string, so callers can pass an inline list without measuring again on every render.
@@ -210,10 +207,7 @@ export function useMeasuredSafeArea({
       }
     }
 
-    if (!reported.current || !insetsEqual(reported.current, next)) {
-      reported.current = next;
-      onInsetsChangeRef.current?.(next);
-    }
+    notify(next);
     setInsets((prev) => (insetsEqual(prev, next) ? prev : next));
 
     if (accessory) {
@@ -238,6 +232,7 @@ export function useMeasuredSafeArea({
     avoidUnderlying,
     accessory,
     padding,
+    notify,
   ]);
 
   // Measure before the first paint, then whenever the system UI or the provider changes.

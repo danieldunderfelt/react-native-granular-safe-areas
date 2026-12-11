@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { StyleSheet, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { EDGES, insetsEqual, ZERO_INSETS } from './geometry';
+import { useInsetsCallback } from './insetsCallback';
 import { NativeSafeAreaView } from './nativeBridge';
 import {
   ChildInsets,
@@ -167,6 +168,8 @@ function NativeAnimatedSafeAreaView({
     accessory: useAccessoryOption(accessory),
     padding: ownPadding,
     ref,
+    // Reanimated applies an offset on the UI thread: JS only passes the insets on.
+    keepInsets: mode !== 'offset',
   });
   const own = useSharedValue<EdgeInsets>(ZERO_INSETS);
   const insets = external ?? own;
@@ -174,11 +177,10 @@ function NativeAnimatedSafeAreaView({
   // Start from what JS measured before the first frame, and keep a newly swapped `insets` shared value up to date
   // without overwriting UI-thread writes on ordinary re-renders.
   const { initialInsets } = native.props;
-  const latestInsetsRef = useRef<EdgeInsets>(native.insets);
-  latestInsetsRef.current = native.insets;
+  const { latest } = native;
   useLayoutEffect(() => {
-    insets.value = latestInsetsRef.current;
-  }, [insets, initialInsets]);
+    insets.value = latest.current;
+  }, [insets, initialInsets, latest]);
 
   const { report } = native;
   const handleInsetsChange = useEvent<InsetsChangeEvent>(
@@ -249,17 +251,14 @@ function MeasuredAnimatedSafeAreaView({
   const modes = useEdgeModes(edges);
   const accessoryOption = useAccessoryOption(accessory);
   const [measuredInsets, setMeasuredInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const onInsetsChangeRef = useRef(onInsetsChange);
-  useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
+  const notify = useInsetsCallback(onInsetsChange);
   const handleInsetsChange = useCallback(
     (next: EdgeInsets) => {
       insets.value = next;
       setMeasuredInsets((prev) => (insetsEqual(prev, next) ? prev : next));
-      onInsetsChangeRef.current?.(next);
+      notify(next);
     },
-    [insets]
+    [insets, notify]
   );
 
   // In offset mode, Reanimated applies translateX/Y directly to this view while the inner view runs in `mode="none"`,

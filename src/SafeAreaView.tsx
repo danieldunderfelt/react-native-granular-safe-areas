@@ -38,6 +38,7 @@ import { measureRect } from './measure';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
 import { useGranularSafeAreaStore } from './hooks';
+import { useInsetsCallback } from './insetsCallback';
 import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
 import { createOwnerId } from './owners';
@@ -399,7 +400,14 @@ export type NativeSafeAreaOptions = Pick<
   | 'accessory'
   | 'padding'
   | 'ref'
->;
+> & {
+  /**
+   * Whether the view reads `insets` (applies them, or hands them to its children). One that doesn't, such as one the
+   * native side translates in `offset` mode, only passes them on to `onInsetsChange`, so the native side's reports
+   * don't re-render it. Defaults to `true`.
+   */
+  keepInsets?: boolean;
+};
 
 export type NativeSafeArea = {
   /** Props for the native view, except how it applies the insets (`applyOffset`, `reportInsets`, `margins`). */
@@ -422,8 +430,13 @@ export type NativeSafeArea = {
   };
   /** The edge modes `edges` asks for. */
   modes: Readonly<Record<Edge, EdgeMode>>;
-  /** The insets: the first measurement from JS, then what the native side reports. */
+  /**
+   * The insets: the first measurement from JS, then what the native side reports. Zero while `keepInsets` is off: see
+   * `latest`.
+   */
   insets: EdgeInsets;
+  /** The latest insets, whether or not they're kept in `insets`. Read it outside of rendering. */
+  latest: { readonly current: EdgeInsets };
   /** Takes the insets the native side reported. */
   report: (insets: EdgeInsets) => void;
 };
@@ -444,6 +457,7 @@ export function useNativeSafeArea({
   accessory,
   padding = ZERO_INSETS,
   ref: forwardedRef,
+  keepInsets = true,
 }: NativeSafeAreaOptions): NativeSafeArea {
   const { granular, dynamic } = granularFlags(granularMode);
   const store = useGranularSafeAreaStore();
@@ -476,14 +490,26 @@ export function useNativeSafeArea({
   );
 
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const onInsetsChangeRef = useRef(onInsetsChange);
+  const latest = useRef<EdgeInsets>(ZERO_INSETS);
+  const notify = useInsetsCallback(onInsetsChange);
+  const report = useCallback(
+    (next: EdgeInsets) => {
+      latest.current = next;
+      if (keepInsets) {
+        setInsets((previous) =>
+          insetsEqual(previous, next) ? previous : next
+        );
+      }
+      notify(next);
+    },
+    [keepInsets, notify]
+  );
+  // A view that starts reading its insets (out of `offset` mode) catches up with the latest.
   useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
-  const report = useCallback((next: EdgeInsets) => {
+    if (!keepInsets) return;
+    const next = latest.current;
     setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
-    onInsetsChangeRef.current?.(next);
-  }, []);
+  }, [keepInsets]);
 
   // An accessory tells the store where it's drawn, for the region it takes.
   useAccessoryCleanup(store, accessory);
@@ -558,7 +584,9 @@ export function useNativeSafeArea({
         bounds: snapshot.metrics,
       }
     );
-    setInitialInsets(initial);
+    setInitialInsets((previous) =>
+      insetsEqual(previous, initial) ? previous : initial
+    );
     report(initial);
     // Only on mount: afterwards the native side is the one source of truth.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -588,6 +616,7 @@ export function useNativeSafeArea({
     },
     modes,
     insets,
+    latest,
     report,
   };
 }
@@ -623,6 +652,8 @@ function NativeBackedSafeAreaView({
     accessory,
     padding: ownPadding,
     ref,
+    // The native side translates the view itself: JS only passes the insets on.
+    keepInsets: mode !== 'offset',
   });
   const { report } = native;
   const handleInsetsChange = useCallback(
@@ -826,14 +857,14 @@ export function useSafeAreaStyle(
   } = useResolvedProps(options);
   const modes = useEdgeModes(measure.edges);
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const onInsetsChangeRef = useRef(onInsetsChange);
-  useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
-  const handleInsets = useCallback((next: EdgeInsets) => {
-    setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
-    onInsetsChangeRef.current?.(next);
-  }, []);
+  const notify = useInsetsCallback(onInsetsChange);
+  const handleInsets = useCallback(
+    (next: EdgeInsets) => {
+      setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
+      notify(next);
+    },
+    [notify]
+  );
 
   const adjustment =
     mode === 'padding' || mode === 'margin'
