@@ -1549,14 +1549,26 @@ function foldAxis(region: SafeAreaRegion): 'vertical' | 'horizontal' | null {
 /** A floating fold's axis as the native side takes it: 2 moves off a vertical fold sideways, 1 off a horizontal one up or down. */
 const FOLD_AXIS_CODES = { vertical: 2, horizontal: 1, none: 0 } as const;
 
+/**
+ * `spacing` as the geometry takes it: a finite number of points, at least 0. Less clearance than none means none, and
+ * anything else would make a view's own padding look like it clears a region it doesn't. The native views clamp the
+ * prop the same way.
+ */
+export function normalizeSpacing(spacing: number | undefined): number {
+  return typeof spacing === 'number' && Number.isFinite(spacing) && spacing > 0
+    ? spacing
+    : 0;
+}
+
 /** The regions to hand the native side: only the kinds in `avoid`, grown by `spacing`. */
 export function trackedRegions(
   regions: readonly SafeAreaRegion[],
   {
     avoid = DEFAULT_AVOID,
-    spacing = 0,
+    spacing: rawSpacing,
   }: { avoid?: readonly SafeAreaRegionKind[]; spacing?: number }
 ): TrackedRegion[] {
+  const spacing = normalizeSpacing(rawSpacing);
   return regions
     .filter((region) => avoid.includes(region.kind))
     .map((region) => ({
@@ -1658,6 +1670,7 @@ export function withoutMargins(rect: Rect, margins: EdgeInsets): Rect {
 export type ElementInsetsOptions = {
   edges?: readonly Edge[];
   avoid?: readonly SafeAreaRegionKind[];
+  /** Extra clearance around each region, in points. Negative, `NaN` and infinite values count as 0. */
   spacing?: number;
   /**
    * The element's own padding on each edge (`mode="padding"`). When it already clears a corner region along its
@@ -1688,13 +1701,14 @@ export function computeElementInsets(
   {
     edges = EDGES,
     avoid = DEFAULT_AVOID,
-    spacing = 0,
+    spacing: rawSpacing,
     padding = ZERO_INSETS,
     bounds,
     visible,
   }: ElementInsetsOptions
 ): EdgeInsets {
   const out: EdgeInsets = { ...ZERO_INSETS };
+  const spacing = normalizeSpacing(rawSpacing);
   // Clipping makes the result independent of any part of the element that can't be seen, and bounds every inset by
   // the provider's size, so padding applied to an auto-sized element can't keep growing it.
   const el = intersection(element, visibleArea({ bounds, visible }));

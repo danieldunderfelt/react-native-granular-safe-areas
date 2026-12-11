@@ -191,7 +191,10 @@ export type SafeAreaGranularMode = boolean | 'dynamic';
 export type GranularInsetsOptions = {
   /** Region kinds to avoid. Defaults to everything except `fold`. Pass `[]` to avoid nothing. */
   avoid?: readonly SafeAreaRegionKind[];
-  /** Extra clearance between the element and a region, in points. Defaults to 0. */
+  /**
+   * Extra clearance between the element and a region, in points. Defaults to 0. Negative, `NaN` and infinite values
+   * count as 0.
+   */
   spacing?: number;
   /**
    * Keep avoiding regions on a scroll view's scrolling edges (`left`/`right` in a horizontal scroll view,
