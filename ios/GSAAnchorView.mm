@@ -163,6 +163,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   NSString *_systemImage;
   NSString *_Nullable _label;
   NSInteger _ownerId;
+  /// The scope `_buttonFrame` is in, which JS took it from: 0 for the window.
+  NSInteger _scopeId;
   /// The transition the button waits for to be placed exactly.
   __weak id<UIViewControllerTransitionCoordinator> _awaitedTransition;
 }
@@ -210,7 +212,9 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
-  const auto &button = std::static_pointer_cast<const GranularSafeAreaAnchorProps>(props)->button;
+  const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaAnchorProps>(props);
+  const auto &button = newProps.button;
+  _scopeId = newProps.scopeId;
   _buttonShown = button.shown;
   const BOOL interactive = button.interactive;
   if (interactive != _buttonInteractive) {
@@ -465,10 +469,29 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
       return _reportedSlotOccupied;
     }
   }
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  UIView *space = provider.window == window ? provider : window;
-  const CGRect slotInWindow = [space convertRect:_buttonFrame toView:window];
+  CGRect slotInWindow;
+  if (![self getButtonFrameInWindow:&slotInWindow]) {
+    return _reportedSlotOccupied;
+  }
   return GSANavigationControllerOccupiesSlot(nav, slotInWindow);
+}
+
+/// Where `_buttonFrame`, which is in its scope's space, is in this anchor's window. `NO` while that scope can't be
+/// placed: its provider isn't mounted, or is in another window.
+- (BOOL)getButtonFrameInWindow:(CGRect *)frame
+{
+  UIWindow *window = self.window;
+  if (window == nil) {
+    return NO;
+  }
+  CGPoint offset;
+  CGRect bounds;
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId window:window offset:&offset bounds:&bounds];
+  if (space == nil) {
+    return NO;
+  }
+  *frame = [space convertRect:CGRectOffset(_buttonFrame, offset.x, offset.y) toView:window];
+  return YES;
 }
 
 - (BOOL)computeCanReleaseDisabled
@@ -629,7 +652,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   return nil;
 }
 
-/// Puts the button in the screen's root view at its slot, or takes it out. Its frame is in the provider's coordinates
+/// Puts the button in the screen's root view at its slot, or takes it out. Its frame is in its scope's coordinates
 /// (the window's without one); in the screen, it's where the screen is at rest. If the screen (or its transition
 /// container) is inset away from the column (for example when a root wrapper pads the navigator), it falls back to
 /// the lowest ancestor containing the slot so the button stays visible, tappable, and still beneath presented modals.
@@ -668,6 +691,12 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     return;
   }
 
+  CGRect inWindow;
+  if (![self getButtonFrameInWindow:&inWindow]) {
+    // The scope the frame is in can't be placed right now, so neither can the button: it stays where it is.
+    return;
+  }
+
   if (_button == nil) {
     __weak __typeof(self) weakSelf = self;
     _button = GSAMakeGlassButton(^{
@@ -677,9 +706,6 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   }
   _button.userInteractionEnabled = _buttonInteractive;
 
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  UIView *space = provider.window == window ? provider : window;
-  const CGRect inWindow = [space convertRect:_buttonFrame toView:nil];
   id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
   UIViewController *vc = GSAViewControllerForView(self);
   const BOOL isSizeTransition = transition != nil && GSAIsSizeTransition(transition);

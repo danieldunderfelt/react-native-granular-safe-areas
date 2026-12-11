@@ -355,9 +355,9 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   CGRect _reportedAccessoryFrame;
   BOOL _accessoryShown;
 
-  /// The provider the regions are measured in: the nearest `GSAProviderView` above this view, or the one covering
-  /// its window (for content in a sheet or a modal).
-  __weak GSAProviderView *_provider;
+  /// The scope the regions are in, which JS took them from: the view measures itself in that space (see
+  /// `+[GSAProviderView spaceForScopeId:window:offset:bounds:]`). 0 for the window.
+  NSInteger _scopeId;
   /// Dynamic views: the views between this one and the provider (or the window), whose geometry is observed. Held, so
   /// they can always be unobserved; released when this view leaves the window, which it does whenever they do.
   NSArray<UIView *> *_observed;
@@ -422,6 +422,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   _edges = newProps.edges;
   _granular = newProps.granular;
   _underlying = newProps.underlying;
+  _scopeId = newProps.scopeId;
   if (newProps.ownerId != _ownerId) {
     GSAUnregisterOwner(_ownerId, self);
     _ownerId = newProps.ownerId;
@@ -502,14 +503,13 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       // Coming back (a full-screen modal dismissed, a screen popped back to, a tab selected again) can bring back bars
       // that left the window with it, and nothing else reports those. The views coming back together share one scan.
       // Mounting needs none of this: JS asks for a scan when views mount.
-      [[GSAProviderView providerForView:self] refresh];
+      [[GSAProviderView providerForScopeId:_scopeId] refresh];
       [[GSAWindowObserver shared] refresh];
     }
     _wasInWindow = YES;
     [self refresh];
   } else {
     [self stopObserving];
-    _provider = nil;
     // An accessory out of the window (in a screen navigated away from, another tab, under a full-screen modal) keeps
     // its region: it covers nothing while it's out, because every view checks that it's drawn on top of it, and it's
     // right as soon as it's back.
@@ -534,22 +534,21 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 
 #pragma mark - Measuring
 
-/// Finds the provider, works out which app UI is drawn on top of this view, and for a dynamic view observes everything
-/// between it and the provider. Then measures. A walk up the superview chain, cheap enough for every transaction.
+/// Works out which app UI is drawn on top of this view, and for a dynamic view observes everything between it and the
+/// space it's measured in. Then measures. A walk up the superview chain, cheap enough for every transaction.
 - (void)refresh
 {
-  if (self.window == nil) {
+  UIWindow *window = self.window;
+  if (window == nil) {
     return;
   }
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  _provider = provider;
   [self updateCovers:_regions];
   [self updateCovers:_bands];
   if (_dynamic) {
-    // Everything between this view and the space it's measured in can move it there: up to the provider when it's
-    // above this view, and otherwise (no provider, or one this view isn't inside, as in a sheet) up to the window.
-    // Views above the provider move it along with this one, so they change nothing, and neither does the window.
-    UIWindow *window = self.window;
+    // Everything between this view and the space it's measured in can move it there: up to the scope's provider when
+    // it's above this view, and otherwise (no scope, or a portal or a modal out of it) up to the window. Views above
+    // the provider move it along with this one, so they change nothing, and neither does the window.
+    GSAProviderView *provider = [GSAProviderView providerForScopeId:_scopeId];
     NSMutableArray<UIView *> *chain = [NSMutableArray new];
     for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
       [chain addObject:view];
@@ -574,7 +573,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 }
 
-/// Measures where the view is in the provider and applies the insets it needs there.
+/// Measures where the view is in the space its regions are in and applies the insets it needs there.
 - (void)measure
 {
   UIView *superview = self.superview;
@@ -582,10 +581,15 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   if (superview == nil || window == nil) {
     return;
   }
-  // The regions are in the provider's coordinates. A full-screen modal takes the presenting screens out of the window,
-  // provider and all; the root provider fills the window, so the window's coordinates are the same.
-  GSAProviderView *provider = _provider;
-  UIView *space = provider.window == window ? provider : window;
+  // The regions are in the space of the scope JS took them from: measured in `space`, then moved by `offset` into the
+  // scope's coordinates, where it's `spaceBounds`. While that scope can't be placed, the view keeps what it has rather
+  // than measure itself somewhere its regions aren't.
+  CGPoint offset;
+  CGRect spaceBounds;
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId window:window offset:&offset bounds:&spaceBounds];
+  if (space == nil) {
+    return;
+  }
   // A static view is measured as laid out, so where an animation has it for the moment doesn't count. A dynamic view
   // follows what's on screen.
   const BOOL laidOut = !_dynamic;
@@ -613,17 +617,16 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       position.y - anchor.y * size.height - _margins.top,
       size.width + _margins.left + _margins.right,
       size.height + _margins.top + _margins.bottom);
-  CGRect rect = GSAConvertRect(frame, superview, space, laidOut);
+  CGRect rect = CGRectOffset(GSAConvertRect(frame, superview, space, laidOut), -offset.x, -offset.y);
 
-  // One walk up to the provider: where the view can be seen (inside every clipping ancestor: a scroll view, a sheet,
-  // `overflow: hidden`), and the scroll views around it.
+  // One walk up to the space (the window, for a view outside its scope's provider): where the view can be seen
+  // (inside every clipping ancestor: a scroll view, a sheet, `overflow: hidden`), and the scroll views around it.
   //
   // A static view's position along a scroll axis isn't fixed, and neither is that of a clip that scrolls along with it
   // (a list row, a rounded card). Such a clip is stretched along the axis, so only the scroll view's own bounds count
   // there: otherwise a row would only avoid what's beside wherever it was last laid out. In a pager, the view and the
   // clips that page with it are measured where the page comes to rest. A dynamic view follows what's on screen, so it
   // takes every clip where it is right now.
-  const CGRect spaceBounds = space.bounds;
   CGRect clip = CGRectNull;
   BOOL clipped = NO;
   int axes = 0;
@@ -658,7 +661,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       }
     }
     if (view.clipsToBounds || view.layer.masksToBounds) {
-      const CGRect bounds = GSAConvertRect(view.bounds, view, space, laidOut);
+      const CGRect bounds = CGRectOffset(GSAConvertRect(view.bounds, view, space, laidOut), -offset.x, -offset.y);
       clip = clipped ? CGRectIntersection(clip, bounds) : bounds;
       clipped = YES;
     }
@@ -707,7 +710,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
                         _spacing)];
   if (_ownerId != 0) {
     // Where it's drawn, with its own offset: that's what covers the content beneath it.
-    [self reportAccessoryFrame:[self convertRect:self.bounds toView:space]];
+    [self reportAccessoryFrame:CGRectOffset([self convertRect:self.bounds toView:space], -offset.x, -offset.y)];
   }
 }
 

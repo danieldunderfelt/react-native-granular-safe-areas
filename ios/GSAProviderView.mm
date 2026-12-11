@@ -14,6 +14,12 @@ using namespace facebook::react;
 
 @implementation GSAProviderView {
   GSAMetricsMonitor *_monitor;
+  /// The id this provider is registered under, or 0.
+  NSInteger _scopeId;
+  /// The window the provider was last in, and where its origin was there, for content presented from inside the scope
+  /// while the provider is out of every window.
+  __weak UIWindow *_lastWindow;
+  CGPoint _lastOriginInWindow;
 }
 
 // Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
@@ -22,41 +28,62 @@ using namespace facebook::react;
   [super load];
 }
 
-/// Every provider, so content outside any of them (a sheet, a modal) can find the one covering its window.
-static NSHashTable<GSAProviderView *> *GSAProviders(void)
+/// Every mounted provider, by the scope id JS gave it. Weak, so a provider that's gone isn't found.
+static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
 {
-  static NSHashTable<GSAProviderView *> *providers;
+  static NSMapTable<NSNumber *, GSAProviderView *> *providers;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    providers = [NSHashTable weakObjectsHashTable];
+    providers = [NSMapTable strongToWeakObjectsMapTable];
   });
   return providers;
 }
 
-+ (nullable GSAProviderView *)providerForView:(UIView *)view
++ (nullable GSAProviderView *)providerForScopeId:(NSInteger)scopeId
 {
-  for (UIView *ancestor = view.superview; ancestor != nil; ancestor = ancestor.superview) {
-    if ([ancestor isKindOfClass:GSAProviderView.class]) {
-      return (GSAProviderView *)ancestor;
-    }
+  return scopeId != 0 ? [GSAProvidersByScope() objectForKey:@(scopeId)] : nil;
+}
+
++ (nullable UIView *)spaceForScopeId:(NSInteger)scopeId
+                              window:(UIWindow *)window
+                              offset:(CGPoint *)offset
+                              bounds:(CGRect *)bounds
+{
+  *offset = CGPointZero;
+  if (scopeId == 0) {
+    *bounds = window.bounds;
+    return window;
   }
-  UIWindow *window = view.window;
-  if (window == nil) {
+  GSAProviderView *provider = [self providerForScopeId:scopeId];
+  if (provider == nil) {
     return nil;
   }
-  for (GSAProviderView *provider in GSAProviders()) {
-    if (provider.window != window) {
-      continue;
-    }
-    BOOL outermost = YES;
-    for (UIView *ancestor = provider.superview; ancestor != nil && outermost; ancestor = ancestor.superview) {
-      outermost = ![ancestor isKindOfClass:GSAProviderView.class];
-    }
-    if (outermost) {
-      return provider;
-    }
+  *bounds = provider.bounds;
+  if (provider.window == window) {
+    return provider;
+  }
+  if (provider.window == nil && provider->_lastWindow == window) {
+    // Out of the window under a full-screen modal: its regions still are where it was when it left.
+    *offset = provider->_lastOriginInWindow;
+    return window;
   }
   return nil;
+}
+
+/// Registers under `scopeId`, for the views JS gives the scope's regions. The latest registration for an id wins.
+- (void)registerUnderScopeId:(NSInteger)scopeId
+{
+  if (scopeId == _scopeId) {
+    return;
+  }
+  NSMapTable<NSNumber *, GSAProviderView *> *providers = GSAProvidersByScope();
+  if (_scopeId != 0 && [providers objectForKey:@(_scopeId)] == self) {
+    [providers removeObjectForKey:@(_scopeId)];
+  }
+  _scopeId = scopeId;
+  if (scopeId != 0) {
+    [providers setObject:self forKey:@(scopeId)];
+  }
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -76,7 +103,6 @@ static NSHashTable<GSAProviderView *> *GSAProviders(void)
   if (self = [super initWithFrame:frame]) {
     static const auto defaultProps = std::make_shared<const GranularSafeAreaProviderViewProps>();
     _props = defaultProps;
-    [GSAProviders() addObject:self];
     __weak __typeof(self) weakSelf = self;
     _monitor = [[GSAMetricsMonitor alloc] initWithView:self
                                               onChange:^(NSString *payload) {
@@ -86,7 +112,24 @@ static NSHashTable<GSAProviderView *> *GSAProviders(void)
   return self;
 }
 
+- (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
+{
+  const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaProviderViewProps>(props);
+  [self registerUnderScopeId:newProps.scopeId];
+  [super updateProps:props oldProps:oldProps];
+}
+
 #pragma mark - Change sources
+
+- (void)willMoveToWindow:(UIWindow *)newWindow
+{
+  [super willMoveToWindow:newWindow];
+  UIWindow *window = self.window;
+  if (newWindow == nil && window != nil) {
+    _lastWindow = window;
+    _lastOriginInWindow = [self convertPoint:CGPointZero toView:nil];
+  }
+}
 
 - (void)didMoveToWindow
 {
@@ -136,6 +179,9 @@ static NSHashTable<GSAProviderView *> *GSAProviders(void)
 {
   [super prepareForRecycle];
   [_monitor stop];
+  // The next scope this view is used for registers it again.
+  [self registerUnderScopeId:0];
+  _lastWindow = nil;
 }
 
 #pragma mark - Commands
