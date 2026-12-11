@@ -111,7 +111,11 @@ const DEFAULT_VERTICAL_BAR_CENTER_OFFSET = 48;
 /** Inner margin UIKit reserves beyond the 48 pt vertical bar glass capsules (`24 + 48 + 12 = 84`). */
 const VERTICAL_BAR_INNER_MARGIN = 12;
 
-/** Whether a fold division hugs `edge` inside the window (Split View half touching the hinge along one side). */
+/**
+ * Whether a fold division hugs `edge` from inside the window: a Split View half, whose window UIKit cuts off at the
+ * hinge, so the part of the hinge it reports ends at the window's edge. A view that only borders the hinge (a scope
+ * over the left half of a full-screen window) sees the hinge carry on past its edge instead, which isn't one.
+ */
 export function hasEdgeDivision(
   metrics: GranularSafeAreaMetrics,
   edge: 'left' | 'right'
@@ -120,6 +124,7 @@ export function hasEdgeDivision(
   return metrics.divisions.some((d) => {
     if (d.width <= 0 || d.height <= 0) return false;
     if (maxX(d) <= 0 || d.x >= metrics.width) return false;
+    if (d.x < -tolerance || maxX(d) > metrics.width + tolerance) return false;
     return edge === 'left'
       ? d.x <= tolerance && maxX(d) < metrics.width - tolerance
       : maxX(d) >= metrics.width - tolerance && d.x > tolerance;

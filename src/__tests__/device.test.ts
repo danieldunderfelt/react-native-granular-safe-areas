@@ -1,6 +1,10 @@
 import { deviceInfoEqual, getDeviceInfo, UNKNOWN_DEVICE } from '../device';
 import { fixtures } from '../fixtures';
-import { getSafeAreaFold, metricsFromInsets } from '../geometry';
+import {
+  getSafeAreaFold,
+  metricsForSubrect,
+  metricsFromInsets,
+} from '../geometry';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics } from '../types';
 
@@ -359,5 +363,34 @@ describe('getDeviceInfo', () => {
       isSplitView: false,
       verticalBarEdge: null,
     });
+  });
+
+  it('only takes a pane whose window ends at the hinge for Split View, not a scope that touches it', () => {
+    const full = fixtures.iPhoneDuoInnerLandscape;
+    // Scopes over the left half of the full-screen inner display, up to the hinge, into it, and as wide as a Split
+    // View half: the hinge carries on past each of them.
+    for (const width of [455.5, 469, 475.5]) {
+      expect(
+        getDeviceInfo(
+          metricsForSubrect(full, { x: 0, y: 0, width, height: 669 })
+        ).isSplitView
+      ).toBe(false);
+    }
+    expect(
+      getDeviceInfo(
+        metricsForSubrect(full, { x: 475.5, y: 0, width: 475.5, height: 669 })
+      ).isSplitView
+    ).toBe(false);
+    // A scope inside a Split View half that reaches the hinge still is in one.
+    expect(
+      getDeviceInfo(
+        metricsForSubrect(fixtures.iPhoneDuoInnerSplitLeft, {
+          x: 0,
+          y: 100,
+          width: 469,
+          height: 569,
+        })
+      ).isSplitView
+    ).toBe(true);
   });
 });
