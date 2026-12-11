@@ -20,7 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Reads the reserved regions, so UIKit runs `-updateConstraints` again when they change, and reports.
 - (void)viewUpdateConstraints;
 
-/// Re-scans the bars and reports if anything changed.
+/// Re-scans the bars and reports if anything changed. Scans are at least 0.1 s apart: a request that comes sooner reports
+/// straight away with the bars already found, and scans once the time is up.
 - (void)refresh;
 /// Forgets what was reported, so the next report goes out even if nothing changed (a new listener).
 - (void)resetReported;

@@ -6,6 +6,8 @@
 #import <objc/runtime.h>
 #import <sys/utsname.h>
 
+#include <unordered_map>
+
 // The iPhone Duo APIs (reserved regions, verticalBarEdge, bar layout regions) ship in the iOS 27.1 SDK. Building with
 // an older Xcode compiles them out; the JS side then keeps every inset band whole.
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
@@ -174,13 +176,33 @@ static BOOL GSAIsBarView(UIView *view)
       [view isKindOfClass:UINavigationBar.class];
 }
 
+/// Answers a question about the name of a class once per class, in `answers`: class names don't change, the questions
+/// are asked about every view in the window, and `NSStringFromClass` makes a new string every time. Main thread only.
+static BOOL GSAClassNameMatches(
+    Class cls,
+    std::unordered_map<const void *, bool> *answers,
+    BOOL (^matches)(NSString *name))
+{
+  const void *key = (__bridge const void *)cls;
+  const auto found = answers->find(key);
+  if (found != answers->end()) {
+    return found->second;
+  }
+  const bool answer = matches(NSStringFromClass(cls));
+  answers->emplace(key, answer);
+  return answer;
+}
+
 /// Since iOS 26, UINavigationController and UITabBarController draw their bar items in a floating bar container
 /// (`_UIFloatingBarContainerView`): a transparent view covering the whole controller, with one glass capsule per item
 /// group wherever the system puts it. On the iPhone Duo that is the vertical bar: the back button under the status
 /// cluster, header items below it, the tab bar platter at the bottom. Verified on the iOS 27.2 Duo simulator.
 static BOOL GSAIsFloatingBarContainer(UIView *view)
 {
-  return [NSStringFromClass(view.class) containsString:@"FloatingBarContainer"];
+  static auto *answers = new std::unordered_map<const void *, bool>();
+  return GSAClassNameMatches(view.class, answers, ^BOOL(NSString *name) {
+    return [name containsString:@"FloatingBarContainer"];
+  });
 }
 
 /// The item groups in a floating bar container: its outermost descendants that are smaller than the container. The
@@ -281,8 +303,10 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   if ([view isKindOfClass:UITabBar.class]) {
     return YES;
   }
-  NSString *name = NSStringFromClass(view.class);
-  if ([name containsString:@"TabBar"] || [name containsString:@"TabButton"]) {
+  static auto *answers = new std::unordered_map<const void *, bool>();
+  if (GSAClassNameMatches(view.class, answers, ^BOOL(NSString *name) {
+        return [name containsString:@"TabBar"] || [name containsString:@"TabButton"];
+      })) {
     return YES;
   }
   for (UIView *subview in view.subviews) {
@@ -296,9 +320,12 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   return NO;
 }
 
+/// The floating bar containers of the controller whose view is `view`: among the controller's own UIKit views, next to
+/// the views of its children. A child's view (a screen, or a nested navigation or tab bar controller) holds that
+/// child's content, React Native's included, and any floating bar container in it belongs to another controller.
 static void GSACollectOwnFloatingContainers(
     UIView *view,
-    NSMutableArray<UIView *> *containers,
+    NSHashTable<UIView *> *containers,
     NSUInteger depth)
 {
   if (view.hidden || view.alpha < 0.01 || depth > 64) {
@@ -308,15 +335,32 @@ static void GSACollectOwnFloatingContainers(
     [containers addObject:view];
     return;
   }
-  // Stop at child navigation/tab containers: their floating bar containers belong to them, not `navController`.
-  if (depth > 0 &&
-      ([view.nextResponder isKindOfClass:UINavigationController.class] ||
-       [view.nextResponder isKindOfClass:UITabBarController.class])) {
+  if (depth > 0 && [view.nextResponder isKindOfClass:UIViewController.class]) {
     return;
   }
   for (UIView *subview in view.subviews) {
     GSACollectOwnFloatingContainers(subview, containers, depth + 1);
   }
+}
+
+/// `controller`'s floating bar containers, found once per turn of the run loop: every system back button asks several
+/// times after each mounting transaction. Held weakly, so a controller or container that's gone isn't kept.
+static NSArray<UIView *> *GSAOwnFloatingContainers(UIViewController *controller)
+{
+  static NSMapTable<UIViewController *, NSHashTable<UIView *> *> *found;
+  static NSUInteger foundTurn;
+  const NSUInteger turn = GSARunLoopTurn();
+  if (found == nil || turn != foundTurn) {
+    found = [NSMapTable weakToStrongObjectsMapTable];
+    foundTurn = turn;
+  }
+  NSHashTable<UIView *> *containers = [found objectForKey:controller];
+  if (containers == nil) {
+    containers = [NSHashTable weakObjectsHashTable];
+    GSACollectOwnFloatingContainers(controller.view, containers, 0);
+    [found setObject:containers forKey:controller];
+  }
+  return containers.allObjects;
 }
 
 BOOL GSANavigationControllerOccupiesSlot(UINavigationController *navController, CGRect slotInWindow)
@@ -326,8 +370,7 @@ BOOL GSANavigationControllerOccupiesSlot(UINavigationController *navController, 
   if (window == nil || navController.isNavigationBarHidden || CGRectIsEmpty(slotInWindow)) {
     return NO;
   }
-  NSMutableArray<UIView *> *containers = [NSMutableArray new];
-  GSACollectOwnFloatingContainers(navView, containers, 0);
+  NSArray<UIView *> *containers = GSAOwnFloatingContainers(navController);
   NSMutableArray<UIView *> *items = [NSMutableArray new];
   for (UIView *container in containers) {
     GSACollectFloatingBarItems(container, container, items, 0);
