@@ -41,12 +41,12 @@ library's. See the [API reference](docs/api.md) for every export across all entr
 
 ## Requirements
 
-- React Native 0.82 or newer, New Architecture (the default since 0.82)
+- React Native 0.82 or newer, New Architecture (the default since 0.82), and React 19
 - `react-native-safe-area-context` 5.11 or newer
 - iOS: build with Xcode 27.1 (iOS 27.1 SDK) for the iPhone Duo APIs. Older Xcode builds work, but behave like a regular
   safe area.
 - Android: `minSdkVersion` 24 or newer
-- Optional: `react-native-reanimated` 4 and `react-native-worklets`, for `AnimatedSafeAreaView`
+- Optional: `react-native-reanimated` 4.1 or newer and `react-native-worklets` 0.5 or newer, for `AnimatedSafeAreaView`
 
 ## Installation
 

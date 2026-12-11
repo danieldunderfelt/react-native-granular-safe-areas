@@ -5,7 +5,7 @@ Everything the package exports, by entry point. The [README](../README.md) expla
 | Entry point | For |
 | --- | --- |
 | `react-native-granular-safe-areas` | Apps: components, hooks, and drop-in re-exports from `react-native-safe-area-context` |
-| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4 and `react-native-worklets` |
+| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4.1+ and `react-native-worklets` 0.5+ |
 | `react-native-granular-safe-areas/diagnostics` | Runtime checks, native diagnostics, and `SafeAreaDebugOverlay` |
 | `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests |
 | `react-native-granular-safe-areas/testing` | The geometry, metrics, fixtures, and store behind the components, for tests, previews, and tools |
