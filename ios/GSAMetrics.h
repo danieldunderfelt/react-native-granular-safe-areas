@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSArray<UIView *> *tabBarViews;
 @property (nonatomic, readonly) BOOL containersVisible;
 @property (nonatomic, readonly) BOOL barItemsKnown;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
 /// Scans the window `view` is in, every presentation: the main app and any sheets or modals on top of it. Which of
 /// them cover a given view is up to that view, from the order they're drawn in.
 + (instancetype)scanForView:(UIView *)view;
