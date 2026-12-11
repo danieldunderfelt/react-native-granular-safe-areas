@@ -210,7 +210,12 @@ function useStore() {
 
 function useSnapshot() {
   const store = useStore();
-  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+  // The getter is the server snapshot too, as in the real hooks, so components render with react-dom/server.
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot
+  );
 }
 
 const SafeAreaDefaultsContext = createContext<SafeAreaDefaultsOptions>({});
@@ -537,10 +542,8 @@ export function useGranularSafeAreaStore(): GranularSafeAreaStore {
 /** `/testing`'s: the mocked metrics the hooks lay out for, or `null` without any. */
 export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
   const store = useStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().metrics
-  );
+  const getMetrics = () => store.getSnapshot().metrics;
+  return useSyncExternalStore(store.subscribe, getMetrics, getMetrics);
 }
 
 function pickDevice(snapshot: { device: SafeAreaDeviceInfo }) {
@@ -660,10 +663,11 @@ function useSystemBackButton({
   useLayoutEffect(() => {
     store.updateBackButton(id, { enabled, icon, accessibilityLabel });
   }, [store, id, enabled, icon, accessibilityLabel]);
-  const state = useSyncExternalStore(store.subscribe, () => {
+  const getButton = () => {
     const button = store.getSnapshot().backButton;
     return button?.owner === id ? button : null;
-  });
+  };
+  const state = useSyncExternalStore(store.subscribe, getButton, getButton);
   const button: ReactElement = state ? (
     <Pressable
       testID="SystemBackButton"
@@ -737,9 +741,11 @@ export function SafeAreaScope({
   ...rest
 }: SafeAreaScopeProps) {
   const outer = useStore();
+  const getInherited = () => outer.getSnapshot().metrics;
   const inherited = useSyncExternalStore(
     outer.subscribe,
-    () => outer.getSnapshot().metrics
+    getInherited,
+    getInherited
   );
   const metrics = mock ?? inherited;
   // Created with the metrics, so the first render is already right; changes are published as they come while active.

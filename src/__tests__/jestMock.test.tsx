@@ -53,6 +53,8 @@ const consoleError = console.error;
 beforeAll(() => {
   jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     if (String(args[0]).includes('react-test-renderer is deprecated')) return;
+    // React DOM's server renderer, about the host views this file mocks React Native's with.
+    if (String(args[0]).includes('is using incorrect casing')) return;
     consoleError(...args);
   });
 });
@@ -992,13 +994,16 @@ describe('useSystemHeaderItems in the Jest mock', () => {
       });
       throw new Error('Broken screen');
     }
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    // Silenced for the error React logs, then back to the file's filter: restoring the spy would drop that too.
+    const error = jest.spyOn(console, 'error');
+    const filter = error.getMockImplementation();
+    error.mockImplementation(() => {});
     expect(() =>
       act(() => {
         create(<Broken />);
       })
     ).toThrow('Broken screen');
-    error.mockRestore();
+    error.mockImplementation(filter);
     expect(getSystemHeaderItems()).toBeNull();
   });
 
@@ -1113,6 +1118,34 @@ describe('useSystemHeaderItems in the Jest mock', () => {
 });
 
 describe('the Jest entry', () => {
+  it('renders on a server, as the real hooks do', () => {
+    // react-dom has no types installed: it's only here through the example's web build.
+    const { renderToString } = jest.requireActual<{
+      renderToString(element: React.ReactElement): string;
+    }>('react-dom/server');
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    const seen = jest.fn();
+    function Reader() {
+      seen({
+        metrics: jestEntry.useGranularSafeAreaMetrics(),
+        regions: useSafeAreaRegions().length > 0,
+      });
+      return null;
+    }
+    expect(() =>
+      renderToString(
+        <>
+          <Reader />
+          <SystemBackButton onPress={() => {}} />
+        </>
+      )
+    ).not.toThrow();
+    expect(seen).toHaveBeenCalledWith({
+      metrics: fixtures.iPhoneDuoOuterPortrait,
+      regions: true,
+    });
+  });
+
   it("stands in for /testing, with hooks that read the mock's store", () => {
     const seen = jest.fn();
     function StoreProbe() {

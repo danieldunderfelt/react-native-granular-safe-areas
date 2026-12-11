@@ -205,12 +205,22 @@ export function useSafeAreaDiagnostics(
 
   const store = useGranularSafeAreaStore();
   const [report, setReport] = useState<SafeAreaDiagnosticReport | null>(null);
-  const fallbackActive = useSyncExternalStore(store.subscribe, () => {
+  // Each getter is the server snapshot too: without one, React throws while rendering on the server or for a static
+  // export.
+  const getFallbackActive = () => {
     const snapshot = store.getSnapshot();
     return snapshot.fallbackToBands || platformBandsOnly(snapshot.metrics);
-  });
-  const signature = useSyncExternalStore(store.subscribe, () =>
-    metricsSignature(store.getSnapshot().metrics)
+  };
+  const fallbackActive = useSyncExternalStore(
+    store.subscribe,
+    getFallbackActive,
+    getFallbackActive
+  );
+  const getSignature = () => metricsSignature(store.getSnapshot().metrics);
+  const signature = useSyncExternalStore(
+    store.subscribe,
+    getSignature,
+    getSignature
   );
 
   const onIssueRef = useRef(onIssue);

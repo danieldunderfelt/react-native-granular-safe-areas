@@ -23,6 +23,10 @@ jest.mock('react-native', () => {
     },
     I18nManager: { isRTL: false, doLeftAndRightSwapInRTL: true },
     ScrollView: {},
+    AppState: {
+      currentState: 'active',
+      addEventListener: () => ({ remove() {} }),
+    },
   };
 });
 jest.mock('react-native-safe-area-context', () => {
@@ -39,6 +43,7 @@ jest.mock('react-native-safe-area-context', () => {
 });
 
 import type { ReactElement } from 'react';
+import { useSafeAreaDiagnostics } from '../diagnosticsHook';
 import { fixtures } from '../fixtures';
 import {
   useGranularSafeAreaMetrics,
@@ -59,7 +64,9 @@ const { renderToString } = require('react-dom/server') as {
 const duo = fixtures.iPhoneDuoOuterPortrait;
 
 function Hooks({ seen }: { seen: jest.Mock }) {
+  const diagnostics = useSafeAreaDiagnostics({ enabled: false });
   seen({
+    fallbackActive: diagnostics.fallbackActive,
     regions: useSafeAreaRegions(),
     metrics: useGranularSafeAreaMetrics(),
     device: useSafeAreaDevice().type,
@@ -89,6 +96,8 @@ describe('rendering on a server', () => {
     expect(seen).toHaveBeenCalledTimes(2);
     // Layout effects don't run on a server, so even the mocked scope hasn't published yet.
     expect(seen).toHaveBeenLastCalledWith({
+      // The web only has bands.
+      fallbackActive: true,
       regions: [],
       metrics: null,
       device: 'unknown',
