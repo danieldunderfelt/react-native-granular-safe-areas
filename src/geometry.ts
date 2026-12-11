@@ -1,4 +1,5 @@
 import { buildAndroidRegions, getAndroidSystemControls } from './android';
+import { wholeBand } from './bands';
 import { layOutStrip } from './controls';
 import { foldOrientation, foldRegions, isDivisionActive } from './folds';
 import {
@@ -317,7 +318,9 @@ export function buildRegions(
           : null;
     if (refined) refined.bars.forEach((bar) => inColumn.add(bar));
     regions.push(
-      ...(refined?.regions ?? [{ kind: 'inset', edge, frame: band }])
+      ...(refined?.regions ?? [
+        wholeBand(edge, band, bandKinds(edge, band, metrics, resolvedBarEdge)),
+      ])
     );
   }
 
@@ -333,7 +336,14 @@ export function buildRegions(
     const unrecognized = issue?.reason === 'floating-bar-unrecognized';
     if (unrecognized || (!granular && verticalBars.length > 0)) {
       verticalBars.forEach((bar) => inColumn.add(bar));
-      regions.push({ kind: 'inset', edge: resolvedBarEdge, frame: column });
+      // Not a safe-area inset: the column holds UIKit's bars, and when they weren't recognized, whatever it put there.
+      regions.push(
+        wholeBand(
+          resolvedBarEdge,
+          column,
+          unrecognized ? ['inset', 'controls'] : ['controls']
+        )
+      );
     } else {
       for (const bar of verticalBars) {
         inColumn.add(bar);
@@ -404,6 +414,64 @@ export function buildRegions(
 
   regions.push(...foldRegions(metrics));
   return regions;
+}
+
+/**
+ * What's known to be in a whole band on iOS besides the inset itself: the status bar, or the iPhone Duo's status
+ * cluster, which the vertical bar's band and a corner-cluster top band hold; cameras; and UIKit's bars inside it. The
+ * platform reports the Duo's status cluster as an occlusion too, one that spans the band's depth: it's no camera.
+ */
+function bandKinds(
+  edge: Edge,
+  band: Rect,
+  metrics: GranularSafeAreaMetrics,
+  barEdge: 'left' | 'right' | null
+): SafeAreaRegionKind[] {
+  const kinds: SafeAreaRegionKind[] = ['inset'];
+  const { statusBar } = metrics;
+  const holdsCluster =
+    edge === barEdge || (edge === 'top' && topCornerCluster(metrics) !== null);
+  if (
+    holdsCluster ||
+    (statusBar &&
+      statusBar.width >= MIN_STATUS_BAR_SIZE &&
+      statusBar.height >= MIN_STATUS_BAR_SIZE &&
+      overlaps(statusBar, band))
+  ) {
+    kinds.push('status');
+  }
+  const depth = (r: Rect) =>
+    edge === 'top' || edge === 'bottom' ? r.height : r.width;
+  const isCamera = (o: Rect) => {
+    const inside = intersection(o, band);
+    return (
+      inside !== null &&
+      !(holdsCluster && depth(inside) >= depth(band) - EDGE_TOLERANCE)
+    );
+  };
+  if (metrics.occlusions.some((o) => o.active && isCamera(o))) {
+    kinds.push('cutout');
+  }
+  const bars =
+    edge === barEdge
+      ? columnBars(band, metrics)
+      : metrics.systemBars.filter((bar) =>
+          contains(band, bar, ROUNDING_TOLERANCE)
+        );
+  if (bars.length > 0) kinds.push('controls');
+  return kinds;
+}
+
+/**
+ * Whether `avoid` asks for a region: for its own kind, or for a band, for the kind of anything known to be in it.
+ */
+export function isAvoided(
+  region: SafeAreaRegion,
+  avoid: readonly SafeAreaRegionKind[]
+): boolean {
+  return region.kinds
+    ? region.kinds.some((kind) => avoid.includes(kind))
+    : avoid.includes(region.kind);
 }
 
 /** Why the band that holds the system's vertical bar stays whole instead of being broken down. */
@@ -1616,7 +1684,7 @@ export function trackedRegions(
 ): TrackedRegion[] {
   const spacing = normalizeSpacing(rawSpacing);
   return regions
-    .filter((region) => avoid.includes(region.kind))
+    .filter((region) => isAvoided(region, avoid))
     .map((region) => ({
       ...(spacing > 0 ? expand(region.frame, spacing) : rectOf(region.frame)),
       edge: region.edge ? EDGE_CODES[region.edge] : 0,
@@ -1762,7 +1830,7 @@ export function computeElementInsets(
 
   const floating: { region: SafeAreaRegion; frame: Rect }[] = [];
   for (const region of regions) {
-    if (!avoid.includes(region.kind)) continue;
+    if (!isAvoided(region, avoid)) continue;
     const frame = spacing > 0 ? expand(region.frame, spacing) : region.frame;
     if (!overlaps(el, frame)) continue;
 
@@ -1976,6 +2044,14 @@ export function placementToRect(
   return { x, y, width, height };
 }
 
+function kindsEqual(
+  a: readonly SafeAreaRegionKind[] | undefined,
+  b: readonly SafeAreaRegionKind[] | undefined
+) {
+  if (!a || !b) return a === b;
+  return a.length === b.length && a.every((kind, i) => kind === b[i]);
+}
+
 export function regionsEqual(
   a: readonly SafeAreaRegion[],
   b: readonly SafeAreaRegion[]
@@ -1990,6 +2066,7 @@ export function regionsEqual(
         region.edge === other.edge &&
         region.side === other.side &&
         region.orientation === other.orientation &&
+        kindsEqual(region.kinds, other.kinds) &&
         region.owner === other.owner &&
         rectsEqual(region.frame, other.frame)
       );

@@ -92,6 +92,7 @@ describe('cameras and folds in a provider smaller than the window', () => {
         kind: 'inset',
         edge: 'top',
         frame: { x: 0, y: 0, width: 402, height: 30 },
+        kinds: ['inset', 'status', 'cutout'],
       },
     ]);
     expect(

@@ -75,6 +75,8 @@ describe('buildRegions', () => {
         kind: 'inset',
         edge: 'right',
         frame: { x: 382, y: 0, width: 84, height: 678 },
+        // The status cluster, the camera, and the tab bar.
+        kinds: ['inset', 'status', 'cutout', 'controls'],
       },
       {
         kind: 'inset',
@@ -237,6 +239,7 @@ describe('buildRegions', () => {
         kind: 'inset',
         edge: 'top',
         frame: { x: 0, y: 0, width: 402, height: 62 },
+        kinds: ['inset', 'status', 'cutout'],
       },
       {
         kind: 'inset',
@@ -1763,6 +1766,8 @@ describe('iPhone Duo inner display Split View', () => {
         kind: 'inset',
         edge: 'left',
         frame: { x: 0, y: 0, width: 84, height: 669 },
+        // Not a safe-area inset: only there for the tab bar.
+        kinds: ['controls'],
       },
     ]);
 
@@ -1897,6 +1902,8 @@ describe('iPhone Duo inner display Split View', () => {
       kind: 'inset',
       edge: 'left',
       frame: { x: 0, y: 0, width: 84, height: 669 },
+      // UIKit's bars, and whatever it put there that wasn't recognized.
+      kinds: ['inset', 'controls'],
     });
 
     // Subrects away from the left column drop verticalBarEdge; subrects touching it keep it.
@@ -1991,6 +1998,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
       kind: 'inset',
       edge: 'top',
       frame: { x: 0, y: 0, width: 669, height: 82 },
+      kinds: ['inset', 'status'],
     });
     expect(getSharedTopBand(portrait)).toEqual({
       height: 82,

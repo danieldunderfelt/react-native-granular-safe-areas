@@ -21,7 +21,7 @@ export type { Edge, EdgeInsets, EdgeMode, EdgeRecord, Edges, Rect };
  *   player, a tab bar drawn in JS.
  * - `fold`: an active fold or hinge of a foldable display.
  * - `inset`: a whole safe-area inset band the platform didn't break down further, avoided as a whole, like a regular
- *   safe area.
+ *   safe area. Its `kinds` say what's known to be in it.
  */
 export type SafeAreaRegionKind =
   'inset' | 'status' | 'cutout' | 'controls' | 'accessory' | 'fold';
@@ -48,6 +48,14 @@ export type SafeAreaRegion = {
    * down off a horizontal one. Without it, the longer side of `frame` says.
    */
   orientation?: 'vertical' | 'horizontal';
+  /**
+   * For an `inset` band: the kinds of what's known to be in it, such as `['inset', 'status', 'cutout']` for the top band
+   * of an iPhone with the status bar and the Dynamic Island in it. `'inset'` is among them when the band is the
+   * platform's own safe-area inset; a band the library adds for UIKit's bars in a column without one (the iPhone Duo's
+   * inner display in left Split View) is only `['controls']`. `avoid` avoids the whole band when it includes any of
+   * them. Absent, the band is only `'inset'`.
+   */
+  kinds?: readonly SafeAreaRegionKind[];
   /**
    * The view that draws it, for app UI: bars, accessories, the vertical bar back button. Such a region only covers
    * what's drawn beneath it, so a sheet or modal on top of it ignores it. System UI (the status bar, cameras, the
@@ -195,7 +203,12 @@ export type SafeAreaGranularMode = boolean | 'dynamic';
 
 /** Options shared by `SafeAreaView` and `useSafeAreaInsetsFor`. */
 export type GranularInsetsOptions = {
-  /** Region kinds to avoid. Defaults to everything except `fold`. Pass `[]` to avoid nothing. */
+  /**
+   * Region kinds to avoid. Defaults to everything except `fold`. Pass `[]` to avoid nothing. A whole band is avoided
+   * when this includes any of the kinds known to be in it (its `kinds`): with `['status', 'cutout']`, the top band of an
+   * iPhone, which holds the status bar and the Dynamic Island, is avoided as a whole, and its bottom band, which only
+   * holds the home indicator, isn't. Where the platform breaks a band down, each region inside it goes by its own kind.
+   */
   avoid?: readonly SafeAreaRegionKind[];
   /**
    * Extra clearance between the element and a region, in points. Defaults to 0. Negative, `NaN` and infinite values

@@ -1,5 +1,6 @@
 import { layOutStrip } from './controls';
 import { foldRegions } from './folds';
+import { wholeBand } from './bands';
 import type { BuildRegionsOptions, SystemControls } from './geometry';
 import {
   acrossBand,
@@ -14,6 +15,7 @@ import type {
   GranularSafeAreaMetrics,
   Rect,
   SafeAreaRegion,
+  SafeAreaRegionKind,
 } from './types';
 
 // Android's breakdown of the bands. The rule is the same as everywhere: never worse than a regular safe area. A band
@@ -118,6 +120,24 @@ function refineBand(
   }
 }
 
+/**
+ * What's known to be in a whole band on Android besides the inset itself, from what the system says it's made of: the
+ * status bar at the top, the display cutout, and a caption bar with its window buttons. The navigation bar adds
+ * nothing: it may be buttons or only a gesture handle, like the home indicator.
+ */
+function bandKinds(
+  edge: Edge,
+  metrics: GranularSafeAreaMetrics
+): SafeAreaRegionKind[] {
+  const kinds: SafeAreaRegionKind[] = ['inset'];
+  const { android } = metrics;
+  if (!android) return kinds;
+  if (edge === 'top' && android.bars.top > 0) kinds.push('status');
+  if (android.cutout[edge] > 0) kinds.push('cutout');
+  if (android.caption[edge] > 0) kinds.push('controls');
+  return kinds;
+}
+
 /** Why a band on Android stays whole although the system says what it's made of. */
 export type AndroidBandIssue = {
   /** The band's edge, or `null` when the whole breakdown is missing. */
@@ -179,7 +199,7 @@ export function buildAndroidRegions(
     const band = bandRect(edge, size, width, height);
     regions.push(
       ...((granular ? refineBand(edge, band, metrics) : null) ?? [
-        { kind: 'inset', edge, frame: band },
+        wholeBand(edge, band, bandKinds(edge, metrics)),
       ])
     );
   }

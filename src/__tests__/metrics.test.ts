@@ -83,11 +83,18 @@ describe('parseMetrics', () => {
       deviceModel: 'RealityDevice14,1',
       systemVersion: '27.0',
     });
-    expect(buildRegions(metrics)).toEqual(
-      buildRegions(fixtures.iPhoneDuoOuterPortraitWithTabBar, {
-        granular: false,
-      })
-    );
+    expect(buildRegions(metrics)).toEqual([
+      {
+        kind: 'inset',
+        edge: 'right',
+        frame: { x: 382, y: 0, width: 84, height: 678 },
+      },
+      {
+        kind: 'inset',
+        edge: 'bottom',
+        frame: { x: 0, y: 644, width: 466, height: 34 },
+      },
+    ]);
     expect(getDeviceInfo(metrics)).toMatchObject({
       platform: 'web',
       granularSupported: false,
