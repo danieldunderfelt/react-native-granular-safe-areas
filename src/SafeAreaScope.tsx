@@ -215,8 +215,9 @@ export function SafeAreaScope({
     store.publish(regions, metrics, bands);
   }, [store, mock, regions, metrics, bands]);
 
+  // Warnings, which only development builds show.
   useEffect(() => {
-    if (mock) return;
+    if (typeof __DEV__ === 'undefined' || !__DEV__ || mock) return;
     if (
       !isNativeModuleAvailable &&
       (Platform.OS === 'ios' || Platform.OS === 'android')

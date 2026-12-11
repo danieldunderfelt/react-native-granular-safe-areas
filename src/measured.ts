@@ -235,10 +235,17 @@ export function useMeasuredSafeArea({
     notify,
   ]);
 
-  // Measure before the first paint, then whenever the system UI or the provider changes.
+  // Measure before the first paint, then whenever the regions or the provider change: the store's version says so.
+  // Anything else in the snapshot (the device, the system bars, a back button) changes nothing here.
   useLayoutEffect(() => {
     measure();
-    return store.subscribe(measure);
+    let version = store.getSnapshot().version;
+    return store.subscribe(() => {
+      const next = store.getSnapshot().version;
+      if (next === version) return;
+      version = next;
+      measure();
+    });
   }, [store, measure]);
 
   // A dynamic element also measures again as things scroll, where JS can see that.

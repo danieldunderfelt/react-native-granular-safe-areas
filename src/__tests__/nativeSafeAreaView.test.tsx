@@ -603,6 +603,51 @@ describe('onInsetsChange and re-renders on iOS and Android', () => {
   });
 });
 
+describe('regions on iOS and Android', () => {
+  it('re-renders a view only when the regions it avoids change', () => {
+    const plain = jest.fn();
+    const avoiding = jest.fn();
+    const tree = render(
+      <SafeAreaScope mock={duo}>
+        <SafeAreaView testID="plain" avoid={['inset', 'status']}>
+          {() => {
+            plain();
+            return null;
+          }}
+        </SafeAreaView>
+        <SafeAreaView testID="avoiding">
+          {() => {
+            avoiding();
+            return null;
+          }}
+        </SafeAreaView>
+        <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
+      </SafeAreaScope>
+    );
+    const regions = nativeView(tree, 'plain').props.regions;
+    const counts = {
+      plain: plain.mock.calls.length,
+      avoiding: avoiding.mock.calls.length,
+    };
+    for (let y = 500; y < 510; y++) {
+      act(() =>
+        (
+          nativeView(tree, 'bar').props.onAccessoryChange as (
+            event: unknown
+          ) => void
+        )({ nativeEvent: { visible: true, x: 0, y, width: 466, height: 78 } })
+      );
+    }
+    expect(plain).toHaveBeenCalledTimes(counts.plain);
+    expect(nativeView(tree, 'plain').props.regions).toBe(regions);
+    // A view that avoids accessories gets every new frame.
+    expect(avoiding).toHaveBeenCalledTimes(counts.avoiding + 10);
+    expect(nativeView(tree, 'avoiding').props.regions).toContainEqual(
+      expect.objectContaining({ y: 509, owner: expect.any(Number) })
+    );
+  });
+});
+
 describe('useSafeAreaInsetsFor', () => {
   it('gives the insets at a placement, and updates only when they change', () => {
     const store = storeWith(duo);

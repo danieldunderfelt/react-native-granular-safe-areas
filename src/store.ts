@@ -17,6 +17,7 @@ import {
   verticalBarBackButtonFrame,
   verticalBarBackButtonSlot,
   type SystemBars,
+  type VerticalBar,
 } from './geometry';
 import type { HostInstance } from 'react-native';
 import { createOwnerId } from './owners';
@@ -83,6 +84,16 @@ export type BackButtonRegistration = {
 
 type Registration = BackButtonRegistration & { order: number };
 
+/** What the store works out from one metrics object. */
+type Derived = {
+  metrics: GranularSafeAreaMetrics | null;
+  fallingBack: boolean;
+  verticalBar: VerticalBar | null;
+  device: SafeAreaDeviceInfo;
+  /** The system bars, for the back button frame they were worked out with. */
+  systemBars: { backButton: Rect | null; value: SystemBars } | null;
+};
+
 /**
  * A provider's regions, kept outside React state. Consumers subscribe and recompute their own insets, so an element
  * re-renders only when its insets actually change, and a provider update never re-renders the tree below it.
@@ -113,6 +124,7 @@ export class GranularSafeAreaStore {
   private backButtonSlot: Rect | null = null;
   private nextId = 1;
   private nextOrder = 1;
+  private derived: Derived | null = null;
 
   constructor(
     private readonly measureProvider: () => Rect | null,
@@ -291,11 +303,40 @@ export class GranularSafeAreaStore {
     return active;
   }
 
-  private update(metrics: GranularSafeAreaMetrics | null) {
+  /**
+   * What the store works out from the metrics alone, once per metrics object: everything else that changes the
+   * snapshot (an accessory moving, a back button registering) reuses it.
+   */
+  private derive(
+    metrics: GranularSafeAreaMetrics | null,
+    fallingBack: boolean
+  ): Derived {
+    const cached = this.derived;
+    if (cached?.metrics === metrics && cached.fallingBack === fallingBack) {
+      return cached;
+    }
+    const derived: Derived = {
+      metrics,
+      fallingBack,
+      verticalBar: !fallingBack && metrics ? getVerticalBar(metrics) : null,
+      device: getDeviceInfo(metrics, { fallbackToBands: fallingBack }),
+      systemBars: null,
+    };
+    this.derived = derived;
+    return derived;
+  }
+
+  private update(next: GranularSafeAreaMetrics | null) {
     const previous = this.snapshot;
     const fallingBack = this.fallbackToBands;
-    const verticalBar =
-      !fallingBack && metrics ? getVerticalBar(metrics) : null;
+    // New metrics from the platform are new objects even when nothing changed: keep the ones the snapshot has, so
+    // what's derived from them is reused.
+    const metricsChanged =
+      previous.metrics !== next &&
+      JSON.stringify(previous.metrics) !== JSON.stringify(next);
+    const metrics = metricsChanged ? next : previous.metrics;
+    const derived = this.derive(metrics, fallingBack);
+    const { verticalBar } = derived;
     const slot = verticalBar ? verticalBarBackButtonSlot(verticalBar) : null;
     const slotChanged = !rectsEqual(this.backButtonSlot, slot);
     if (slotChanged) {
@@ -362,22 +403,35 @@ export class GranularSafeAreaStore {
       : backButtonRegions.length + accessories.length > 0
         ? [...this.baseRegions, ...backButtonRegions, ...accessories]
         : this.baseRegions;
-    const device = getDeviceInfo(metrics, { fallbackToBands: fallingBack });
-    const computed = getSystemBars(
-      metrics,
-      backButton ? [backButton.frame] : []
+    const { device } = derived;
+    const backButtonFrame = backButton?.frame ?? null;
+    if (
+      !derived.systemBars ||
+      !rectsEqual(derived.systemBars.backButton, backButtonFrame)
+    ) {
+      const computed = getSystemBars(
+        metrics,
+        backButtonFrame ? [backButtonFrame] : []
+      );
+      derived.systemBars = {
+        backButton: backButtonFrame,
+        value: {
+          ...computed,
+          sharedTopBand: fallingBack ? null : computed.sharedTopBand,
+          controls: fallingBack ? null : computed.controls,
+        },
+      };
+    }
+    const systemBars = stableSystemBars(
+      previous.systemBars,
+      derived.systemBars.value
     );
-    const systemBars = stableSystemBars(previous.systemBars, {
-      ...computed,
-      sharedTopBand: fallingBack ? null : computed.sharedTopBand,
-      controls: fallingBack ? null : computed.controls,
-    });
 
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
-    const metricsChanged =
-      previous.metrics !== metrics &&
-      JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
+    const sizeChanged =
+      previous.metrics?.width !== metrics?.width ||
+      previous.metrics?.height !== metrics?.height;
     const deviceChanged = !deviceInfoEqual(previous.device, device);
     const systemBarsChanged = systemBars !== previous.systemBars;
     const fallbackChanged = previous.fallbackToBands !== fallingBack;
@@ -400,13 +454,15 @@ export class GranularSafeAreaStore {
     this.snapshot = {
       regions: regionsChanged ? regions : previous.regions,
       bands: bandsChanged ? bands : previous.bands,
-      metrics: metricsChanged ? metrics : previous.metrics,
+      metrics,
       systemBars,
       backButton: backButtonChanged ? backButton : previous.backButton,
       device: deviceChanged ? device : previous.device,
       fallbackToBands: fallingBack,
+      // Only what elements measure against: metrics that change nothing else (an inactive camera, a new OS version
+      // string) don't make every element measure again.
       version:
-        regionsChanged || bandsChanged || metricsChanged || fallbackChanged
+        regionsChanged || bandsChanged || sizeChanged || fallbackChanged
           ? previous.version + 1
           : previous.version,
     };

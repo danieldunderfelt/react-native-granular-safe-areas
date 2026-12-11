@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -43,12 +42,12 @@ import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
 import { createOwnerId } from './owners';
 import { useScrollViewAxes } from './scrollContext';
-import { shallowEqual } from './selector';
+import { shallowEqual, useStoreSelector } from './selector';
 import type {
   AccessoryChangeEvent,
   InsetsChangeEvent,
 } from './specs/GranularSafeAreaViewNativeComponent';
-import type { GranularSafeAreaStore } from './store';
+import type { GranularSafeAreaSnapshot, GranularSafeAreaStore } from './store';
 import {
   mergeDefaults,
   resolveSafeAreaProps,
@@ -471,29 +470,28 @@ export function useNativeSafeArea({
   const modes = useEdgeModes(edges);
   const avoidKey = (avoid ?? DEFAULT_AVOID).join(',');
 
-  // The regions tell even a view that avoids whole bands which bands have something in them that covers it.
-  const regions = useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().regions
-  );
-  const bands = useSyncExternalStore(store.subscribe, () =>
-    dynamic ? NO_REGIONS : store.getSnapshot().bands
-  );
-  const nativeRegions = useMemo(
-    () =>
+  // The regions tell even a view that avoids whole bands which bands have something in them that covers it. Only
+  // what the view avoids is handed over, and it re-renders only when that changes: an accessory moving doesn't
+  // re-render the views that don't avoid accessories.
+  const selectTracked = useCallback(
+    (regions: readonly SafeAreaRegion[]) =>
       trackedRegions(regions, {
         avoid: avoidKey.split(',') as SafeAreaRegionKind[],
         spacing,
       }),
-    [regions, avoidKey, spacing]
+    [avoidKey, spacing]
   );
-  const nativeBands = useMemo(
-    () =>
-      trackedRegions(bands, {
-        avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-        spacing,
-      }),
-    [bands, avoidKey, spacing]
+  const nativeRegions = useStoreSelector(
+    store,
+    pickRegions,
+    selectTracked,
+    trackedRegionsEqual
+  );
+  const nativeBands = useStoreSelector(
+    store,
+    dynamic ? pickNoRegions : pickBands,
+    selectTracked,
+    trackedRegionsEqual
   );
 
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
@@ -851,6 +849,41 @@ export function ChildInsets({
 }
 
 const NO_REGIONS: readonly SafeAreaRegion[] = [];
+
+function pickRegions(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.regions;
+}
+
+function pickBands(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.bands;
+}
+
+/** A dynamic view avoids only the regions it overlaps, so it never needs the bands. */
+function pickNoRegions() {
+  return NO_REGIONS;
+}
+
+function trackedRegionsEqual(
+  a: readonly TrackedRegion[],
+  b: readonly TrackedRegion[]
+) {
+  return (
+    a.length === b.length &&
+    a.every((region, i) => {
+      const other = b[i]!;
+      return (
+        region.x === other.x &&
+        region.y === other.y &&
+        region.width === other.width &&
+        region.height === other.height &&
+        region.edge === other.edge &&
+        region.side === other.side &&
+        region.owner === other.owner &&
+        region.band === other.band
+      );
+    })
+  );
+}
 
 /** One ref callback that fills the library's ref and the caller's. */
 function useMergedRef(

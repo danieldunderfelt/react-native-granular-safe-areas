@@ -476,6 +476,41 @@ describe('SafeAreaView', () => {
     expect(hostByTestId(tree, 'accessory').props.accessory).toBeUndefined();
   });
 
+  it('measures again when the regions change, not when only the rest of the metrics do', () => {
+    const store = new GranularSafeAreaStore(
+      () => SCREEN,
+      () => {}
+    );
+    store.publish(buildRegions(duo), duo);
+    let reads = 0;
+    rects = {};
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <GranularSafeAreaContext.Provider value={store}>
+          <SafeAreaView testID="view" edges={['right']} />
+        </GranularSafeAreaContext.Provider>,
+        {
+          createNodeMock: () => ({
+            getBoundingClientRect: () => {
+              reads++;
+              return SCREEN;
+            },
+          }),
+        }
+      );
+    });
+    mounted.push(renderer);
+    const before = reads;
+    const updated = { ...duo, systemVersion: '27.3' };
+    act(() => store.publish(buildRegions(updated), updated));
+    expect(store.getSnapshot().device.systemVersion).toBe('27.3');
+    expect(reads).toBe(before);
+    const pro = fixtures.iPhone18ProPortrait;
+    act(() => store.publish(buildRegions(pro), pro));
+    expect(reads).toBeGreaterThan(before);
+  });
+
   it('measures useSafeAreaStyle with granular dynamic like a SafeAreaView', () => {
     rects = {};
     let result!: ReturnType<typeof useSafeAreaStyle>;

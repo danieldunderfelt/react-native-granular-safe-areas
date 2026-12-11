@@ -34,7 +34,8 @@ export function getDefaultStore(): GranularSafeAreaStore {
   }
   const publish = (metrics: GranularSafeAreaMetrics) => {
     window = { x: 0, y: 0, width: metrics.width, height: metrics.height };
-    if (!nativeMissing) {
+    // Only for the warning, which only development builds show: the store works out the same for the device info.
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && !nativeMissing) {
       const fallback = detectMetricsFallback(metrics);
       if (fallback) warnGranularUnavailable(fallback.reason, fallback.message);
     }
