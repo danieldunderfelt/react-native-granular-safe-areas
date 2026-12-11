@@ -1567,7 +1567,8 @@ function onlyAxisEdges(
  *
  * In a scroll view, the regions on the edges it scrolls towards are left to the scroll view's content inset unless
  * `avoidScrollingEdges` is set or a `dynamic` view only asks for edges on that axis, and a view that isn't dynamic is
- * measured as if it covered the whole visible part of the scroll axis.
+ * measured as if it covered the whole visible part of the scroll axis. With `avoidScrollingEdges`, such a view clears
+ * the regions on both scrolling edges, as it can scroll under either.
  * GSASafeAreaView.mm does the same natively; keep the two in step.
  */
 export function safeAreaViewInsets(

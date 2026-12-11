@@ -669,6 +669,35 @@ describe('safeAreaViewInsets', () => {
       expect(edgeMask(['right'])).toBe(2);
       expect(edgeMask(['right'], true)).toBe(18);
     });
+
+    it('clears both scrolling edges for a static view, which can scroll under either', () => {
+      const iPhone = fixtures.iPhone18ProPortrait;
+      const row = { x: 0, y: 300, width: 402, height: 60 };
+      const options = {
+        regions: buildRegions(iPhone),
+        bands: buildRegions(iPhone, { granular: false }),
+        bounds: iPhone,
+        scroll: vertical,
+        avoidScrollingEdges: true,
+      };
+      expect(safeAreaViewInsets(row, options)).toEqual({
+        top: 62,
+        right: 0,
+        bottom: 34,
+        left: 0,
+      });
+      // Only the edges asked for.
+      expect(
+        safeAreaViewInsets(row, { ...options, edges: ['bottom'] })
+      ).toEqual({ top: 0, right: 0, bottom: 34, left: 0 });
+      // A dynamic row only clears what it passes.
+      expect(safeAreaViewInsets(row, { ...options, dynamic: true })).toEqual({
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+      });
+    });
   });
 });
 

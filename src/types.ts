@@ -221,6 +221,12 @@ export type GranularInsetsOptions = {
    * cards in a horizontal carousel that should avoid a side column. For `granular="dynamic"` views whose active `edges` all lie
    * on the scrolling axis (e.g. `edges={['right']}` in a horizontal carousel), scrolling edges are avoided
    * automatically. Defaults to `false`.
+   *
+   * A view that isn't `granular="dynamic"` doesn't move with the scroll view's content as far as its insets go, so it
+   * is measured over the whole part of the scroll view it can be seen in, and clears the regions on both scrolling
+   * edges wherever it scrolls to: each card in a carousel clears the side column, and each row in a vertical list on
+   * an iPhone gets both the top and the bottom inset. Restrict `edges` to the ones that matter, or use
+   * `granular="dynamic"` for content that should only move in while it passes a region.
    */
   avoidScrollingEdges?: boolean;
 };
