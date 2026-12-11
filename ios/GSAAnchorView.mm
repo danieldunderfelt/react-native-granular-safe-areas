@@ -30,6 +30,12 @@ static NSHashTable<GSAAnchorView *> *GSAAllAnchors(void)
 
 static NSUInteger GSANextAnchorOrder = 1;
 
+/// Where a shown button was last taken out of its host, and when. A button that appears in the same spot right after
+/// (its header remounted when the screen's content loaded, say) takes its place, so it doesn't animate in.
+static __weak UIWindow *GSARemovedButtonWindow;
+static CGRect GSARemovedButtonFrame;
+static CFTimeInterval GSARemovedButtonTime;
+
 /// Layer properties that can move, transform, clip, or hide an ancestor of the anchor.
 static NSArray<NSString *> *GSAAnchorObservedLayerKeys(BOOL scrollView)
 {
@@ -197,7 +203,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 {
   [self stopObserving];
   GSAUnregisterOwner(_ownerId, _button);
-  [_button removeFromSuperview];
+  [self removeButtonFromHost];
   _button = nil;
   [GSAAnchorView updateSharedHostVisibility];
 }
@@ -249,7 +255,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   [super didMoveToSuperview];
   if (self.superview == nil) {
     GSAUnregisterOwner(_ownerId, _button);
-    [_button removeFromSuperview];
+    [self removeButtonFromHost];
     _screenHost = nil;
     _hostedInScreen = NO;
     _placedButtonFrame = CGRectZero;
@@ -638,7 +644,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
 
   if (!_buttonShown || slotOccupied || CGRectIsEmpty(_buttonFrame)) {
     GSAUnregisterOwner(_ownerId, _button);
-    [_button removeFromSuperview];
+    [self removeButtonFromHost];
     _screenHost = nil;
     _hostedInScreen = NO;
     _placedButtonFrame = CGRectZero;
@@ -652,7 +658,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     // already in place on Frame 0 when the screen slides back in, without re-playing an appear animation.
     GSAUnregisterOwner(_ownerId, _button);
     if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost) {
-      [_button removeFromSuperview];
+      [self removeButtonFromHost];
       _screenHost = nil;
       _hostedInScreen = NO;
       _placedButtonFrame = CGRectZero;
@@ -741,7 +747,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
 
   if (host == screen) {
     if (appearing) {
-      [_button removeFromSuperview];
+      [self removeButtonFromHost];
       [host addSubview:_button];
     } else if (host.subviews.lastObject != _button) {
       // React Native added views to the screen since; the button stays on top of them.
@@ -751,7 +757,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     UIView *branch = GSADirectChildContaining(host, screen);
     if (branch != nil) {
       if (appearing) {
-        [_button removeFromSuperview];
+        [self removeButtonFromHost];
         [host insertSubview:_button aboveSubview:branch];
       } else {
         NSUInteger branchIndex = [host.subviews indexOfObjectIdenticalTo:branch];
@@ -761,7 +767,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
         }
       }
     } else if (appearing) {
-      [_button removeFromSuperview];
+      [self removeButtonFromHost];
       [host addSubview:_button];
     }
   }
@@ -771,9 +777,31 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   _placedButtonFrame = _buttonFrame;
   GSARegisterOwner(_ownerId, _button);
   [GSAAnchorView updateSharedHostVisibility];
-  if (appearing && !_button.hidden) {
+  if (appearing && !_button.hidden && ![self replacesRemovedButton]) {
     GSAAnimateGlassButtonIn(_button);
   }
+}
+
+- (void)removeButtonFromHost
+{
+  if (_button.window != nil && !_button.hidden) {
+    GSARemovedButtonWindow = _button.window;
+    GSARemovedButtonFrame = [_button convertRect:_button.bounds toView:nil];
+    GSARemovedButtonTime = CACurrentMediaTime();
+  }
+  [_button removeFromSuperview];
+}
+
+/// Whether the button shows up where a shown one was taken away a moment ago.
+- (BOOL)replacesRemovedButton
+{
+  UIWindow *window = _button.window;
+  if (window == nil || window != GSARemovedButtonWindow || CACurrentMediaTime() - GSARemovedButtonTime > 0.1) {
+    return NO;
+  }
+  const CGRect frame = [_button convertRect:_button.bounds toView:nil];
+  return fabs(CGRectGetMidX(frame) - CGRectGetMidX(GSARemovedButtonFrame)) < 1 &&
+      fabs(CGRectGetMidY(frame) - CGRectGetMidY(GSARemovedButtonFrame)) < 1;
 }
 
 - (void)placeAfterTransition:(id<UIViewControllerTransitionCoordinator>)transition
