@@ -511,6 +511,36 @@ describe('SafeAreaView', () => {
     expect(reads).toBeGreaterThan(before);
   });
 
+  it('passes its host view to every kind of ref, and calls a ref callback cleanup instead of the ref with null', () => {
+    const events: string[] = [];
+    const withCleanup = (node: unknown) => {
+      events.push(node ? 'attach' : 'null');
+      return () => {
+        events.push('cleanup');
+      };
+    };
+    const plain = jest.fn();
+    const object: { current: unknown } = { current: null };
+    const tree = render(
+      <>
+        <SafeAreaView testID="cleanup" ref={withCleanup} />
+        <SafeAreaView testID="plain" ref={plain} />
+        <SafeAreaView testID="object" ref={object as never} />
+      </>
+    );
+    expect(events).toEqual(['attach']);
+    expect(plain).toHaveBeenCalledWith(
+      expect.objectContaining({ getBoundingClientRect: expect.any(Function) })
+    );
+    expect(object.current).toEqual(
+      expect.objectContaining({ getBoundingClientRect: expect.any(Function) })
+    );
+    act(() => tree.unmount());
+    expect(events).toEqual(['attach', 'cleanup']);
+    expect(plain).toHaveBeenLastCalledWith(null);
+    expect(object.current).toBeNull();
+  });
+
   it('measures useSafeAreaStyle with granular dynamic like a SafeAreaView', () => {
     rects = {};
     let result!: ReturnType<typeof useSafeAreaStyle>;

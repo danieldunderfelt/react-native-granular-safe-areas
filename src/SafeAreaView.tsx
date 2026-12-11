@@ -887,7 +887,11 @@ function trackedRegionsEqual(
   );
 }
 
-/** One ref callback that fills the library's ref and the caller's. */
+/**
+ * One ref callback that fills the library's ref and the caller's. It returns a cleanup, so React calls that instead of
+ * calling it with `null`, and a callback ref of the caller's that returns a cleanup of its own (React 19) gets that
+ * cleanup called, not itself with `null`.
+ */
 function useMergedRef(
   own: { current: HostInstance | null },
   forwarded: Ref<HostInstance> | undefined
@@ -895,8 +899,19 @@ function useMergedRef(
   return useCallback(
     (node: HostInstance | null) => {
       own.current = node;
-      if (typeof forwarded === 'function') forwarded(node);
-      else if (forwarded) forwarded.current = node;
+      let cleanup: (() => void) | undefined;
+      if (typeof forwarded === 'function') {
+        const result = forwarded(node);
+        if (typeof result === 'function') cleanup = result;
+      } else if (forwarded) {
+        forwarded.current = node;
+      }
+      return () => {
+        own.current = null;
+        if (cleanup) cleanup();
+        else if (typeof forwarded === 'function') forwarded(null);
+        else if (forwarded) forwarded.current = null;
+      };
     },
     [own, forwarded]
   );
