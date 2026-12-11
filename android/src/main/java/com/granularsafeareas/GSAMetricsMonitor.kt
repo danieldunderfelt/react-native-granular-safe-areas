@@ -102,6 +102,10 @@ internal object GSAWindowObserver {
   val latest: String?
     get() = monitor?.latest
 
+  /** The view the window's metrics are reported in, while it's followed: views outside any scope measure in it. */
+  val view: View?
+    get() = decor
+
   /** Starts following `activity`'s window. Reports its current metrics to `handler` straight away. */
   fun start(activity: Activity?, handler: (String) -> Unit) {
     onChange = handler

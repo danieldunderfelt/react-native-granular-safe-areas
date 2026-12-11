@@ -16,8 +16,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * `SafeAreaView`'s native view: measures itself in its provider and works out the insets it needs there. It applies
- * `offset` itself (a translation on top of its own transform) and reports the rest for JS to apply.
+ * `SafeAreaView`'s native view: measures itself in the space its regions are in (its scope's provider, or the
+ * activity's window outside any scope) and works out the insets it needs there. It applies `offset` itself (a
+ * translation on top of its own transform) and reports the rest for JS to apply.
  *
  * It measures before every frame. A static view is measured as laid out, so where an animation (a screen transition)
  * has it for the moment doesn't count; a dynamic view where it's drawn right now, so it follows itself as it moves,
@@ -70,7 +71,8 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var accessoryShown = false
   private val reportedAccessory = RectF()
 
-  private var provider: WeakReference<GSAProviderView>? = null
+  /** The scope the regions are in, which JS took them from: the view measures itself in that space. 0 for the window. */
+  private var scopeId = 0
   private var observer: ViewTreeObserver? = null
   private var wasAttached = false
   /** Set when the view hierarchy may have changed, so which app UI is drawn on top of this view is worked out again. */
@@ -164,6 +166,10 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     accessoryShown = false
   }
 
+  internal fun setScopeId(value: Int) {
+    scopeId = value
+  }
+
   /** After a batch of props: start from what JS measured until the view has measured itself, then measure. */
   internal fun afterUpdate() {
     var x = offsetX
@@ -198,12 +204,11 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     if (wasAttached) {
       // Coming back (a Modal dismissed, a screen popped back to, a tab selected again) can change what's around the
       // provider, and the views coming back together share one re-read.
-      GSAProviderView.providerFor(this)?.scheduleRefresh()
+      GSAProviderView.forScope(scopeId)?.scheduleRefresh()
       GSAWindowObserver.scheduleRefresh()
     }
     wasAttached = true
     coversDirty = true
-    provider = null
     observer =
         viewTreeObserver.also {
           it.addOnPreDrawListener(preDraw)
@@ -213,7 +218,6 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
 
   override fun onDetachedFromWindow() {
     stopObserving()
-    provider = null
     // An accessory out of the window (in a screen navigated away from, another tab) keeps its region: it covers
     // nothing while it's out, because every view checks that it's drawn on top of it, and it's right as soon as it's
     // back.
@@ -232,13 +236,16 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
 
   // Measuring
 
-  /** The provider, while it's in a window. */
-  private fun currentProvider(): GSAProviderView? {
-    val known = provider?.get()
-    if (known != null && known.isAttachedToWindow && !coversDirty) return known
-    val found = GSAProviderView.providerFor(this)
-    provider = found?.let { WeakReference(it) }
-    return found
+  /**
+   * The space the regions are in, which JS took them from (`scopeId`): that scope's provider wherever it is, since views
+   * map across windows (a Modal's content is in a window of its own), or for 0 the activity's window, which the default
+   * store's metrics are reported in. `null` while the scope's provider isn't mounted or isn't in a window.
+   */
+  private fun space(): View? {
+    if (scopeId != 0) return GSAProviderView.forScope(scopeId)?.takeIf { it.isAttachedToWindow }
+    val window =
+        GSAWindowObserver.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView
+    return window?.takeIf { it.isAttachedToWindow } ?: rootView
   }
 
   /**
@@ -267,12 +274,13 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     }
   }
 
-  /** Measures where the view is in the provider and applies the insets it needs there. */
+  /** Measures where the view is in the space its regions are in and applies the insets it needs there. */
   private fun measure() {
     val parent = parent as? View ?: return
     if (!isAttachedToWindow) return
-    // The regions are in the provider's coordinates; without one, in the window's.
-    val space: View = currentProvider() ?: rootView
+    // While the space the regions are in can't be found, the view keeps what it has rather than measure itself
+    // somewhere its regions aren't.
+    val space = space() ?: return
     val force = coversDirty
     coversDirty = false
     updateCovers(regions, force)

@@ -83,6 +83,11 @@ class GSASafeAreaViewManager : ReactViewManager() {
     view.safeArea()?.setOwnerId(value)
   }
 
+  @ReactProp(name = "scopeId", defaultInt = 0)
+  fun setScopeId(view: ReactViewGroup, value: Int) {
+    view.safeArea()?.setScopeId(value)
+  }
+
   override fun onAfterUpdateTransaction(view: ReactViewGroup) {
     super.onAfterUpdateTransaction(view)
     view.safeArea()?.afterUpdate()

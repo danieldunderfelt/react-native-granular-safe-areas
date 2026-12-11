@@ -105,6 +105,11 @@ class GSAAnchorViewManager : ReactViewManager() {
   @ReactProp(name = "button")
   fun setButton(view: ReactViewGroup, button: ReadableMap?) {}
 
+  /** The space the button's frame is in. With no button to place, there's nothing to measure in it. */
+  @Suppress("UNUSED_PARAMETER")
+  @ReactProp(name = "scopeId", defaultInt = 0)
+  fun setScopeId(view: ReactViewGroup, value: Int) {}
+
   override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> =
       (super.getExportedCustomDirectEventTypeConstants() ?: mutableMapOf()).apply {
         putAll(GSAEvent.constants(GSAEvent.WINDOW_CHANGE, GSAEvent.BUTTON_PRESS))
