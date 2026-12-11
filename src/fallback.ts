@@ -1,11 +1,10 @@
 import {
-  EDGES,
-  overlaps,
   resolveVerticalBarEdge,
   usesVerticalBarForControls,
   verticalBarColumn,
 } from './geometry';
-import type { Edge, GranularSafeAreaMetrics, Rect } from './types';
+import { bandRect, EDGES, overlaps, ROUNDING_TOLERANCE } from './rect';
+import type { GranularSafeAreaMetrics } from './types';
 
 /** Why granular safe areas are unavailable or fell back to whole-band avoidance. */
 export type SafeAreaUnavailableReason =
@@ -32,26 +31,6 @@ export type SafeAreaFallbackInfo = {
    */
   isIssue: boolean;
 };
-
-const TOLERANCE = 0.5;
-
-function bandRect(
-  edge: Edge,
-  size: number,
-  width: number,
-  height: number
-): Rect {
-  switch (edge) {
-    case 'top':
-      return { x: 0, y: 0, width, height: size };
-    case 'bottom':
-      return { x: 0, y: height - size, width, height: size };
-    case 'left':
-      return { x: 0, y: 0, width: size, height };
-    case 'right':
-      return { x: width - size, y: 0, width: size, height };
-  }
-}
 
 export function parseOSVersion(version: unknown): [number, number] | null {
   if (typeof version !== 'string') return null;
@@ -103,7 +82,7 @@ export function detectMetricsFallback(
       const cutoutOnly =
         sources.bars[edge] <= 0 &&
         sources.caption[edge] <= 0 &&
-        sources.cutout[edge] + TOLERANCE >= size;
+        sources.cutout[edge] + ROUNDING_TOLERANCE >= size;
       if (cutoutOnly) {
         const band = bandRect(edge, size, metrics.width, metrics.height);
         const hasCamera = metrics.occlusions.some(
@@ -124,7 +103,7 @@ export function detectMetricsFallback(
       sources.captionTransparent &&
       sources.bars.top <= 0 &&
       sources.cutout.top <= 0 &&
-      sources.caption.top + TOLERANCE >= metrics.insets.top
+      sources.caption.top + ROUNDING_TOLERANCE >= metrics.insets.top
     ) {
       const band = bandRect(
         'top',

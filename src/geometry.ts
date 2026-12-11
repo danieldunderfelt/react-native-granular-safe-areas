@@ -1,4 +1,21 @@
 import { buildAndroidRegions, getAndroidSystemControls } from './android';
+import {
+  bandRect,
+  CLEARANCE_TOLERANCE,
+  contains,
+  EDGE_TOLERANCE,
+  EDGES,
+  EQUALITY_EPSILON,
+  expand,
+  intersection,
+  maxX,
+  maxY,
+  OPPOSITE,
+  overlaps,
+  rectOf,
+  ROUNDING_TOLERANCE,
+  translate,
+} from './rect';
 import type {
   Edge,
   EdgeInsets,
@@ -12,7 +29,7 @@ import type {
   SystemBarFrame,
 } from './types';
 
-export const EDGES: readonly Edge[] = ['top', 'right', 'bottom', 'left'];
+export { EDGES, overlaps };
 
 export const DEFAULT_AVOID: readonly SafeAreaRegionKind[] = [
   'inset',
@@ -29,65 +46,20 @@ export const ZERO_INSETS: EdgeInsets = Object.freeze({
   left: 0,
 });
 
-const OPPOSITE: Record<Edge, Edge> = {
-  top: 'bottom',
-  right: 'left',
-  bottom: 'top',
-  left: 'right',
-};
+/**
+ * The smallest width and height, in points, of a real status bar frame. A vertical status bar reports a placeholder
+ * instead (466 x 2 pt at the top on the closed iPhone Duo), which says nothing about where the status items are.
+ */
+const MIN_STATUS_BAR_SIZE = 10;
 
-const maxX = (r: Rect) => r.x + r.width;
-const maxY = (r: Rect) => r.y + r.height;
+/**
+ * The smallest `barRegionInsets.top`, in points, that is a status cluster above the vertical bar's items. Less is
+ * only UIKit's adaptation to the display's rounded corner (2.33 pt on the closed iPhone Duo).
+ */
+const MIN_STATUS_CLUSTER_DEPTH = 10;
 
-/** True when the two rectangles share a positive area. Touching edges don't count. */
-export function overlaps(a: Rect, b: Rect): boolean {
-  return a.x < maxX(b) && b.x < maxX(a) && a.y < maxY(b) && b.y < maxY(a);
-}
-
-function contains(outer: Rect, inner: Rect, tolerance = 0): boolean {
-  return (
-    inner.x >= outer.x - tolerance &&
-    inner.y >= outer.y - tolerance &&
-    maxX(inner) <= maxX(outer) + tolerance &&
-    maxY(inner) <= maxY(outer) + tolerance
-  );
-}
-
-function intersection(a: Rect, b: Rect): Rect | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const width = Math.min(maxX(a), maxX(b)) - x;
-  const height = Math.min(maxY(a), maxY(b)) - y;
-  return width > 0 && height > 0 ? { x, y, width, height } : null;
-}
-
-function expand(r: Rect, by: number): Rect {
-  return {
-    x: r.x - by,
-    y: r.y - by,
-    width: r.width + by * 2,
-    height: r.height + by * 2,
-  };
-}
-
-/** The full-length band a safe-area inset covers on one edge. */
-function bandRect(
-  edge: Edge,
-  size: number,
-  width: number,
-  height: number
-): Rect {
-  switch (edge) {
-    case 'top':
-      return { x: 0, y: 0, width, height: size };
-    case 'bottom':
-      return { x: 0, y: height - size, width, height: size };
-    case 'left':
-      return { x: 0, y: 0, width: size, height };
-    case 'right':
-      return { x: width - size, y: 0, width: size, height };
-  }
-}
+/** How much narrower than the provider, in points, a status bar frame can be and still span its whole width. */
+const FULL_WIDTH_TOLERANCE = 2;
 
 /**
  * The edge a region hugs: one it touches, or whose inset band it sits against (a navigation bar right below the
@@ -100,7 +72,7 @@ function attachedEdge(
   height: number,
   insets: EdgeInsets = ZERO_INSETS
 ): Edge | null {
-  const tolerance = 1;
+  const tolerance = EDGE_TOLERANCE;
   const touching: [Edge, number][] = [];
   if (frame.y <= insets.top + tolerance) touching.push(['top', frame.height]);
   if (maxX(frame) >= width - insets.right - tolerance)
@@ -142,7 +114,7 @@ export function hasEdgeDivision(
   metrics: GranularSafeAreaMetrics,
   edge: 'left' | 'right'
 ): boolean {
-  const tolerance = 1;
+  const tolerance = EDGE_TOLERANCE;
   return metrics.divisions.some((d) => {
     if (d.width <= 0 || d.height <= 0) return false;
     if (maxX(d) <= 0 || d.x >= metrics.width) return false;
@@ -153,18 +125,21 @@ export function hasEdgeDivision(
 }
 
 /**
- * Whether a fold division crosses the interior of the window rather than hugging one edge.
+ * Whether a vertical fold division (a book hinge) crosses the interior of the window rather than hugging one of its
+ * side edges. A horizontal division is never one, whatever its extent.
  *
  * On the iPhone Duo inner display full-screen (`951 × 669`), the hinge division sits in the middle (`x = 455.5`,
  * `width = 40`). In Split View (`469 × 669`), each half window touches the hinge along one side edge (`x = 455.5`,
  * `width = 13.5` on the left half; `x = 0`, `width = 13.5` on the right half).
  */
-export function hasInteriorDivision(metrics: GranularSafeAreaMetrics): boolean {
-  const tolerance = 1;
+export function hasVerticalInteriorDivision(
+  metrics: GranularSafeAreaMetrics
+): boolean {
+  const tolerance = EDGE_TOLERANCE;
   return metrics.divisions.some(
     (d) =>
       d.width > 0 &&
-      d.height > 0 &&
+      d.height > d.width &&
       d.x > tolerance &&
       maxX(d) < metrics.width - tolerance
   );
@@ -312,7 +287,7 @@ export function buildRegions(
             edge === 'top' &&
             resolvedBarEdge === null &&
             metrics.reservedRegionsSupported
-          ? refineTopBand(band, metrics)
+          ? refineTopBand(metrics)
           : null;
     if (refined) refined.bars.forEach((bar) => inColumn.add(bar));
     regions.push(
@@ -358,9 +333,10 @@ export function buildRegions(
   }
 
   // Anything inside a band (the Dynamic Island in the top inset, the Duo camera in its status cluster, a vertical bar
-  // in a whole band) is already avoided through that band.
+  // in a whole band) is already avoided through that band. Up to rounding, as `safeAreaViewInsets` decides what is
+  // inside a band: a frame that lines up with a band's edge can be a fraction of a point past it.
   const covered = (frame: Rect) =>
-    regions.some((region) => contains(region.frame, frame));
+    regions.some((region) => contains(region.frame, frame, ROUNDING_TOLERANCE));
   const bounds = { x: 0, y: 0, width, height };
 
   for (const occlusion of metrics.occlusions) {
@@ -480,7 +456,11 @@ function topCornerCluster(
   if (width <= 0 || height <= 0 || insets.top <= 0) return null;
   if (resolveVerticalBarEdge(metrics) !== null) return null;
   // A full-width real status bar covers the whole top edge (regular iPhones, iPads).
-  if (statusBar && statusBar.height >= 10 && statusBar.width >= width - 2) {
+  if (
+    statusBar &&
+    statusBar.height >= MIN_STATUS_BAR_SIZE &&
+    statusBar.width >= width - FULL_WIDTH_TOLERANCE
+  ) {
     return null;
   }
   const band = bandRect('top', insets.top, width, height);
@@ -489,9 +469,9 @@ function topCornerCluster(
       o.active &&
       o.width > 0 &&
       o.height > 0 &&
-      o.y <= 1 &&
-      maxY(o) >= band.height - 1 &&
-      maxY(o) <= band.height + 1 &&
+      o.y <= EDGE_TOLERANCE &&
+      maxY(o) >= band.height - EDGE_TOLERANCE &&
+      maxY(o) <= band.height + EDGE_TOLERANCE &&
       maxX(o) > 0 &&
       o.x < width
   );
@@ -499,11 +479,11 @@ function topCornerCluster(
   const block = blocks[0]!;
   let side: 'left' | 'right';
   let frame: Rect;
-  if (block.x > width / 2 && maxX(block) >= width - 1) {
+  if (block.x > width / 2 && maxX(block) >= width - EDGE_TOLERANCE) {
     const x = Math.max(0, block.x);
     side = 'right';
     frame = { x, y: 0, width: width - x, height: band.height };
-  } else if (block.x <= 1 && maxX(block) < width / 2) {
+  } else if (block.x <= EDGE_TOLERANCE && maxX(block) < width / 2) {
     const endX = Math.min(width, maxX(block));
     side = 'left';
     frame = { x: 0, y: 0, width: endX, height: band.height };
@@ -514,7 +494,7 @@ function topCornerCluster(
   const hasOtherTopOcclusion = metrics.occlusions.some((o) => {
     if (!o.active) return false;
     const clipped = intersection(o, band);
-    return clipped !== null && !contains(frame, clipped, 1);
+    return clipped !== null && !contains(frame, clipped, EDGE_TOLERANCE);
   });
   if (hasOtherTopOcclusion) return null;
   return { side, frame };
@@ -526,7 +506,6 @@ function topCornerCluster(
  * short granular headers level with the band move horizontally past the cluster via `cornerExit`.
  */
 function refineTopBand(
-  _band: Rect,
   metrics: GranularSafeAreaMetrics
 ): { regions: SafeAreaRegion[]; bars: Rect[] } | null {
   const cluster = topCornerCluster(metrics);
@@ -589,8 +568,8 @@ export function getSharedTopBand(
       (o) =>
         o.active &&
         o.height > 0 &&
-        o.height < cluster.frame.height - 1 &&
-        contains(cluster.frame, o, 1)
+        o.height < cluster.frame.height - EDGE_TOLERANCE &&
+        contains(cluster.frame, o, EDGE_TOLERANCE)
     );
     if (camera) {
       center = camera.y + camera.height / 2;
@@ -660,7 +639,7 @@ export function getSafeAreaFold(
     (chosen.active || metrics.hingeStatus === 'partially-open');
   const orientation: 'vertical' | 'horizontal' =
     frame.width > frame.height ? 'horizontal' : 'vertical';
-  const tolerance = 1;
+  const tolerance = EDGE_TOLERANCE;
   let placement: 'interior' | Edge = 'interior';
   if (orientation === 'vertical') {
     if (frame.x <= tolerance && maxX(frame) < metrics.width - tolerance) {
@@ -718,8 +697,8 @@ function statusCluster(
   // A vertical status bar reports a placeholder frame (466 x 2 pt at the top on the Duo), which says nothing.
   const realStatusBar =
     statusBar &&
-    statusBar.width >= 10 &&
-    statusBar.height >= 10 &&
+    statusBar.width >= MIN_STATUS_BAR_SIZE &&
+    statusBar.height >= MIN_STATUS_BAR_SIZE &&
     overlaps(statusBar, band)
       ? statusBar
       : null;
@@ -753,7 +732,7 @@ function statusCluster(
     (o) => o.active && overlaps(o, band)
   );
   const isTopOcclusion = (o: Rect) =>
-    (o.y <= band.y + 1 && maxY(o) < bandBottom - 1) ||
+    (o.y <= band.y + EDGE_TOLERANCE && maxY(o) < bandBottom - EDGE_TOLERANCE) ||
     o.y + o.height / 2 <= bandMidY;
   const topOcclusions = bandOcclusions.filter(isTopOcclusion);
   const bottomOcclusions = bandOcclusions.filter((o) => !isTopOcclusion(o));
@@ -767,9 +746,9 @@ function statusCluster(
   const hasTopCluster =
     realStatusBarAtTop ||
     topOcclusions.length > 0 ||
-    (barTop !== null && barTop >= 10);
+    (barTop !== null && barTop >= MIN_STATUS_CLUSTER_DEPTH);
   const hasBottomExtra =
-    barBottomInset !== null && barBottomInset > insets.bottom + 1;
+    barBottomInset !== null && barBottomInset > insets.bottom + EDGE_TOLERANCE;
   const hasBottomCluster =
     !hasTopCluster && (bottomOcclusions.length > 0 || hasBottomExtra);
 
@@ -812,7 +791,9 @@ function statusCluster(
   if (realStatusBarAtTop) statusBottoms.push(maxY(realStatusBar));
   if (
     barTop !== null &&
-    (barTop >= 10 || topOcclusions.length > 0 || realStatusBarAtTop)
+    (barTop >= MIN_STATUS_CLUSTER_DEPTH ||
+      topOcclusions.length > 0 ||
+      realStatusBarAtTop)
   ) {
     statusBottoms.push(band.y + barTop);
   }
@@ -841,7 +822,9 @@ function columnBars(
   return metrics.systemBars.filter((bar) => {
     const centerX = bar.x + bar.width / 2;
     return (
-      bar.width <= band.width + 1 && centerX >= band.x && centerX <= maxX(band)
+      bar.width <= band.width + EDGE_TOLERANCE &&
+      centerX >= band.x &&
+      centerX <= maxX(band)
     );
   });
 }
@@ -868,7 +851,7 @@ function hasHorizontalBottomBar(
     if (!frame) return false;
     const centerX = frame.x + frame.width / 2;
     const inColumn =
-      frame.width <= column.width + 1 &&
+      frame.width <= column.width + EDGE_TOLERANCE &&
       centerX >= column.x &&
       centerX <= maxX(column);
     if (inColumn) return false;
@@ -907,7 +890,7 @@ export function usesVerticalBarForControls(
   //   for bars.
   // - Full-screen inner display in landscape has a division crossing the interior of the window and keeps the column
   //   for the status cluster only.
-  return !hasInteriorDivision(metrics);
+  return !hasVerticalInteriorDivision(metrics);
 }
 
 /** The system's vertical bar: the column on one side that holds the status cluster and any bar items. */
@@ -995,7 +978,10 @@ export function getVerticalBar(
 function columnCameras(column: Rect, metrics: GranularSafeAreaMetrics): Rect[] {
   return metrics.occlusions
     .filter(
-      (o) => o.active && overlaps(o, column) && o.width < column.width - 1
+      (o) =>
+        o.active &&
+        overlaps(o, column) &&
+        o.width < column.width - EDGE_TOLERANCE
     )
     .map(rectOf)
     .sort((a, b) => a.y - b.y);
@@ -1257,14 +1243,6 @@ function ownerOf(bar: SystemBarFrame): { owner?: number } {
   return bar.owner !== undefined ? { owner: bar.owner } : {};
 }
 
-function rectOf(r: Rect): Rect {
-  return { x: r.x, y: r.y, width: r.width, height: r.height };
-}
-
-function translate(r: Rect, dx: number, dy: number): Rect {
-  return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
-}
-
 /**
  * Re-expresses metrics measured for a larger view (usually the window) for a sub-rectangle of it, such as a provider
  * that doesn't start at the window's origin. `rect` is in the larger view's coordinates.
@@ -1369,7 +1347,7 @@ export function metricsFromInsets(
 }
 
 /** Regions on the edges content scrolls towards are the scroll view's content inset's job, not the element's. */
-export function withoutScrollingEdges(
+function withoutScrollingEdges(
   regions: readonly SafeAreaRegion[],
   axis: 'vertical' | 'horizontal'
 ): SafeAreaRegion[] {
@@ -1391,7 +1369,7 @@ export function withoutScrollingEdges(
  * position along that axis isn't fixed, so it has to clear everything it can scroll under, and content measured while
  * it's out of view (further down a list) gets the inset it will need once it's on screen.
  */
-export function sweepElement(
+function sweepElement(
   rect: Rect,
   axis: 'vertical' | 'horizontal',
   area: Rect
@@ -1485,7 +1463,9 @@ export function safeAreaViewInsets(
       (band) =>
         covering(band) &&
         (band.kind !== 'inset' ||
-          inside.some((region) => contains(band.frame, region.frame, 0.5)))
+          inside.some((region) =>
+            contains(band.frame, region.frame, ROUNDING_TOLERANCE)
+          ))
     );
   }
   const active = options.edges ?? EDGES;
@@ -1583,7 +1563,7 @@ export function nearestEdge(
  * Bit in the native `edges` mask telling the view to keep regions on edges a scroll view scrolls towards, instead of
  * leaving them to the scroll view's content inset.
  */
-export const AVOID_SCROLLING_EDGES_BIT = 16;
+const AVOID_SCROLLING_EDGES_BIT = 16;
 
 /** Edges as bits, for the native side: 1 top, 2 right, 4 bottom, 8 left, plus bit 16 for `avoidScrollingEdges`. */
 export function edgeMask(
@@ -1781,7 +1761,7 @@ function clearsCornerEdge(
   padding: EdgeInsets,
   spacing: number
 ): boolean {
-  const tolerance = 0.01;
+  const tolerance = CLEARANCE_TOLERANCE;
   switch (edge) {
     case 'top':
       return (
@@ -1854,7 +1834,7 @@ export function followsOwnPadding(
     bottom: maxY(rect) - maxY(previous.rect),
     right: maxX(rect) - maxX(previous.rect),
   }[edge];
-  return Math.abs(moved - change) < 0.5;
+  return Math.abs(moved - change) < ROUNDING_TOLERANCE;
 }
 
 /** Removes an `offset`-mode translation from a measured rectangle, so applying a result never feeds back into it. */
@@ -1930,11 +1910,19 @@ export function regionsEqual(
   );
 }
 
-export function insetsEqual(a: EdgeInsets, b: EdgeInsets, epsilon = 0.25) {
+export function insetsEqual(
+  a: EdgeInsets,
+  b: EdgeInsets,
+  epsilon = EQUALITY_EPSILON
+) {
   return EDGES.every((edge) => Math.abs(a[edge] - b[edge]) < epsilon);
 }
 
-export function rectsEqual(a: Rect | null, b: Rect | null, epsilon = 0.25) {
+export function rectsEqual(
+  a: Rect | null,
+  b: Rect | null,
+  epsilon = EQUALITY_EPSILON
+) {
   if (!a || !b) return a === b;
   return (
     Math.abs(a.x - b.x) < epsilon &&
@@ -1947,7 +1935,7 @@ export function rectsEqual(a: Rect | null, b: Rect | null, epsilon = 0.25) {
 export function sharedTopBandEqual(
   a: SharedTopBand | null,
   b: SharedTopBand | null,
-  epsilon = 0.25
+  epsilon = EQUALITY_EPSILON
 ) {
   if (!a || !b) return a === b;
   return (
@@ -1961,7 +1949,7 @@ export function sharedTopBandEqual(
 export function safeAreaFoldEqual(
   a: SafeAreaFold | null,
   b: SafeAreaFold | null,
-  epsilon = 0.25
+  epsilon = EQUALITY_EPSILON
 ) {
   if (!a || !b) return a === b;
   return (
@@ -1979,7 +1967,7 @@ export function systemTabBarEqual(a: SystemTabBar, b: SystemTabBar) {
 export function bottomBarInsetEqual(
   a: number | null,
   b: number | null,
-  epsilon = 0.25
+  epsilon = EQUALITY_EPSILON
 ) {
   if (a === null || b === null) return a === b;
   return Math.abs(a - b) < epsilon;
@@ -1998,8 +1986,8 @@ export function systemControlsEqual(
     a.edge === b.edge &&
     a.itemSize === b.itemSize &&
     a.availableSlots === b.availableSlots &&
-    Math.abs(a.center - b.center) < 0.25 &&
-    Math.abs(a.start - b.start) < 0.25 &&
+    Math.abs(a.center - b.center) < EQUALITY_EPSILON &&
+    Math.abs(a.start - b.start) < EQUALITY_EPSILON &&
     a.statusEdge === b.statusEdge &&
     a.hasBars === b.hasBars &&
     rectsEqual(a.strip, b.strip) &&
@@ -2007,14 +1995,5 @@ export function systemControlsEqual(
     rectListsEqual(a.occupied, b.occupied) &&
     rectListsEqual(a.free, b.free) &&
     rectListsEqual(a.cameras, b.cameras)
-  );
-}
-
-export function systemBarsEqual(a: SystemBars, b: SystemBars) {
-  return (
-    systemTabBarEqual(a.tabBar, b.tabBar) &&
-    bottomBarInsetEqual(a.bottomBarInset, b.bottomBarInset) &&
-    sharedTopBandEqual(a.sharedTopBand, b.sharedTopBand) &&
-    systemControlsEqual(a.controls, b.controls)
   );
 }

@@ -1,4 +1,12 @@
 import type { BuildRegionsOptions, SystemControls } from './geometry';
+import {
+  acrossBand,
+  bandRect,
+  EDGES,
+  maxX,
+  mergeAlong,
+  ROUNDING_TOLERANCE,
+} from './rect';
 import type {
   AndroidInsetSources,
   Edge,
@@ -17,70 +25,6 @@ import type {
 //
 // Bands with the status bar or the navigation bar in them stay whole: those bars span the edge.
 
-const EDGES: readonly Edge[] = ['top', 'right', 'bottom', 'left'];
-
-/** How much rounding the native side's conversions to dp leave. */
-const TOLERANCE = 0.5;
-
-const maxX = (r: Rect) => r.x + r.width;
-const maxY = (r: Rect) => r.y + r.height;
-
-function intersection(a: Rect, b: Rect): Rect | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const width = Math.min(maxX(a), maxX(b)) - x;
-  const height = Math.min(maxY(a), maxY(b)) - y;
-  return width > 0 && height > 0 ? { x, y, width, height } : null;
-}
-
-function bandRect(
-  edge: Edge,
-  size: number,
-  width: number,
-  height: number
-): Rect {
-  switch (edge) {
-    case 'top':
-      return { x: 0, y: 0, width, height: size };
-    case 'bottom':
-      return { x: 0, y: height - size, width, height: size };
-    case 'left':
-      return { x: 0, y: 0, width: size, height };
-    case 'right':
-      return { x: width - size, y: 0, width: size, height };
-  }
-}
-
-/** The part of `band` level with `frame` along its edge, across the band's whole depth. */
-function acrossBand(edge: Edge, band: Rect, frame: Rect): Rect | null {
-  const clipped = intersection(frame, band);
-  if (!clipped) return null;
-  return edge === 'top' || edge === 'bottom'
-    ? { x: clipped.x, y: band.y, width: clipped.width, height: band.height }
-    : { x: band.x, y: clipped.y, width: band.width, height: clipped.height };
-}
-
-/** Sorted along the band's edge, without overlaps. */
-function merge(edge: Edge, frames: Rect[]): Rect[] {
-  const horizontal = edge === 'top' || edge === 'bottom';
-  const start = (r: Rect) => (horizontal ? r.x : r.y);
-  const end = (r: Rect) => (horizontal ? maxX(r) : maxY(r));
-  const sorted = [...frames].sort((a, b) => start(a) - start(b));
-  const out: Rect[] = [];
-  for (const frame of sorted) {
-    const last = out[out.length - 1];
-    if (last && start(frame) <= end(last)) {
-      const to = Math.max(end(last), end(frame));
-      out[out.length - 1] = horizontal
-        ? { ...last, width: to - last.x }
-        : { ...last, height: to - last.y };
-    } else {
-      out.push(frame);
-    }
-  }
-  return out;
-}
-
 /** The camera housings in a band made only of the display cutout, and the rounded corners at its ends. */
 function cutoutBand(
   edge: Edge,
@@ -92,7 +36,7 @@ function cutoutBand(
   if (
     android.bars[edge] > 0 ||
     android.caption[edge] > 0 ||
-    android.cutout[edge] + TOLERANCE < size
+    android.cutout[edge] + ROUNDING_TOLERANCE < size
   ) {
     return null;
   }
@@ -106,7 +50,7 @@ function cutoutBand(
     const frame = acrossBand(edge, band, corner);
     return frame ? [frame] : [];
   });
-  return merge(edge, [...cameras, ...corners]).map((frame) => ({
+  return mergeAlong(edge, [...cameras, ...corners]).map((frame) => ({
     kind: 'cutout',
     edge,
     frame,
@@ -126,7 +70,7 @@ function captionBand(
     !android.captionTransparent ||
     android.bars[edge] > 0 ||
     android.cutout[edge] > 0 ||
-    android.caption[edge] + TOLERANCE < size
+    android.caption[edge] + ROUNDING_TOLERANCE < size
   ) {
     return null;
   }
@@ -136,7 +80,7 @@ function captionBand(
   });
   // A caption bar without buttons reported: the platform is too old to say where they are.
   if (buttons.length === 0) return null;
-  return merge(edge, buttons).map((frame) => ({
+  return mergeAlong(edge, buttons).map((frame) => ({
     kind: 'controls',
     edge,
     frame,
@@ -205,7 +149,7 @@ export function getAndroidSystemControls(
   if (!buttons || buttons.some((region) => region.kind !== 'controls')) {
     return null;
   }
-  const occupied = merge(edge, [
+  const occupied = mergeAlong(edge, [
     ...buttons.map((region) => region.frame),
     ...extra.flatMap((rect) => {
       const frame = acrossBand(edge, strip, rect);

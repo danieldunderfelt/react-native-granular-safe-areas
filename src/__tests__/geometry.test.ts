@@ -27,7 +27,6 @@ import {
   verticalBarBackButtonSlot,
   withoutMargins,
   bottomBarInsetEqual,
-  systemBarsEqual,
   systemControlsEqual,
   systemTabBarEqual,
 } from '../geometry';
@@ -245,6 +244,15 @@ describe('buildRegions', () => {
         frame: { x: 0, y: 840, width: 402, height: 34 },
       },
     ]);
+  });
+
+  it('treats a camera that reaches a fraction of a point past a band as inside it', () => {
+    // A frame a rounding error past the band's edge, as after metricsForSubrect with a sub-point offset.
+    const regions = buildRegions({
+      ...fixtures.iPhone18ProPortrait,
+      occlusions: [{ x: 138, y: 11, width: 126, height: 51.2, active: true }],
+    });
+    expect(regions.map((r) => r.kind)).toEqual(['inset', 'inset']);
   });
 
   it('adds an active fold, and ignores an inactive one', () => {
@@ -2443,7 +2451,6 @@ describe('getSystemBars', () => {
     const a = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
     const b = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
     expect(a).not.toBe(b);
-    expect(systemBarsEqual(a, b)).toBe(true);
     expect(systemTabBarEqual(a.tabBar, b.tabBar)).toBe(true);
     expect(systemControlsEqual(a.controls, b.controls)).toBe(true);
     expect(systemControlsEqual(a.controls, null)).toBe(false);
@@ -2452,7 +2459,7 @@ describe('getSystemBars', () => {
     expect(bottomBarInsetEqual(21, 22)).toBe(false);
     expect(bottomBarInsetEqual(null, 21)).toBe(false);
     const c = getSystemBars(fixtures.iPhoneDuoOuterLandscape);
-    expect(systemBarsEqual(a, c)).toBe(false);
+    expect(systemControlsEqual(a.controls, c.controls)).toBe(false);
     expect(
       systemTabBarEqual(a.tabBar, { edge: a.tabBar.edge, frame: null })
     ).toBe(a.tabBar.frame === null);

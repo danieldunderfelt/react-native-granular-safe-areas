@@ -2,7 +2,7 @@ import { detectMetricsFallback } from './fallback';
 import {
   getSafeAreaFold,
   hasEdgeDivision,
-  hasInteriorDivision,
+  hasVerticalInteriorDivision,
   resolveVerticalBarEdge,
   safeAreaFoldEqual,
   usesVerticalBarForControls,
@@ -122,7 +122,7 @@ export function getDeviceInfo(
   const isSplitView =
     metrics.platform === 'ios' &&
     hasFold &&
-    !hasInteriorDivision(metrics) &&
+    !hasVerticalInteriorDivision(metrics) &&
     (hasEdgeDivision(metrics, 'left') || hasEdgeDivision(metrics, 'right')) &&
     metrics.horizontalSizeClass !== 'regular';
   const idiom = metrics.idiom ?? null;
