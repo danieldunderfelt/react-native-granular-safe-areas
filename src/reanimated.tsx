@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { StyleSheet, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -26,7 +33,7 @@ import type {
 } from './specs/GranularSafeAreaViewNativeComponent';
 
 type NativeInsetsHandler = NonNullable<NativeProps['onInsetsChange']>;
-import { layoutAdjustment, ownEdges } from './style';
+import { layoutAdjustment, ownEdges, warnUnaddable } from './style';
 import type { Edge, EdgeInsets, EdgeMode } from './types';
 
 /**
@@ -75,7 +82,8 @@ export function AnimatedSafeAreaView(props: AnimatedSafeAreaViewProps) {
 
 /**
  * What the animated style needs from the view's own style: its padding on each edge and the key that sets it (`start`,
- * `end` and right-to-left included), and its transform.
+ * `end` and right-to-left included), and its transform. A padding that isn't a number (a percentage) is kept as
+ * `raw`: an inset can't be added to it.
  */
 function useOwnStyle(style: SafeAreaViewProps['style']) {
   return useMemo(() => {
@@ -83,7 +91,9 @@ function useOwnStyle(style: SafeAreaViewProps['style']) {
     const own = ownEdges(flat, 'padding');
     const side = (edge: Edge) => {
       const { value, key } = own[edge];
-      return { value: typeof value === 'number' ? value : 0, key };
+      return typeof value === 'number' || value === undefined
+        ? { value: value ?? 0, key, raw: undefined }
+        : { value: 0, key, raw: value };
     };
     return {
       padding: {
@@ -119,19 +129,25 @@ function useInsetsStyle(
       } as ViewStyle;
     }
     if (mode === 'padding' || mode === undefined) {
-      const out: Record<string, number> = {};
+      const out: Record<string, ViewStyle['padding']> = {};
       const edges = ['top', 'right', 'bottom', 'left'] as const;
       for (const edge of edges) {
         const edgeMode = modes[edge];
         if (edgeMode === 'off') continue;
-        const { value: base, key } = own.padding[edge];
+        const { value: base, key, raw } = own.padding[edge];
+        if (raw !== undefined && current[edge] <= 0) {
+          // Nothing to add, so the view's own percentage stays. With an inset, it's replaced like the non-animated
+          // view replaces it (and warns), since the two can't be added up.
+          out[key] = raw;
+          continue;
+        }
         out[key] = animate(
           edgeMode === 'maximum'
             ? Math.max(base, current[edge])
             : base + current[edge]
         );
       }
-      return out;
+      return out as ViewStyle;
     }
     return {};
   });
@@ -183,6 +199,9 @@ function NativeAnimatedSafeAreaView({
   }, [insets, initialInsets, latest]);
 
   const { report } = native;
+  // JS only needs the insets to apply margin, to hand them to the children, or for `onInsetsChange`: an offset applied
+  // on the UI thread doesn't make a trip to JS for nothing.
+  const toJS = mode !== 'offset' || onInsetsChange !== undefined;
   const handleInsetsChange = useEvent<InsetsChangeEvent>(
     (event) => {
       'worklet';
@@ -193,10 +212,14 @@ function NativeAnimatedSafeAreaView({
         left: event.left,
       };
       insets.value = next;
-      scheduleOnRN(report, next);
+      if (toJS) scheduleOnRN(report, next);
     },
-    ['onInsetsChange']
+    ['onInsetsChange'],
+    // Reanimated keeps the first handler it's given unless told to rebuild it, which would keep writing to the first
+    // `insets` shared value after it's swapped.
+    useChanged([insets, report, toJS])
   );
+  useUnaddablePaddingWarning(style, native.insets, mode, native.modes);
 
   // Margin moves the view's own box, which the native side measures, so it isn't animated: it's applied from JS.
   const animatedMode = mode === 'margin' ? 'none' : mode;
@@ -232,6 +255,30 @@ function NativeAnimatedSafeAreaView({
       </ChildInsets>
     </NativeView>
   );
+}
+
+/** Whether any of `deps` differs from what the last committed render had. */
+function useChanged(deps: readonly unknown[]): boolean {
+  const committed = useRef<readonly unknown[] | null>(null);
+  const previous = committed.current;
+  useLayoutEffect(() => {
+    committed.current = deps;
+  });
+  return (
+    previous !== null && deps.some((dep, i) => !Object.is(dep, previous[i]))
+  );
+}
+
+/** Warns, as the non-animated view does, when an inset has to replace a padding that isn't a number. */
+function useUnaddablePaddingWarning(
+  style: SafeAreaViewProps['style'],
+  insets: EdgeInsets,
+  mode: AnimatedSafeAreaViewProps['mode'],
+  modes: Readonly<Record<Edge, EdgeMode>>
+) {
+  useEffect(() => {
+    if (mode === 'padding') warnUnaddable(style, insets, 'padding', modes);
+  }, [style, insets, mode, modes]);
 }
 
 /** Web (or fallback when the native view is unavailable): measured from JS and handed to Reanimated. */
@@ -282,6 +329,7 @@ function MeasuredAnimatedSafeAreaView({
     transition,
     style
   );
+  useUnaddablePaddingWarning(style, measuredInsets, mode, modes);
   const content =
     mode === 'offset' ? (
       <ChildInsets insets={ZERO_INSETS} modes={modes}>
