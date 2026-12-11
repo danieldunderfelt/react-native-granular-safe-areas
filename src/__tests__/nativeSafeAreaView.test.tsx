@@ -105,7 +105,11 @@ import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import { useSafeAreaInsetsFor, useSafeAreaRegions } from '../hooks';
 import { SafeAreaScope } from '../SafeAreaScope';
-import { SafeAreaView, useSafeAreaStyle } from '../SafeAreaView';
+import {
+  SafeAreaView,
+  useParentSafeArea,
+  useSafeAreaStyle,
+} from '../SafeAreaView';
 import { GranularSafeAreaStore } from '../store';
 import type { EdgeInsets, GranularSafeAreaMetrics, Rect } from '../types';
 
@@ -456,6 +460,39 @@ describe('SafeAreaView on iOS and Android', () => {
     expect(kinds.mock.lastCall![0]).toHaveLength(1);
     act(() => tree.update(app(false)));
     expect(kinds).toHaveBeenLastCalledWith([]);
+  });
+});
+
+describe('the insets a view hands its content on iOS and Android', () => {
+  it('leaves nothing for the content to apply when the view applied its insets itself', () => {
+    const seen = jest.fn();
+    function Content({ name }: { name: string }) {
+      seen(name, useParentSafeArea({ paddingHorizontal: 16 }));
+      return null;
+    }
+    render(
+      <>
+        <SafeAreaView edges={['right']}>
+          <Content name="padding" />
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="margin">
+          {({ style }) => {
+            seen('margin child', style());
+            return <Content name="margin" />;
+          }}
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="none">
+          <Content name="none" />
+        </SafeAreaView>
+      </>
+    );
+    const last = (name: string) =>
+      seen.mock.calls.filter((call) => call[0] === name).at(-1)![1];
+    const insets = { top: 0, right: 84, bottom: 0, left: 0 };
+    expect(last('padding')).toEqual({ insets, style: null });
+    expect(last('margin')).toEqual({ insets, style: null });
+    expect(last('margin child')).toBeNull();
+    expect(last('none')).toEqual({ insets, style: { paddingRight: 100 } });
   });
 });
 

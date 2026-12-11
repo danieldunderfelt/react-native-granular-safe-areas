@@ -330,9 +330,15 @@ function MeasuredAnimatedSafeAreaView({
     style
   );
   useUnaddablePaddingWarning(style, measuredInsets, mode, modes);
+  // The view inside applies margin itself, and leaves the rest to this one: in offset mode, the view moves as a whole;
+  // in padding mode, Reanimated applies them, which leaves nothing for the content to apply.
   const content =
     mode === 'offset' ? (
       <ChildInsets insets={ZERO_INSETS} modes={modes}>
+        {children}
+      </ChildInsets>
+    ) : mode === 'padding' ? (
+      <ChildInsets insets={measuredInsets} modes={modes} applied>
         {children}
       </ChildInsets>
     ) : (

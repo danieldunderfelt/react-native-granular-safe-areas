@@ -70,12 +70,16 @@ import type {
 
 /** What a `SafeAreaView` hands a function child: its insets, and a way to combine them with a style of your own. */
 export type SafeAreaRenderContext = {
-  /** The view's insets: zero until measured, in `offset` mode, and wherever nothing needs avoiding. */
+  /**
+   * The view's insets: zero until measured, in `offset` mode, and wherever nothing needs avoiding. In `padding` and
+   * `margin` modes the view has already applied them; they're here to read, not to apply again.
+   */
   insets: EdgeInsets;
   /**
    * Combines the insets with `baseStyle`, like `useParentSafeArea(baseStyle, options).style`: the padding (or margin)
    * to put after `baseStyle`, respecting the view's edge modes, shorthands and right-to-left layouts. `null` when
-   * nothing changes.
+   * nothing changes, which includes a view in `padding` or `margin` mode: it applied them itself, so there's nothing
+   * left for its content to apply.
    */
   style: (
     baseStyle?: StyleProp<ViewStyle>,
@@ -237,11 +241,14 @@ export function useResolvedProps<P extends SafeAreaDefaultsOptions>(
 type SafeAreaViewInsetsContextValue = {
   insets: EdgeInsets;
   modes: Readonly<Record<Edge, EdgeMode>>;
+  /** Whether the view applied the insets itself, as padding or margin: then its content has nothing left to apply. */
+  applied: boolean;
 };
 
 const DEFAULT_INSETS_CONTEXT: SafeAreaViewInsetsContextValue = Object.freeze({
   insets: ZERO_INSETS,
   modes: edgeModes(undefined),
+  applied: false,
 });
 
 const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
@@ -267,9 +274,15 @@ export type ParentSafeAreaStyleOptions = {
 };
 
 export type ParentSafeArea = {
-  /** The enclosing `SafeAreaView`'s insets. Zero outside one, and for one in `offset` mode, which moves as a whole. */
+  /**
+   * The enclosing `SafeAreaView`'s insets. Zero outside one, and for one in `offset` mode, which moves as a whole. One
+   * in `padding` or `margin` mode has already applied them: they're here to read, not to apply again.
+   */
   insets: EdgeInsets;
-  /** The padding (or margin) that applies them on top of `style`. Put it after `style`. `null` when nothing changes. */
+  /**
+   * The padding (or margin) that applies them on top of `style`. Put it after `style`. `null` when nothing changes,
+   * which includes inside a `SafeAreaView` in `padding` or `margin` mode, since it applied them itself.
+   */
   style: ViewStyle | null;
 };
 
@@ -292,13 +305,17 @@ export type ParentSafeArea = {
  * The view measures its own box, so its insets fit what's around the list: in a sheet only the home indicator, in a
  * tab screen the tab bar and any accessories too. The style respects the enclosing view's `spacing`, `'maximum'` /
  * `'additive'` edge modes, shorthands (`paddingHorizontal`, `paddingStart`, `paddingEnd`) and right-to-left layouts.
+ *
+ * Only a view that leaves the insets to its content (`mode="none"`) gives a style. One in `padding` or `margin` mode
+ * already applied them, so a component that pads itself with `useParentSafeArea` can sit in either without padding
+ * twice: there `style` is `null`, and `insets` says what the view applied.
  */
 export function useParentSafeArea(
   style?: StyleProp<ViewStyle>,
   options?: ParentSafeAreaStyleOptions
 ): ParentSafeArea {
-  const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  const nextStyle = parentStyle(insets, modes, style, options);
+  const { insets, modes, applied } = useContext(SafeAreaViewInsetsContext);
+  const nextStyle = applied ? null : parentStyle(insets, modes, style, options);
   const cacheRef = useRef<ParentSafeArea | null>(null);
   const cached = cacheRef.current;
   if (
@@ -868,14 +885,17 @@ export function ChildInsets({
   applied?: boolean;
   children?: SafeAreaViewProps['children'];
 }) {
-  const value = useMemo(() => ({ insets, modes }), [insets, modes]);
+  const value = useMemo(
+    () => ({ insets, modes, applied }),
+    [insets, modes, applied]
+  );
   const render = useMemo(
     (): SafeAreaRenderContext => ({
       insets,
       style: (baseStyle, options) =>
-        parentStyle(insets, modes, baseStyle, options),
+        applied ? null : parentStyle(insets, modes, baseStyle, options),
     }),
-    [insets, modes]
+    [insets, modes, applied]
   );
   const enclosing = useContext(EnclosingLayoutContext);
   const layoutInsets = applied ? insets : ZERO_INSETS;

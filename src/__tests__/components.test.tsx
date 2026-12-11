@@ -412,6 +412,39 @@ describe('SafeAreaView', () => {
     });
   });
 
+  it('leaves nothing for the content to apply when the view applied its insets itself', () => {
+    const seen = jest.fn();
+    function Content({ name }: { name: string }) {
+      seen(name, useParentSafeArea({ paddingHorizontal: 16 }));
+      return null;
+    }
+    const insets = { top: 0, right: 84, bottom: 0, left: 0 };
+    render(
+      <SafeAreaScope mock={duo}>
+        <SafeAreaView edges={['right']}>
+          {({ insets: given, style }) => {
+            seen('padding child', { insets: given, style: style() });
+            return <Content name="padding" />;
+          }}
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="margin">
+          <Content name="margin" />
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="none">
+          <Content name="none" />
+        </SafeAreaView>
+      </SafeAreaScope>
+    );
+    const last = (name: string) =>
+      seen.mock.calls.filter((call) => call[0] === name).at(-1)![1];
+    // The insets say what the view applied, and there's no style to apply them again.
+    expect(last('padding child')).toEqual({ insets, style: null });
+    expect(last('padding')).toEqual({ insets, style: null });
+    expect(last('margin')).toEqual({ insets, style: null });
+    // A view that leaves them to its content.
+    expect(last('none')).toEqual({ insets, style: { paddingRight: 100 } });
+  });
+
   it('gives no insets outside a SafeAreaView and keeps stable references across re-renders', () => {
     const seen = jest.fn();
     function Child({ tick: _tick }: { tick: number }) {
