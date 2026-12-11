@@ -49,6 +49,7 @@ import { checkDiagnostics } from '../diagnosticsCheck';
 import { resetDevWarnings } from '../fallback';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
+import { registerStore } from '../refresh';
 import { GranularSafeAreaStore } from '../store';
 import type { GranularSafeAreaMetrics } from '../types';
 
@@ -619,6 +620,41 @@ describe('useSafeAreaDiagnostics with other fallbacks around', () => {
     expect(store.getSnapshot().fallbackToBands).toBe(true);
     second.unmount();
     expect(store.getSnapshot().fallbackToBands).toBe(false);
+  });
+
+  it('falls back in every SafeAreaScope of the window, also ones that mount while it fails, but not in mocked ones', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const healthy = healthyDuoDiagnostics();
+    let current = broken;
+    serve(() => current);
+    const metrics = broken.windows[0]!.metrics;
+    const store = makeStore(metrics);
+    const scope = makeStore(metrics);
+    const mocked = makeStore(metrics);
+    mocked.setMocked(true);
+    const stops = [registerStore(scope), registerStore(mocked)];
+
+    const hook = renderHook(store, { delayMs: 50 });
+    await advance(50);
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    expect(scope.getSnapshot().fallbackToBands).toBe(true);
+    expect(mocked.getSnapshot().fallbackToBands).toBe(false);
+
+    const sheet = makeStore(metrics);
+    stops.push(registerStore(sheet));
+    expect(sheet.getSnapshot().fallbackToBands).toBe(true);
+
+    // A later check passes: every store it turned fallback on in goes back to granular regions.
+    current = healthy;
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await act(async () => {
+      await hook.current.checkNow();
+    });
+    for (const each of [store, scope, sheet]) {
+      expect(each.getSnapshot().fallbackToBands).toBe(false);
+    }
+    stops.forEach((stop) => stop());
   });
 
   it('leaves a fallback it did not turn on alone', async () => {

@@ -16,6 +16,7 @@ import {
 import { detectMetricsFallback, warnGranularUnavailable } from './fallback';
 import { useGranularSafeAreaStore } from './hooks';
 import { getDiagnosticsJSON, isNativeModuleAvailable } from './nativeBridge';
+import { observeStores } from './refresh';
 import type { GranularSafeAreaStore } from './store';
 import type { GranularSafeAreaMetrics } from './types';
 
@@ -34,8 +35,9 @@ export type UseSafeAreaDiagnosticsOptions = {
   enabled?: boolean;
   /**
    * Automatically fall back to whole-band safe-area avoidance while a check is failing, and restore granular regions
-   * if a later check passes. While falling back, checks run again whenever the metrics change, and a few more times
-   * at growing intervals. Defaults to `true`.
+   * if a later check passes. The check is of the window, so this applies to every view in it: outside any
+   * `SafeAreaScope` and in each scope (not a mocked one), including scopes that mount while it fails. While falling
+   * back, checks run again whenever the metrics change, and a few more times at growing intervals. Defaults to `true`.
    */
   fallbackToBands?: boolean;
   /**
@@ -62,8 +64,9 @@ export type UseSafeAreaDiagnosticsResult = {
   /** Most recent diagnostic report, or `null` before the first check finishes. */
   report: SafeAreaDiagnosticReport | null;
   /**
-   * `true` while views avoid whole bands: band-avoidance fallback is forced on the store (by this hook after a failed
-   * check, or otherwise), or the platform only has bands (the web, iOS before 27.1), as `report.fallbackToBands` says.
+   * `true` while views avoid whole bands: band-avoidance fallback is forced on the hook's store (the nearest
+   * `SafeAreaScope`'s, or else the window's), by this hook after a failed check or otherwise, or the platform only has
+   * bands (the web, iOS before 27.1), as `report.fallbackToBands` says.
    */
   fallbackActive: boolean;
   /** Run a diagnostic check immediately and return its report. */
@@ -228,11 +231,16 @@ export function useSafeAreaDiagnostics(
   onIssueRef.current = onIssue;
   onCheckRef.current = onCheck;
 
-  // This hook in the store's fallback claims.
+  // This hook in the stores' fallback claims.
   const [holder] = useState(() => ({}));
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const holdingRef = useRef(false);
+  /** While falling back: the stores this hook claimed, and the function that stops claiming new ones. */
+  const heldRef = useRef<{
+    stores: Set<GranularSafeAreaStore>;
+    stop: () => void;
+  } | null>(null);
   const syncRetriesRef = useRef(0);
   const failureRetriesRef = useRef(0);
   const reportedIssuesRef = useRef(new Set<string>());
@@ -241,18 +249,39 @@ export function useSafeAreaDiagnostics(
     ((trigger: Trigger) => Promise<SafeAreaDiagnosticReport>) | null
   >(null);
 
+  const release = useCallback(() => {
+    holdingRef.current = false;
+    const held = heldRef.current;
+    if (!held) return;
+    heldRef.current = null;
+    held.stop();
+    for (const claimed of held.stores) releaseFallback(claimed, holder);
+  }, [holder]);
+
   const setFallback = useCallback(
     (failing: boolean) => {
       if (failing && autoFallback) {
         if (holdingRef.current) return;
         holdingRef.current = true;
-        claimFallback(store, holder);
+        const stores = new Set<GranularSafeAreaStore>();
+        const hold = (target: GranularSafeAreaStore) => {
+          if (stores.has(target)) return;
+          stores.add(target);
+          claimFallback(target, holder);
+        };
+        hold(store);
+        // The check is of the window, so every store laid out in it falls back, not only this hook's: the default
+        // store, each SafeAreaScope, and those that mount while it fails. A mocked scope shows the metrics it was
+        // given, which the check says nothing about.
+        const stop = observeStores((other) => {
+          if (!other.isMocked) hold(other);
+        });
+        heldRef.current = { stores, stop };
       } else if (holdingRef.current) {
-        holdingRef.current = false;
-        releaseFallback(store, holder);
+        release();
       }
     },
-    [store, holder, autoFallback]
+    [store, holder, autoFallback, release]
   );
 
   const schedule = useCallback((delay: number) => {
@@ -454,12 +483,9 @@ export function useSafeAreaDiagnostics(
     return () => {
       mountedRef.current = false;
       cancelScheduled();
-      if (holdingRef.current) {
-        holdingRef.current = false;
-        releaseFallback(store, holder);
-      }
+      release();
     };
-  }, [store, holder, cancelScheduled]);
+  }, [store, cancelScheduled, release]);
 
   useEffect(() => {
     if (!enabled) {
