@@ -446,6 +446,22 @@ static BOOL GSAIsTransparentNavAppearance(UINavigationBarAppearance *_Nullable a
   return GSAIsTransparentBarColor(appearance.backgroundColor);
 }
 
+/// Whether `bar` is transparent whichever appearance it shows, which UIKit doesn't say: the scroll-edge appearance
+/// while the content beneath it is scrolled to its top edge, the standard one otherwise, and their compact versions in
+/// a compact height. The top navigation item's appearances come before the bar's (that's where react-native-screens
+/// puts them), and without a scroll-edge appearance UIKit shows the standard one with a transparent background.
+static BOOL GSAIsTransparentNavigationBar(UINavigationBar *bar)
+{
+  UINavigationItem *item = bar.topItem;
+  UINavigationBarAppearance *standard = item.standardAppearance ?: bar.standardAppearance;
+  UINavigationBarAppearance *scrollEdge = item.scrollEdgeAppearance ?: bar.scrollEdgeAppearance;
+  if (bar.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) {
+    standard = item.compactAppearance ?: bar.compactAppearance ?: standard;
+    scrollEdge = item.compactScrollEdgeAppearance ?: bar.compactScrollEdgeAppearance ?: scrollEdge;
+  }
+  return GSAIsTransparentNavAppearance(standard) && (scrollEdge == nil || GSAIsTransparentNavAppearance(scrollEdge));
+}
+
 /// Whether `bar` is a transparent `UINavigationBar` with no visible title, background, or inline controls — for
 /// example the empty native header set by `useSystemHeaderItems` on iPhone Duo so UIKit places the back button and
 /// header items in the vertical bar. Ignoring it prevents top-edge `SafeAreaView`s from adding phantom top padding.
@@ -455,12 +471,7 @@ static BOOL GSAIsEmptyTransparentNavigationBar(UIView *bar)
     return NO;
   }
   UINavigationBar *navBar = (UINavigationBar *)bar;
-  UINavigationBarAppearance *appearance = navBar.scrollEdgeAppearance ?: navBar.standardAppearance;
-  BOOL transparent = appearance != nil
-      ? GSAIsTransparentNavAppearance(appearance)
-      : (navBar.isTranslucent && [navBar backgroundImageForBarMetrics:UIBarMetricsDefault] == nil &&
-         GSAIsTransparentBarColor(navBar.barTintColor));
-  if (!transparent) {
+  if (!GSAIsTransparentNavigationBar(navBar)) {
     return NO;
   }
   UINavigationItem *item = navBar.topItem;
