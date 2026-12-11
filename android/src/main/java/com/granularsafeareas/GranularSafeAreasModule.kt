@@ -43,7 +43,7 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
   private fun readWindowMetrics(): String? {
     val activity = reactApplicationContext.currentActivity ?: return null
     val decor = activity.window?.decorView ?: return null
-    return GSAMetrics.forView(decor, activity)?.toString()
+    return GSAMetrics.forView(decor, activity, GSAMetrics.windowFrame(decor))?.toString()
   }
 
   override fun getDiagnostics(promise: Promise) {

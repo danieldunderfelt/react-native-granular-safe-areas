@@ -1,6 +1,7 @@
 package com.granularsafeareas
 
 import android.app.Activity
+import android.graphics.RectF
 import android.view.View
 import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ReactContext
@@ -14,15 +15,20 @@ import java.util.WeakHashMap
  * It checks before every frame, the way react-native-safe-area-context does: insets, the view's place in its window
  * and the window's size all show up there, whatever changed them. A cheap comparison of what the metrics depend on
  * comes first; the metrics are only built and compared when that changed.
+ *
+ * With `window`, `view` is a window's root view, and the metrics are the window's, in the coordinates JS measures
+ * views in ([GSAMetrics.windowFrame]).
  */
 internal class GSAMetricsMonitor(
     private val view: View,
     private val activity: () -> Activity?,
+    private val window: Boolean = false,
     private val onChange: (String) -> Unit,
 ) {
   private var observer: ViewTreeObserver? = null
   private var unsubscribeFolds: (() -> Unit)? = null
   private val inputs = GSAMetrics.Inputs()
+  private val frame = RectF()
   private var reported: String? = null
   private var refreshScheduled = false
   private val preDraw =
@@ -74,8 +80,9 @@ internal class GSAMetricsMonitor(
 
   private fun check(force: Boolean) {
     if (!view.isAttachedToWindow) return
-    if (!inputs.update(view) && !force) return
-    val json = GSAMetrics.forView(view, activity())?.toString() ?: return
+    if (window) GSAMetrics.windowFrame(view, frame) else GSAMetrics.frameInWindow(view, frame)
+    if (!inputs.update(view, frame) && !force) return
+    val json = GSAMetrics.forView(view, activity(), frame)?.toString() ?: return
     if (json == reported) return
     reported = json
     onChange(json)
@@ -125,7 +132,7 @@ internal class GSAWindowObserver(private val context: ReactContext, private val 
     val reference = WeakReference(activity)
     this.activity = reference
     decor = view
-    val next = GSAMetricsMonitor(view, { reference.get() }, onChange)
+    val next = GSAMetricsMonitor(view, { reference.get() }, window = true, onChange = onChange)
     monitor = next
     view.addOnAttachStateChangeListener(attachListener)
     if (view.isAttachedToWindow) next.attach()

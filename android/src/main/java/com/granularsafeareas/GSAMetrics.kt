@@ -1,6 +1,7 @@
 package com.granularsafeareas
 
 import android.app.Activity
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -11,6 +12,10 @@ import androidx.core.graphics.Insets
 import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.uimanager.PixelUtil
+import com.facebook.react.uimanager.RootViewUtil
+import java.lang.ref.WeakReference
+import kotlin.math.max
+import kotlin.math.min
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,7 +43,6 @@ internal object GSAMetrics {
     private var raw: WindowInsets? = null
     private var insets: InsetsKey? = null
     private val frame = RectF()
-    private val next = RectF()
     private var windowWidth = 0
     private var windowHeight = 0
     private var folds = 0
@@ -48,8 +52,8 @@ internal object GSAMetrics {
     private var density = 0f
     private var read = false
 
-    /** Reads them again for `view`. Returns whether any of them changed. */
-    fun update(view: View): Boolean {
+    /** Reads them again for `view`, which the metrics are reported for at `frame` in its window. Returns whether any changed. */
+    fun update(view: View, frame: RectF): Boolean {
       val root = view.rootView
       var changed = !read
       read = true
@@ -64,9 +68,8 @@ internal object GSAMetrics {
           changed = true
         }
       }
-      frameInWindow(view, next)
-      if (next != frame) {
-        frame.set(next)
+      if (frame != this.frame) {
+        this.frame.set(frame)
         changed = true
       }
       val windowWidth = root.width
@@ -146,6 +149,61 @@ internal object GSAMetrics {
     return out
   }
 
+  /**
+   * What the window's metrics are reported for, in the window `root` is the root view of: from [windowOrigin] to the
+   * window's far edges. Into `out`.
+   */
+  fun windowFrame(root: View, out: RectF = RectF()): RectF {
+    windowOrigin(root, origin)
+    out.set(origin.x, origin.y, root.width.toFloat(), root.height.toFloat())
+    return out
+  }
+
+  private val origin = PointF()
+  private var originRoot: WeakReference<View>? = null
+  private var originInsets: WindowInsets? = null
+  private var originContent: WeakReference<View>? = null
+  private var viewportX = 0f
+  private var viewportY = 0f
+  private val contentOrigin = RectF()
+
+  /**
+   * Where the coordinates of the window's metrics start, in the window `root` is the root view of, in pixels, into
+   * `out`: where those JS measures views in start, so what JS measures and the metrics agree. `getBoundingClientRect`
+   * adds React Native's viewport offset, which leaves the status bar and the cutout out while React Native's
+   * edge-to-edge flag is off (before 0.86, everything outside the window's visible display frame), and so starts
+   * where the app's content does when the window keeps the content clear of them.
+   *
+   * Never past where the app's content starts, though: all of it has to be in the metrics. An app that draws under
+   * the status bar with the flag off (a translucent status bar), or any edge-to-edge app before React Native 0.86, has
+   * content where JS's coordinates are negative, and its metrics stay in the window's coordinates there, as before.
+   * Views outside any scope measure in the same coordinates. Only used on the UI thread; allocates nothing until the
+   * window's insets change.
+   */
+  fun windowOrigin(root: View, out: PointF) {
+    val insets = root.rootWindowInsets
+    if (originRoot?.get() !== root || insets !== originInsets) {
+      originRoot = WeakReference(root)
+      originInsets = insets
+      // The root view of a window is at its origin, so its viewport offset is where JS's coordinates start, negated.
+      val offset = RootViewUtil.getViewportOffset(root)
+      viewportX = -offset.x.toFloat()
+      viewportY = -offset.y.toFloat()
+      originContent = root.findViewById<View>(android.R.id.content)?.let { WeakReference(it) }
+    }
+    var contentX = 0f
+    var contentY = 0f
+    val content = originContent?.get()
+    if (content != null && content.rootView === root) {
+      contentOrigin.setEmpty()
+      if (GSAViews.mapUp(contentOrigin, content, root, laidOut = true)) {
+        contentX = contentOrigin.left
+        contentY = contentOrigin.top
+      }
+    }
+    out.set(max(0f, min(viewportX, contentX)), max(0f, min(viewportY, contentY)))
+  }
+
   private fun appearance(view: View): Int =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         view.windowInsetsController?.systemBarsAppearance ?: 0
@@ -153,17 +211,20 @@ internal object GSAMetrics {
         0
       }
 
-  /** The metrics for `view`, or `null` while it isn't laid out in a window. */
-  fun forView(view: View, activity: Activity?): JSONObject? {
+  /**
+   * The metrics for `view`, reported for `frame` in its window (where it's laid out, or for the window, its
+   * [windowFrame]), or `null` while it isn't laid out in a window.
+   */
+  fun forView(view: View, activity: Activity?, frame: RectF = frameInWindow(view)): JSONObject? {
     if (!view.isAttachedToWindow || view.width == 0 || view.height == 0) return null
     val root = view.rootView
     val raw = root.rootWindowInsets ?: return null
     val insets = WindowInsetsCompat.toWindowInsetsCompat(raw, root)
-    val frame = frameInWindow(view)
     val windowWidth = root.width.toFloat()
     val windowHeight = root.height.toFloat()
-    val width = view.width.toFloat()
-    val height = view.height.toFloat()
+    val width = frame.width()
+    val height = frame.height()
+    if (width <= 0f || height <= 0f) return null
 
     // The part of an inset (from the window's edges) that reaches into the view.
     fun overlap(i: Insets) =
@@ -383,6 +444,7 @@ internal object GSAMetrics {
         } else {
           0
         }
+    val metricsFrame = windowFrame(decor)
     return out.put(
         "window",
         JSONObject()
@@ -395,7 +457,9 @@ internal object GSAMetrics {
             .put("folds", folds)
             .put("systemBarsAppearance", appearance)
             .put("captionTransparent", appearance and TRANSPARENT_CAPTION != 0)
-            .put("metrics", forView(decor, activity) ?: JSONObject.NULL),
+            // What the window's metrics are reported for: where JS's coordinates start, to the window's far edges.
+            .put("metricsFrame", pxRect(Rect().apply { metricsFrame.roundOut(this) }))
+            .put("metrics", forView(decor, activity, metricsFrame) ?: JSONObject.NULL),
     )
   }
 }

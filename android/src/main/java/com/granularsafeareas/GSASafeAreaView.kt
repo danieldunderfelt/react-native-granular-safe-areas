@@ -114,6 +114,8 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private val drawn = RectF()
   private val visible = RectF()
   private val shift = PointF()
+  /** Where the coordinates the regions are in start, in the space's own: the window's start where JS's do. */
+  private val origin = PointF()
   private val insets = RectF()
   private val element = RectF()
   private val need = FloatArray(4)
@@ -288,12 +290,16 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
    * The space the regions are in, which JS took them from (`scopeId`): that scope's provider wherever it is, since
    * views map across windows (a Modal's content is in a window of its own), or for 0 the activity's window, which the
    * default store's metrics are reported in. `null` while the scope's provider isn't mounted or isn't in a window.
+   * Sets [origin].
    */
   private fun space(): View? {
+    origin.set(0f, 0f)
     if (scopeId != 0) return GSAProviderView.forScope(this, scopeId)?.takeIf { it.isAttachedToWindow }
     val window =
-        GSAWindowObserver.of(this)?.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView
-    return window?.takeIf { it.isAttachedToWindow } ?: rootView
+        (GSAWindowObserver.of(this)?.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView)
+            ?.takeIf { it.isAttachedToWindow } ?: rootView
+    GSAMetrics.windowOrigin(window, origin)
+    return window
   }
 
   /**
@@ -436,7 +442,12 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       if (clipped && !clip.isEmpty) clip.offset(shift.x, shift.y)
       if (accessory) drawn.offset(shift.x, shift.y)
     }
-    visible.set(0f, 0f, space.width.toFloat(), space.height.toFloat())
+    if (origin.x != 0f || origin.y != 0f) {
+      rect.offset(-origin.x, -origin.y)
+      if (clipped && !clip.isEmpty) clip.offset(-origin.x, -origin.y)
+      if (accessory) drawn.offset(-origin.x, -origin.y)
+    }
+    visible.set(0f, 0f, space.width - origin.x, space.height - origin.y)
     if (clipped && !visible.intersect(clip)) visible.setEmpty()
 
     // A position along a scroll axis isn't fixed, so a view that doesn't follow it has to avoid whole bands, measured
