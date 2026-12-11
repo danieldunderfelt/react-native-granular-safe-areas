@@ -163,12 +163,14 @@ function fallbackOptions(fallback: object | undefined): object {
  */
 function useHasVerticalBar(): boolean {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(store.subscribe, () => {
+  const hasVerticalBar = () => {
     const { metrics, fallbackToBands } = store.getSnapshot();
     if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return false;
     const bar = getVerticalBar(metrics);
     return bar !== null && bar.acceptsControls;
-  });
+  };
+  // Also the server snapshot: without one, React throws while rendering on the server or for a static export.
+  return useSyncExternalStore(store.subscribe, hasVerticalBar, hasVerticalBar);
 }
 
 type FocusAwareNavigation = HeaderNavigation & {
@@ -269,12 +271,17 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   }, [nav, effectiveHeld]);
 
   const shown = (enabled || effectiveHeld) && hasVerticalBar;
-  const autoBudget = useSyncExternalStore(store.subscribe, () => {
+  const getAutoBudget = () => {
     if (maxVerticalItems !== 'auto') return null;
     const { metrics, fallbackToBands } = store.getSnapshot();
     if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return null;
     return verticalHeaderSlotBudget(metrics, headerBackVisible);
-  });
+  };
+  const autoBudget = useSyncExternalStore(
+    store.subscribe,
+    getAutoBudget,
+    getAutoBudget
+  );
 
   const budget =
     typeof maxVerticalItems === 'number'

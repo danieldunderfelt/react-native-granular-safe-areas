@@ -85,11 +85,22 @@ function useSystemBackButton({
     store.updateBackButton(id, { enabled, icon, accessibilityLabel });
   }, [store, id, enabled, icon, accessibilityLabel]);
 
-  const slot = useSyncExternalStore(store.subscribe, store.getBackButtonSlot);
-  const primaryButton = useSyncExternalStore(store.subscribe, () => {
+  // Each getter is the server snapshot too: without one, React throws while rendering on the server or for a static
+  // export.
+  const slot = useSyncExternalStore(
+    store.subscribe,
+    store.getBackButtonSlot,
+    store.getBackButtonSlot
+  );
+  const getPrimaryButton = () => {
     const button = store.getSnapshot().backButton;
     return button?.owner === id ? button : null;
-  });
+  };
+  const primaryButton = useSyncExternalStore(
+    store.subscribe,
+    getPrimaryButton,
+    getPrimaryButton
+  );
 
   // On native hosts (iOS), each screen's anchor draws its own glass button inside its own screen view and checks only
   // whether *this* screen's navigation bar occupies the slot. That keeps a blurred, transitioning, or modal-covered
