@@ -14,3 +14,8 @@
   boolean pagingEnabled;
   boolean scrollEnabled;
 }
+
+# React Native (0.87+) keeps a skewed view's transform in a tag; GSAViews looks the tag's id up by reflection.
+-keep class com.facebook.react.R$id {
+  int skew_animation_matrix;
+}

@@ -2,8 +2,10 @@ package com.granularsafeareas
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.graphics.Matrix
 import android.graphics.PointF
 import android.graphics.RectF
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -41,6 +43,8 @@ internal object GSAViews {
     if (!laidOut) {
       val matrix = view.matrix
       if (!matrix.isIdentity) matrix.mapRect(rect)
+      // Drawn after the view's own transform, and before its position.
+      skewOf(view)?.let { if (!it.isIdentity) it.mapRect(rect) }
     }
     rect.offset(
         view.left.toFloat() - (parent?.scrollX ?: 0),
@@ -80,6 +84,25 @@ internal object GSAViews {
     out.set(x - spaceOrigin.left - location[0], y - spaceOrigin.top - location[1])
     return true
   }
+
+  /**
+   * The id of the tag React Native (0.87+) keeps a skewed view's transform in: it applies a transform with a skew as the
+   * view's animation matrix, which `View.matrix` leaves out. 0 before 0.87. The consumer ProGuard rules keep it.
+   */
+  private val skewTag: Int by lazy {
+    try {
+      Class.forName("com.facebook.react.R\$id").getField("skew_animation_matrix").getInt(null)
+    } catch (_: Exception) {
+      0
+    }
+  }
+
+  /**
+   * The transform React Native applied to `view` as its animation matrix (a skew), if any. Read from React Native's tag:
+   * `View.getAnimationMatrix` allocates a matrix on every call.
+   */
+  private fun skewOf(view: View): Matrix? =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && skewTag != 0) view.getTag(skewTag) as? Matrix else null
 
   /** Whether `view` clips what's drawn inside it to its bounds: a scroll view, `overflow: hidden`, a clipping layout. */
   fun clips(view: View): Boolean =
