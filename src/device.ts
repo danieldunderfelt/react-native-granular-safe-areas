@@ -1,8 +1,9 @@
 import { detectMetricsFallback } from './fallback';
+import { isFoldActive } from './folds';
 import {
   getSafeAreaFold,
   hasEdgeDivision,
-  hasInteriorDivision,
+  hasVerticalInteriorDivision,
   resolveVerticalBarEdge,
   safeAreaFoldEqual,
   usesVerticalBarForControls,
@@ -111,9 +112,6 @@ export function getDeviceInfo(
   }
 
   const hasFold = metrics.divisions.length > 0;
-  const isFoldActive =
-    metrics.divisions.some((d) => d.active) ||
-    metrics.hingeStatus === 'partially-open';
   const verticalBarEdge =
     metrics.platform === 'ios' && usesVerticalBarForControls(metrics)
       ? resolveVerticalBarEdge(metrics)
@@ -122,7 +120,7 @@ export function getDeviceInfo(
   const isSplitView =
     metrics.platform === 'ios' &&
     hasFold &&
-    !hasInteriorDivision(metrics) &&
+    !hasVerticalInteriorDivision(metrics) &&
     (hasEdgeDivision(metrics, 'left') || hasEdgeDivision(metrics, 'right')) &&
     metrics.horizontalSizeClass !== 'regular';
   const idiom = metrics.idiom ?? null;
@@ -140,7 +138,7 @@ export function getDeviceInfo(
   if (metrics.hingeStatus === 'closed') {
     type = 'foldable';
     posture = 'folded';
-  } else if (metrics.hingeStatus === 'partially-open' || isFoldActive) {
+  } else if (isFoldActive(metrics)) {
     type = 'foldable';
     posture = 'half-opened';
   } else if (metrics.hingeStatus === 'fully-open' || hasFold) {

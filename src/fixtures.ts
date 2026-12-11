@@ -300,6 +300,7 @@ const pixel10Portrait: GranularSafeAreaMetrics = {
     bars: { top: 54.095, right: 0, bottom: 48, left: 0 },
     caption: ZERO,
     cutout: { top: 54.095, right: 0, bottom: 0, left: 0 },
+    waterfall: ZERO,
     captionTransparent: false,
     corners: [
       { x: 0, y: 0, width: 50.286, height: 50.286 },
@@ -330,6 +331,7 @@ const pixel10Landscape: GranularSafeAreaMetrics = {
     bars: { top: 52.19, right: 48, bottom: 0, left: 0 },
     caption: ZERO,
     cutout: { top: 0, right: 0, bottom: 0, left: 54.095 },
+    waterfall: ZERO,
     captionTransparent: false,
     corners: [
       { x: 0, y: 0, width: 50.286, height: 50.286 },
