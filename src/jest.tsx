@@ -61,7 +61,10 @@ import type {
   UseSafeAreaDiagnosticsOptions,
   UseSafeAreaDiagnosticsResult,
 } from './diagnosticsHook';
-import type { SafeAreaUnavailableReason } from './fallback';
+import {
+  detectMetricsFallback,
+  type SafeAreaUnavailableReason,
+} from './fallback';
 import { fixtures, type FixtureName } from './fixtures';
 import {
   activeEdges,
@@ -578,11 +581,23 @@ export function ScrollEdgeBleed({
   return <View {...props} />;
 }
 
+/** Whether views avoid whole bands, as the real hook's `fallbackActive` says: forced, or all the mocked OS has. */
+function avoidsBands(snapshot: {
+  fallbackToBands: boolean;
+  metrics: GranularSafeAreaMetrics | null;
+}): boolean {
+  return (
+    snapshot.fallbackToBands ||
+    (snapshot.metrics !== null &&
+      detectMetricsFallback(snapshot.metrics)?.isIssue === false)
+  );
+}
+
 export function useSafeAreaDiagnostics(
   options: UseSafeAreaDiagnosticsOptions = {}
 ): UseSafeAreaDiagnosticsResult {
   const store = useStore();
-  const { fallbackToBands } = useSnapshot();
+  const fallbackActive = avoidsBands(useSnapshot());
   const [report, setReport] = useState<SafeAreaDiagnosticReport | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -596,7 +611,7 @@ export function useSafeAreaDiagnostics(
       platform: current.device.platform,
       device: current.device,
       regions: [...current.regions],
-      fallbackToBands: current.fallbackToBands,
+      fallbackToBands: avoidsBands(current),
       checks: [],
       failedChecks: [],
       timestamp: new Date().toISOString(),
@@ -607,7 +622,7 @@ export function useSafeAreaDiagnostics(
     return Promise.resolve(next);
   }, [store]);
 
-  return { report, fallbackActive: fallbackToBands, checkNow };
+  return { report, fallbackActive, checkNow };
 }
 
 type MockBackButtonOptions = Pick<

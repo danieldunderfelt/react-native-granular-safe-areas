@@ -192,6 +192,26 @@ describe('the Jest mock', () => {
     await expect(getDiagnostics()).resolves.toBeNull();
   });
 
+  it('says views avoid whole bands where the mocked OS only has them, as the real hook does', async () => {
+    mockSafeAreaMetrics({
+      ...fixtures.iPhone18ProPortrait,
+      systemVersion: '18.5',
+      reservedRegionsSupported: false,
+    });
+    let diag!: ReturnType<typeof useSafeAreaDiagnostics>;
+    function DiagProbe() {
+      diag = useSafeAreaDiagnostics();
+      return null;
+    }
+    render(<DiagProbe />);
+    expect(diag.fallbackActive).toBe(true);
+    let result!: Awaited<ReturnType<typeof diag.checkNow>>;
+    await act(async () => {
+      result = await diag.checkNow();
+    });
+    expect(result).toMatchObject({ ok: true, fallbackToBands: true });
+  });
+
   it('shows your own back button where the system has no place for one', () => {
     const tree = render(
       <SystemBackButton onPress={() => {}}>

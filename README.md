@@ -808,7 +808,8 @@ For production monitoring and customer support debugging (e.g. Datadog or Sentry
 from `react-native-granular-safe-areas/diagnostics` and call it near the root of your app. It verifies that the native
 bridge and visible system bar controls registered properly after mount, structural layout changes, and foregrounding;
 if a device fails verification, it automatically switches to whole-band avoidance (restoring granular regions on
-recovery) and invokes `onIssue` with a compact, structured `SafeAreaDiagnosticReport`:
+recovery: while falling back, it checks again whenever the metrics change and a few more times at growing intervals)
+and invokes `onIssue` with a compact, structured `SafeAreaDiagnosticReport`:
 
 ```tsx
 import { useSafeAreaDiagnostics } from 'react-native-granular-safe-areas/diagnostics';

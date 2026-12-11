@@ -305,7 +305,12 @@ Types: `AnimatedSafeAreaViewProps`.
 Opt-in runtime check and external logging hook (e.g. for Datadog or Sentry). Verifies that the native module, metrics
 observer, and visible system bar controls registered properly after mount, structural metrics changes, and app
 foregrounding. When a check fails, it logs a warning in `__DEV__`, automatically switches the store to whole-band
-avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
+avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`. While falling back it checks again whenever
+the store's metrics change, and up to 5 more times at doubling intervals (capped at 30 s), restoring granular regions
+when a check passes. A check that fails only because the store hasn't caught up with the window yet (`metrics-sync`)
+is repeated twice, a second apart, before it falls back. Several hooks on one store don't undo each other: the store
+falls back while any of them fails, and a fallback something else forced is left alone. A callback that throws is
+logged with `console.error` and doesn't stop the check.
 
 | Option | Type | Default | |
 | --- | --- | --- | --- |
@@ -315,10 +320,12 @@ avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
 | `fallbackToBands` | `boolean` | `true` | Fall back to whole-band avoidance while failing, and restore granular regions on recovery |
 | `delayMs` | `number` | `1500` | Settle delay after mount, structural metrics changes, or foregrounding |
 | `checkOnForeground` | `boolean` | `true` | Re-check when `AppState` returns to `'active'` |
-| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature while mounted |
+| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature, until a check passes |
 | `includeDiagnostics` | `boolean` | `false` | Attach the full raw `getDiagnostics()` payload on `report.diagnostics` |
 
 Returns `{ report: SafeAreaDiagnosticReport | null; fallbackActive: boolean; checkNow: () => Promise<SafeAreaDiagnosticReport> }`.
+`fallbackActive` is `true` while views avoid whole bands: fallback is forced on the store, or the platform only has
+bands (the web, iOS before 27.1), as `report.fallbackToBands` says.
 
 ### `getDiagnostics(): Promise<Record<string, unknown> | null>`
 
@@ -328,9 +335,13 @@ UIKit/Android views, for bug reports. Resolves to `null` on platforms without a 
 ### `checkDiagnostics(diagnostics, options?): SafeAreaDiagnosticReport`
 
 Checks a diagnostics payload from `getDiagnostics()` (or a Probe dump `{ providerMetrics, regions, native }`) to verify
-that bands are refined, visible UIKit bar controls are covered, and the store matches the key window.
+that bands are refined, visible UIKit bar controls are covered, and the store matches the key window. It fails whatever
+`detectMetricsFallback` would fall back on. Where the platform only has bands (iOS before 27.1), it passes with a
+`granular-support` warning and `fallbackToBands: true`, and its summary says so instead of "verified".
 
 - `options?: CheckDiagnosticsOptions`: `{ metrics?: GranularSafeAreaMetrics | null; regions?: readonly SafeAreaRegion[] }`.
+  `metrics` is compared with the key window's. `regions` is compared with the key window's without `metrics`, and with
+  the regions `metrics` give (refined, or whole bands) with it.
 - Returns `SafeAreaDiagnosticReport`:
 
 ```ts
