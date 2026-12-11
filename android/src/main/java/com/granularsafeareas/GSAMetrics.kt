@@ -8,6 +8,7 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
 import androidx.core.graphics.Insets
+import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.uimanager.PixelUtil
 import org.json.JSONArray
@@ -28,35 +29,121 @@ internal object GSAMetrics {
   /** `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`, API 35. */
   private const val TRANSPARENT_CAPTION = 1 shl 7
 
-  /** Everything the metrics depend on, to tell cheaply whether they may have changed. */
-  data class Inputs(
-      val insets: WindowInsets?,
-      val frame: RectF,
-      val windowWidth: Int,
-      val windowHeight: Int,
-      val folds: Int,
-      val appearance: Int,
-      val rtl: Boolean,
-  )
+  /**
+   * Everything the metrics depend on, to tell cheaply whether they may have changed. [update] runs before every frame,
+   * so it allocates nothing while nothing changed.
+   */
+  class Inputs {
+    /** The window's insets as reported: the same object until they change. */
+    private var raw: WindowInsets? = null
+    private var insets: InsetsKey? = null
+    private val frame = RectF()
+    private val next = RectF()
+    private var windowWidth = 0
+    private var windowHeight = 0
+    private var folds = 0
+    private var appearance = 0
+    private var rtl = false
+    private var smallestWidth = 0
+    private var density = 0f
+    private var read = false
 
-  /** Where `view` is laid out in its window, in pixels. */
-  fun frameInWindow(view: View): RectF {
-    val frame = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
-    GSAViews.mapUp(frame, view, null, laidOut = true)
-    return frame
+    /** Reads them again for `view`. Returns whether any of them changed. */
+    fun update(view: View): Boolean {
+      val root = view.rootView
+      var changed = !read
+      read = true
+      val raw = root.rootWindowInsets
+      if (raw !== this.raw) {
+        this.raw = raw
+        // Only what the metrics use: the IME's and the gestures' insets change on every frame of a keyboard
+        // animation, and nothing here depends on them.
+        val key = raw?.let { InsetsKey.of(it, root) }
+        if (key != insets) {
+          insets = key
+          changed = true
+        }
+      }
+      frameInWindow(view, next)
+      if (next != frame) {
+        frame.set(next)
+        changed = true
+      }
+      val windowWidth = root.width
+      val windowHeight = root.height
+      val folds = GSAFolds.version
+      val appearance = appearance(view)
+      val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+      val smallestWidth = view.resources.configuration.smallestScreenWidthDp
+      val density = view.resources.displayMetrics.density
+      if (windowWidth != this.windowWidth ||
+          windowHeight != this.windowHeight ||
+          folds != this.folds ||
+          appearance != this.appearance ||
+          rtl != this.rtl ||
+          smallestWidth != this.smallestWidth ||
+          density != this.density) {
+        this.windowWidth = windowWidth
+        this.windowHeight = windowHeight
+        this.folds = folds
+        this.appearance = appearance
+        this.rtl = rtl
+        this.smallestWidth = smallestWidth
+        this.density = density
+        changed = true
+      }
+      return changed
+    }
+
+    /** Forgets them, so the next [update] reports a change. */
+    fun reset() {
+      read = false
+      raw = null
+      insets = null
+    }
   }
 
-  fun inputs(view: View): Inputs {
-    val root = view.rootView
-    return Inputs(
-        insets = root.rootWindowInsets,
-        frame = frameInWindow(view),
-        windowWidth = root.width,
-        windowHeight = root.height,
-        folds = GSAFolds.version,
-        appearance = appearance(view),
-        rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL,
-    )
+  /** What the metrics use of the window's insets. */
+  private data class InsetsKey(
+      val statusBars: Insets,
+      val navigationBars: Insets,
+      val caption: Insets,
+      val cutoutInsets: Insets,
+      val cutout: DisplayCutoutCompat?,
+      val captionButtons: List<Rect>,
+      val corners: List<RoundedCorner?>,
+  ) {
+    companion object {
+      fun of(raw: WindowInsets, root: View): InsetsKey {
+        val insets = WindowInsetsCompat.toWindowInsetsCompat(raw, root)
+        return InsetsKey(
+            statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars()),
+            navigationBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars()),
+            caption = insets.getInsets(CAPTION),
+            cutoutInsets = insets.getInsets(CUTOUT),
+            cutout = insets.displayCutout,
+            captionButtons =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                  raw.getBoundingRects(WindowInsets.Type.captionBar())
+                } else {
+                  emptyList()
+                },
+            corners =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                  CORNERS.map { raw.getRoundedCorner(it) }
+                } else {
+                  emptyList()
+                },
+        )
+      }
+    }
+  }
+
+  /** Where `view` is laid out in its window, in pixels, into `out`. */
+  fun frameInWindow(view: View, out: RectF = RectF()): RectF {
+    out.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+    GSAViews.mapUp(out, view, null, laidOut = true)
+    return out
   }
 
   private fun appearance(view: View): Int =

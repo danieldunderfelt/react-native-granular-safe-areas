@@ -20,7 +20,7 @@ internal class GSAMetricsMonitor(
 ) {
   private var observer: ViewTreeObserver? = null
   private var unsubscribeFolds: (() -> Unit)? = null
-  private var inputs: GSAMetrics.Inputs? = null
+  private val inputs = GSAMetrics.Inputs()
   private var reported: String? = null
   private var refreshScheduled = false
   private val preDraw =
@@ -46,7 +46,7 @@ internal class GSAMetricsMonitor(
     observer = null
     unsubscribeFolds?.invoke()
     unsubscribeFolds = null
-    inputs = null
+    inputs.reset()
   }
 
   /** Re-reads everything. Reports only if something changed. */
@@ -70,9 +70,7 @@ internal class GSAMetricsMonitor(
 
   private fun check(force: Boolean) {
     if (!view.isAttachedToWindow) return
-    val next = GSAMetrics.inputs(view)
-    if (!force && next == inputs) return
-    inputs = next
+    if (!inputs.update(view) && !force) return
     val json = GSAMetrics.forView(view, activity())?.toString() ?: return
     if (json == reported) return
     reported = json
