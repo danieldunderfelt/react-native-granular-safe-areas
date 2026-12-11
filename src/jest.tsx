@@ -84,6 +84,7 @@ import {
 } from './geometry';
 import type { SafeAreaInsetsForOptions } from './hooks';
 import { createBackButtonId } from './backButtonId';
+import { ChildInsets, useEdgeModes, useStableInsets } from './childInsets';
 import { MockSafeAreaContext } from './mockContext';
 import type { AnimatedSafeAreaViewProps } from './reanimated';
 import {
@@ -101,7 +102,7 @@ import type {
 } from './SafeAreaView';
 import type { SafeAreaScopeProps } from './SafeAreaScope';
 import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
-import { shallowEqual, useStoreSelector } from './selector';
+import { useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import {
@@ -151,6 +152,8 @@ export {
   type SafeAreaProviderProps,
 } from 'react-native-safe-area-context';
 export { fixtures };
+// The real one: it reads what the mock's views hand their content, as the real views do.
+export { useParentSafeArea } from './childInsets';
 // What `/testing` has, as it is: none of it touches the native side.
 export {
   computeElementInsets,
@@ -238,20 +241,6 @@ export function SafeAreaDefaults({
   );
 }
 
-type SafeAreaViewInsetsContextValue = {
-  insets: EdgeInsets;
-  modes: Readonly<Record<Edge, EdgeMode>>;
-};
-
-const DEFAULT_INSETS_CONTEXT: SafeAreaViewInsetsContextValue = Object.freeze({
-  insets: ZERO_INSETS,
-  modes: edgeModes(undefined),
-});
-
-const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
-  DEFAULT_INSETS_CONTEXT
-);
-
 function computeBandInsets(
   metrics: GranularSafeAreaMetrics | null,
   regions: readonly SafeAreaRegion[],
@@ -306,14 +295,16 @@ function useMockBandStyle({
   'edges' | 'mode' | 'avoid' | 'spacing' | 'style' | 'onInsetsChange'
 >) {
   const { metrics, regions, bands } = useSnapshot();
-  const modes = edgeModes(edges);
-  const insets = computeBandInsets(metrics, regions, bands, {
-    edges: activeEdges(modes),
-    avoid,
-    spacing,
-    mode,
-    style,
-  });
+  const modes = useEdgeModes(edges);
+  const insets = useStableInsets(
+    computeBandInsets(metrics, regions, bands, {
+      edges: activeEdges(modes),
+      avoid,
+      spacing,
+      mode,
+      style,
+    })
+  );
   const reported = useRef<EdgeInsets | null>(null);
   const onInsetsChangeRef = useRef(onInsetsChange);
   useLayoutEffect(() => {
@@ -352,24 +343,10 @@ function stripViewProps({
   return props;
 }
 
-function parentStyle(
-  insets: EdgeInsets,
-  modes: Readonly<Record<Edge, EdgeMode>>,
-  style: StyleProp<ViewStyle> | undefined,
-  options: ParentSafeAreaStyleOptions | undefined
-): ViewStyle | null {
-  const resolvedModes =
-    options?.edges !== undefined ? edgeModes(options.edges) : modes;
-  return layoutAdjustment(
-    style,
-    insets,
-    options?.mode ?? 'padding',
-    resolvedModes,
-    true
-  ).style;
-}
-
-/** As on the device, with the mocked metrics' band insets. `accessory` adds no region here. */
+/**
+ * As on the device, with the mocked metrics' band insets. `accessory` adds no region here. Its content gets the insets
+ * as the real one's does, through the same `useParentSafeArea` and function child.
+ */
 export function SafeAreaView(props: SafeAreaViewProps) {
   const resolved = resolveSafeAreaProps(
     props,
@@ -377,62 +354,18 @@ export function SafeAreaView(props: SafeAreaViewProps) {
   );
   const { mode = 'padding', style, children } = resolved;
   const { insets, modes, adjusted } = useMockBandStyle(resolved);
-  const childInsets = mode === 'offset' ? ZERO_INSETS : insets;
-  const contextValue = useMemo(
-    () => ({ insets: childInsets, modes }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      childInsets.top,
-      childInsets.right,
-      childInsets.bottom,
-      childInsets.left,
-      modes.top,
-      modes.right,
-      modes.bottom,
-      modes.left,
-    ]
-  );
   const viewProps = stripViewProps(resolved);
-  const content =
-    typeof children === 'function'
-      ? children({
-          insets: contextValue.insets,
-          style: (baseStyle, options) =>
-            parentStyle(
-              contextValue.insets,
-              contextValue.modes,
-              baseStyle,
-              options
-            ),
-        } satisfies SafeAreaRenderContext)
-      : children;
   return (
     <View {...viewProps} style={adjusted ? [style, adjusted] : style}>
-      <SafeAreaViewInsetsContext.Provider value={contextValue}>
-        {content}
-      </SafeAreaViewInsetsContext.Provider>
+      <ChildInsets
+        insets={mode === 'offset' ? ZERO_INSETS : insets}
+        modes={modes}
+        applied={mode === 'padding' || mode === 'margin'}
+      >
+        {children}
+      </ChildInsets>
     </View>
   );
-}
-
-export function useParentSafeArea(
-  style?: StyleProp<ViewStyle>,
-  options?: ParentSafeAreaStyleOptions
-): ParentSafeArea {
-  const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  const nextStyle = parentStyle(insets, modes, style, options);
-  const cacheRef = useRef<ParentSafeArea | null>(null);
-  const cached = cacheRef.current;
-  if (
-    cached &&
-    cached.insets === insets &&
-    shallowEqual(cached.style, nextStyle)
-  ) {
-    return cached;
-  }
-  const result: ParentSafeArea = { insets, style: nextStyle };
-  cacheRef.current = result;
-  return result;
 }
 
 /**

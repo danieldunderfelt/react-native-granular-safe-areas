@@ -515,6 +515,29 @@ describe('the Jest mock', () => {
       bottomOnly: { paddingBottom: 50 },
     });
 
+    // Views in padding or margin mode applied the insets themselves: their content reads them, but gets no style that
+    // would apply them again.
+    for (const mode of ['padding', 'margin'] as const) {
+      const applied = jest.fn();
+      function AppliedReader() {
+        const parent = useParentSafeArea({ paddingHorizontal: 16 });
+        applied({ insets: parent.insets, style: parent.style });
+        return null;
+      }
+      render(
+        <SafeAreaView mode={mode} edges={['right', 'bottom']}>
+          {({ insets, style }) => {
+            applied({ insets, style: style({ paddingHorizontal: 16 }) });
+            return <AppliedReader />;
+          }}
+        </SafeAreaView>
+      );
+      expect(applied.mock.calls.map(([call]) => call)).toEqual([
+        { insets: { top: 0, right: 84, bottom: 34, left: 0 }, style: null },
+        { insets: { top: 0, right: 84, bottom: 34, left: 0 }, style: null },
+      ]);
+    }
+
     // Offset views move as a whole: their children get no insets.
     const offset = jest.fn(() => null);
     render(

@@ -17,16 +17,14 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { insetsEqual, ZERO_INSETS } from './geometry';
 import { useInsetsCallback } from './insetsCallback';
 import { NativeSafeAreaView } from './nativeBridge';
+import { ChildInsets, useEdgeModes, useStableInsets } from './childInsets';
 import {
-  ChildInsets,
   SafeAreaViewImpl,
   useAccessoryOption,
-  useEdgeModes,
   useNativeSafeArea,
   offsetCorrection,
   useOwnPadding,
   useResolvedProps,
-  useStableInsets,
   type SafeAreaViewProps,
 } from './SafeAreaView';
 import type {
