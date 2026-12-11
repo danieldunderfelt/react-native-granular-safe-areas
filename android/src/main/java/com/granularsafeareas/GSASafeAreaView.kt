@@ -71,7 +71,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var accessoryShown = false
   private val reportedAccessory = RectF()
 
-  /** The scope the regions are in, which JS took them from: the view measures itself in that space. 0 for the window. */
+  /** The scope the regions are in, which JS took them from: the view measures itself in that space. 0: the window. */
   private var scopeId = 0
   private var observer: ViewTreeObserver? = null
   private var wasAttached = false
@@ -237,9 +237,9 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   // Measuring
 
   /**
-   * The space the regions are in, which JS took them from (`scopeId`): that scope's provider wherever it is, since views
-   * map across windows (a Modal's content is in a window of its own), or for 0 the activity's window, which the default
-   * store's metrics are reported in. `null` while the scope's provider isn't mounted or isn't in a window.
+   * The space the regions are in, which JS took them from (`scopeId`): that scope's provider wherever it is, since
+   * views map across windows (a Modal's content is in a window of its own), or for 0 the activity's window, which the
+   * default store's metrics are reported in. `null` while the scope's provider isn't mounted or isn't in a window.
    */
   private fun space(): View? {
     if (scopeId != 0) return GSAProviderView.forScope(scopeId)?.takeIf { it.isAttachedToWindow }
