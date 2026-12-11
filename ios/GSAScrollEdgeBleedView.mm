@@ -27,7 +27,8 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   /// The bar's side is read from the root view controller, whose traits can settle after this view's own during a
   /// fold; observing the window ensures layout re-runs even without a subsequent size change.
   __weak UIWindow *_observedWindow;
-  id<UITraitChangeRegistration> _windowTraitRegistration;
+  /// An `id<UITraitChangeRegistration>` (iOS 17+), untyped so it can be declared at the deployment target.
+  id _windowTraitRegistration;
 }
 
 + (BOOL)shouldBeRecycled
@@ -47,7 +48,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
     _props = defaultProps;
     _enabled = YES;
     _bleed = UIEdgeInsetsZero;
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
       [self registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
                          withAction:@selector(setNeedsLayout)];
@@ -124,7 +125,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   [self stopObservingWindowTraits];
   UIWindow *window = self.window;
   _observedWindow = window;
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
   if (@available(iOS 27.1, *)) {
     if (window != nil) {
       __weak __typeof(self) weakSelf = self;
@@ -143,8 +144,10 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
 
 - (void)stopObservingWindowTraits
 {
-  if (_observedWindow != nil && _windowTraitRegistration != nil) {
-    [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+  if (@available(iOS 17.0, *)) {
+    if (_observedWindow != nil && _windowTraitRegistration != nil) {
+      [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+    }
   }
   _observedWindow = nil;
   _windowTraitRegistration = nil;
@@ -208,7 +211,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
 
 - (GSABleedSide)verticalBarSide
 {
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
   if (@available(iOS 27.1, *)) {
     // UIKit leaves `verticalBarEdge` unset in a split view's inspector column even though the bar overlaps it; the
     // flush check in `verticalBarBleed` still verifies that this view sits right against the bar's inset.
