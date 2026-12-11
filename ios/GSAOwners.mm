@@ -1,14 +1,10 @@
 #import "GSAOwners.h"
 
-static NSMapTable<UIView *, NSNumber *> *GSAIdsByView(void)
-{
-  static NSMapTable<UIView *, NSNumber *> *table;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    table = [NSMapTable weakToStrongObjectsMapTable];
-  });
-  return table;
-}
+#import <objc/runtime.h>
+
+/// The key of the id a UIKit bar is given, which is kept on the bar itself, so it goes away with it. A weak-to-strong map
+/// table would keep the ids of bars that are gone until it next resizes.
+static char GSAOwnerIdKey;
 
 static NSMapTable<NSNumber *, UIView *> *GSAViewsById(void)
 {
@@ -24,12 +20,12 @@ static NSInteger GSANextOwnerId = 1;
 
 NSInteger GSAOwnerIdForView(UIView *view)
 {
-  NSNumber *existing = [GSAIdsByView() objectForKey:view];
+  NSNumber *existing = objc_getAssociatedObject(view, &GSAOwnerIdKey);
   if (existing != nil) {
     return existing.integerValue;
   }
   NSInteger ownerId = GSANextOwnerId++;
-  [GSAIdsByView() setObject:@(ownerId) forKey:view];
+  objc_setAssociatedObject(view, &GSAOwnerIdKey, @(ownerId), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [GSAViewsById() setObject:view forKey:@(ownerId)];
   return ownerId;
 }

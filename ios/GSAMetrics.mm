@@ -3,6 +3,7 @@
 #import "GSAOwners.h"
 
 #import <React/RCTViewComponentView.h>
+#import <objc/runtime.h>
 #import <sys/utsname.h>
 
 // The iPhone Duo APIs (reserved regions, verticalBarEdge, bar layout regions) ship in the iOS 27.1 SDK. Building with
@@ -49,16 +50,13 @@ static UIWindow *_Nullable GSAWindowOf(UIView *view)
   return [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
 }
 
-/// Per-window hinge state reported by `UIHingeInteraction` (iOS 27.1+). Keyed weakly by window so entries clean up
-/// automatically when a window closes.
-static NSMapTable<UIWindow *, NSDictionary *> *GSAWindowHingeStates(void)
+/// The key of the hinge state `UIHingeInteraction` (iOS 27.1+) reported for a window, which is kept on the window itself,
+/// so it goes away with it.
+static char GSAHingeStateKey;
+
+static NSDictionary *_Nullable GSAHingeState(UIWindow *window)
 {
-  static NSMapTable<UIWindow *, NSDictionary *> *states = nil;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    states = [NSMapTable weakToStrongObjectsMapTable];
-  });
-  return states;
+  return objc_getAssociatedObject(window, &GSAHingeStateKey);
 }
 
 void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSString *_Nullable hingeStatus)
@@ -66,14 +64,14 @@ void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSString *_Nullable hi
   if (window == nil) {
     return;
   }
-  NSDictionary *existing = [GSAWindowHingeStates() objectForKey:window];
+  NSDictionary *existing = GSAHingeState(window);
   BOOL stickyHasHinge = hasHinge || [existing[@"hasHinge"] boolValue];
   NSMutableDictionary *next = [NSMutableDictionary new];
   next[@"hasHinge"] = @(stickyHasHinge);
   if (hingeStatus.length > 0) {
     next[@"hingeStatus"] = [hingeStatus copy];
   }
-  [GSAWindowHingeStates() setObject:[next copy] forKey:window];
+  objc_setAssociatedObject(window, &GSAHingeStateKey, [next copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static NSString *GSADeviceModel(void)
@@ -765,7 +763,7 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   }
 #endif
 
-  NSDictionary *hingeState = [GSAWindowHingeStates() objectForKey:window];
+  NSDictionary *hingeState = GSAHingeState(window);
   if (hingeState != nil) {
     if ([hingeState[@"hasHinge"] boolValue]) {
       metrics[@"hasHinge"] = @YES;
@@ -978,7 +976,7 @@ static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
     info[@"bottomBarInset"] = GSANumber(
         [window edgeInsetsForLayoutRegion:[UIViewLayoutRegion layoutRegionForBarOnEdge:UIRectEdgeBottom extent:48]]
             .bottom);
-    NSDictionary *hingeState = [GSAWindowHingeStates() objectForKey:window];
+    NSDictionary *hingeState = GSAHingeState(window);
     if (hingeState != nil) {
       info[@"hinge"] = hingeState;
     }
