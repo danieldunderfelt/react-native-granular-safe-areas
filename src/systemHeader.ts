@@ -1,7 +1,6 @@
 import {
   useLayoutEffect,
   useRef,
-  useState,
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
@@ -14,6 +13,7 @@ import {
   type OverflowMenuOptions,
 } from './headerOverflow';
 import { useGranularSafeAreaStore } from './hooks';
+import { useHeldShown } from './useHeldShown';
 
 export {
   collapseVerticalHeaderItems,
@@ -139,21 +139,46 @@ const NATIVE_HEADER = {
   headerSearchBarOptions: undefined,
 } as const;
 
-const DEFAULT_FALLBACK = { headerShown: false };
+const DEFAULT_FALLBACK: Record<string, unknown> = { headerShown: false };
 
-/** Every key the native header sets, so switching to the fallback leaves none of them behind. */
-const NATIVE_KEYS = [
-  ...Object.keys(NATIVE_HEADER),
-  'headerBackVisible',
-  'unstable_headerRightItems',
-  'unstable_headerLeftItems',
-];
+/**
+ * What the hook has set on the screen. React Navigation lays every option given to `setOptions` over the screen's own
+ * (`screenOptions`, `<Stack.Screen options>`) key by key and keeps it, `undefined` included, so the hook only touches
+ * keys it has to and tracks which ones it set.
+ */
+type Applied = {
+  /** The native header is set. */
+  native: boolean;
+  /** The keys the hook set, so it can reset them when it stops setting them. */
+  keys: ReadonlySet<string>;
+  /** The `shapeKey` of the fallback set, while the fallback is set. */
+  fallbackKey: string | null;
+};
 
-/** The fallback, with every key the native header sets cleared, so none of them is left behind. */
-function fallbackOptions(fallback: object | undefined): object {
-  const reset: Record<string, unknown> = {};
-  for (const key of NATIVE_KEYS) reset[key] = undefined;
-  return { ...reset, ...(fallback ?? DEFAULT_FALLBACK) };
+const NOTHING_APPLIED: Applied = {
+  native: false,
+  keys: new Set(),
+  fallbackKey: null,
+};
+
+/**
+ * The fallback, with every other key the hook set before (the native header's, or an earlier fallback's) reset so
+ * none is left behind. Keys it never set are left out, so the screen's own options for them still apply. A reset key
+ * goes back to the default fallback's value (`headerShown: false`, as the hook is for screens with a header of their
+ * own) or else to `undefined`, native-stack's default: the screen's own value for it can't come back, as React
+ * Navigation keeps what `setOptions` set.
+ */
+function fallbackOptions(
+  fallback: object | undefined,
+  applied: Applied
+): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    ...(fallback ?? DEFAULT_FALLBACK),
+  };
+  for (const key of applied.keys) {
+    if (!(key in options)) options[key] = DEFAULT_FALLBACK[key];
+  }
+  return options;
 }
 
 /**
@@ -163,12 +188,14 @@ function fallbackOptions(fallback: object | undefined): object {
  */
 function useHasVerticalBar(): boolean {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(store.subscribe, () => {
+  const hasVerticalBar = () => {
     const { metrics, fallbackToBands } = store.getSnapshot();
     if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return false;
     const bar = getVerticalBar(metrics);
     return bar !== null && bar.acceptsControls;
-  });
+  };
+  // Also the server snapshot: without one, React throws while rendering on the server or for a static export.
+  return useSyncExternalStore(store.subscribe, hasVerticalBar, hasVerticalBar);
 }
 
 type FocusAwareNavigation = HeaderNavigation & {
@@ -196,6 +223,9 @@ type FocusAwareNavigation = HeaderNavigation & {
  * ```
  *
  * It sets the screen's options, so don't set the same header options elsewhere for that screen; put them in `fallback`.
+ * Where the screen has never had the system's header, it gets `fallback` as given, over its own options. Switching
+ * from the system's header to the fallback resets each option the system's header set that `fallback` leaves out to
+ * native-stack's default, and `headerShown` to `false`.
  */
 export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   navigation: Nav,
@@ -221,60 +251,29 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   // If the system header was already showing and `enabled` turns off while the route is blurred (for example,
   // `enabled: isFocused` during a push or modal open/close), keep the system header active until the route unmounts or
   // regains focus so buttons don't jump to their fallback locations while the user is still looking at the view.
-  const [heldWhileBlurred, setHeldWhileBlurred] = useState(false);
-  const [wasShown, setWasShown] = useState(false);
-  const [, setFocusTick] = useState(0);
-
-  let effectiveHeld = heldWhileBlurred;
-  if (enabled && hasVerticalBar) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldWhileBlurred(false);
-    }
-    if (!wasShown) {
-      setWasShown(true);
-    }
-  } else if (!hasVerticalBar) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldWhileBlurred(false);
-    }
-    if (wasShown) {
-      setWasShown(false);
-    }
-  } else if (!enabled) {
-    if (isFocused) {
-      if (effectiveHeld) {
-        effectiveHeld = false;
-        setHeldWhileBlurred(false);
-      }
-      if (wasShown) {
-        setWasShown(false);
-      }
-    } else if (wasShown) {
-      if (!effectiveHeld) {
-        effectiveHeld = true;
-        setHeldWhileBlurred(true);
-      }
-      setWasShown(false);
-    }
-  }
+  const { shown, held, release } = useHeldShown(
+    enabled,
+    hasVerticalBar,
+    isFocused
+  );
 
   useLayoutEffect(() => {
-    if (!effectiveHeld || typeof nav.addListener !== 'function') return;
-    const unsubscribe = nav.addListener('focus', () => {
-      setFocusTick((tick) => tick + 1);
-    });
+    if (!held || typeof nav.addListener !== 'function') return;
+    const unsubscribe = nav.addListener('focus', release);
     return typeof unsubscribe === 'function' ? unsubscribe : undefined;
-  }, [nav, effectiveHeld]);
+  }, [nav, held, release]);
 
-  const shown = (enabled || effectiveHeld) && hasVerticalBar;
-  const autoBudget = useSyncExternalStore(store.subscribe, () => {
+  const getAutoBudget = () => {
     if (maxVerticalItems !== 'auto') return null;
     const { metrics, fallbackToBands } = store.getSnapshot();
     if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return null;
     return verticalHeaderSlotBudget(metrics, headerBackVisible);
-  });
+  };
+  const autoBudget = useSyncExternalStore(
+    store.subscribe,
+    getAutoBudget,
+    getAutoBudget
+  );
 
   const budget =
     typeof maxVerticalItems === 'number'
@@ -317,8 +316,8 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   const leftKey = shapeKey(effectiveLeftItems);
   const fallbackKey = shapeKey(fallback);
 
-  // Whether the screen has the native header now, so it can be taken off when the hook goes away.
-  const nativeHeaderSet = useRef(false);
+  // What the hook has set on the screen, so it can be taken off when the hook goes away.
+  const applied = useRef(NOTHING_APPLIED);
 
   // In a layout effect, so the header is right before the screen is first drawn.
   useLayoutEffect(() => {
@@ -331,26 +330,43 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
       return () => current;
     };
     if (shown) {
-      setOptions(navigation, {
+      const options = {
         ...NATIVE_HEADER,
         headerBackVisible,
         unstable_headerRightItems: items('headerRightItems'),
         unstable_headerLeftItems: items('headerLeftItems'),
-      });
+      };
+      setOptions(navigation, options);
+      applied.current = {
+        native: true,
+        keys: new Set([...applied.current.keys, ...Object.keys(options)]),
+        fallbackKey: null,
+      };
     } else {
-      setOptions(navigation, fallbackOptions(latest.current.fallback));
+      // The items don't show in the fallback, so a change to them doesn't set it again.
+      const { native, fallbackKey: setKey } = applied.current;
+      if (!native && setKey === fallbackKey) return;
+      const { fallback: given } = latest.current;
+      setOptions(navigation, fallbackOptions(given, applied.current));
+      applied.current = {
+        native: false,
+        keys: new Set(Object.keys(given ?? DEFAULT_FALLBACK)),
+        fallbackKey,
+      };
     }
-    nativeHeaderSet.current = shown;
   }, [navigation, shown, headerBackVisible, rightKey, leftKey, fallbackKey]);
 
   // When the component unmounts while its screen stays (it's behind a feature flag, say), or the navigation object
-  // changes, the screen goes back to the fallback, so the system's controls don't outlive the hook. When the whole
-  // screen goes, React Navigation drops its options anyway.
+  // changes, the screen goes back to the fallback, so the system's controls don't outlive the hook. The hook can't
+  // tell that from its whole screen going, so it sets the fallback then too; React Navigation deletes a route's
+  // options when its screen unmounts, so that only costs the navigator a render at most.
   useLayoutEffect(
     () => () => {
-      if (!nativeHeaderSet.current) return;
-      nativeHeaderSet.current = false;
-      setOptions(navigation, fallbackOptions(latest.current.fallback));
+      const set = applied.current;
+      applied.current = NOTHING_APPLIED;
+      if (set.native) {
+        setOptions(navigation, fallbackOptions(latest.current.fallback, set));
+      }
     },
     [navigation]
   );
@@ -367,31 +383,68 @@ function setOptions(navigation: HeaderNavigation, options: object) {
 
 /**
  * What items or options show, as a string: everything but their functions (handlers), which are called through to
- * the latest ones instead. React elements count by their type and key.
+ * the latest ones instead. React elements count by their type, key and props, so an element in a custom item that
+ * gets new props (a badge's count, say) sets the header again, and an inline one whose props are the same doesn't.
  */
 export function shapeKey(value: unknown): string {
   const elements = new Map<unknown, number>();
   return (
     JSON.stringify(value ?? null, (_key, v: unknown) => {
       if (typeof v === 'function') return '[function]';
+      if (typeof v === 'bigint') return `${v}n`;
       if (isElement(v)) {
         const type = v.type as { displayName?: string; name?: string } | string;
         let id = elements.get(v.type);
         if (id === undefined) elements.set(v.type, (id = elements.size));
-        return `[element ${typeof type === 'string' ? type : (type?.displayName ?? type?.name ?? id)} ${String(v.key)}]`;
+        // Nested elements in the props (children) are described in turn by this replacer.
+        return [
+          `[element ${typeof type === 'string' ? type : (type?.displayName ?? type?.name ?? id)} ${String(v.key)}]`,
+          elementProps(v.props),
+        ];
       }
       return v;
     }) ?? ''
   );
 }
 
-function isElement(value: unknown): value is { type: unknown; key: unknown } {
+function isElement(
+  value: unknown
+): value is { type: unknown; key: unknown; props?: unknown } {
   return (
     typeof value === 'object' &&
     value !== null &&
     '$$typeof' in value &&
     'type' in value
   );
+}
+
+/**
+ * An element's props as data `shapeKey` can describe: arrays and plain objects copied, elements and primitives kept,
+ * and anything else (an instance of a class, such as an animated value or a native view) standing for itself by its
+ * class's name. Leaves out `ref`, whose `current` changes once mounted without changing what shows, and cuts cycles.
+ */
+function elementProps(props: unknown): unknown {
+  const ancestors = new Set<object>();
+  const copy = (value: unknown): unknown => {
+    if (typeof value !== 'object' || value === null || isElement(value)) {
+      return value;
+    }
+    if (ancestors.has(value)) return '[circular]';
+    if (!Array.isArray(value) && !isPlainObject(value)) {
+      return `[object ${value.constructor?.name ?? 'Object'}]`;
+    }
+    ancestors.add(value);
+    const out = Array.isArray(value)
+      ? value.map(copy)
+      : Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [key, copy(item)])
+        );
+    ancestors.delete(value);
+    return out;
+  };
+  if (!isPlainObject(props)) return copy(props);
+  const { ref: _ref, ...rest } = props;
+  return copy(rest);
 }
 
 /**

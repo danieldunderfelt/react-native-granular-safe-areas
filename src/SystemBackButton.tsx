@@ -8,9 +8,11 @@ import {
   type ReactNode,
 } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { createBackButtonId } from './backButtonId';
 import { useGranularSafeAreaStore } from './hooks';
 import { AnchorView, nativeHostsBackButton } from './nativeBridge';
 import { backButtonSystemImage, type BackButtonIcon } from './store';
+import { useHeldShown } from './useHeldShown';
 
 export type SystemBackButtonIcon = BackButtonIcon;
 
@@ -60,15 +62,14 @@ function useSystemBackButton({
   accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
 }: BackButtonOptions): BackButtonResult {
   const store = useGranularSafeAreaStore();
-  const [id] = useState(() => store.createBackButtonId());
+  // Unique across stores rather than taken from this one, as the button keeps it when its store changes.
+  const [id] = useState(createBackButtonId);
   const onPressRef = useRef(onPress);
   useLayoutEffect(() => {
     onPressRef.current = onPress;
   });
 
   const [slotOccupied, setSlotOccupied] = useState(false);
-  const [heldDisabled, setHeldDisabled] = useState(false);
-  const [wasActive, setWasActive] = useState(false);
 
   // Registered in a layout effect, so the first frame already shows the system's button instead of the app's own.
   const initial = useRef({ enabled, icon, accessibilityLabel });
@@ -85,50 +86,36 @@ function useSystemBackButton({
     store.updateBackButton(id, { enabled, icon, accessibilityLabel });
   }, [store, id, enabled, icon, accessibilityLabel]);
 
-  const slot = useSyncExternalStore(store.subscribe, store.getBackButtonSlot);
-  const primaryButton = useSyncExternalStore(store.subscribe, () => {
+  // Each getter is the server snapshot too: without one, React throws while rendering on the server or for a static
+  // export.
+  const slot = useSyncExternalStore(
+    store.subscribe,
+    store.getBackButtonSlot,
+    store.getBackButtonSlot
+  );
+  const getPrimaryButton = () => {
     const button = store.getSnapshot().backButton;
     return button?.owner === id ? button : null;
-  });
+  };
+  const primaryButton = useSyncExternalStore(
+    store.subscribe,
+    getPrimaryButton,
+    getPrimaryButton
+  );
 
   // On native hosts (iOS), each screen's anchor draws its own glass button inside its own screen view and checks only
   // whether *this* screen's navigation bar occupies the slot. That keeps a blurred, transitioning, or modal-covered
   // screen's button below the status cluster until the user no longer sees it, instead of jumping back to its normal
   // location when another route or modal mounts or brings its own header.
   const canShowNative = nativeHostsBackButton && slot !== null && !slotOccupied;
-  const wantNativeShown = enabled && canShowNative;
 
   // If `enabled` turns off while the system button is already showing (for example, `enabled={isFocused}` on route
-  // blur or modal open/close), hold `shown` true until the native anchor confirms the screen is stationary and
-  // unobstructed so the fallback button doesn't jump into view mid-transition or behind a sheet.
-  let effectiveHeld = heldDisabled;
-  if (wantNativeShown) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldDisabled(false);
-    }
-    if (!wasActive) {
-      setWasActive(true);
-    }
-  } else if (!canShowNative) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldDisabled(false);
-    }
-    if (wasActive) {
-      setWasActive(false);
-    }
-  } else if (!enabled && wasActive) {
-    if (!effectiveHeld) {
-      effectiveHeld = true;
-      setHeldDisabled(true);
-    }
-    setWasActive(false);
-  }
+  // blur or modal open/close), it stays shown until the native anchor confirms the screen is stationary and
+  // unobstructed, so the fallback button doesn't jump into view mid-transition or behind a sheet.
+  const native = useHeldShown(enabled, canShowNative, false);
+  const releaseHold = native.release;
 
-  const shown = nativeHostsBackButton
-    ? wantNativeShown || (effectiveHeld && canShowNative)
-    : primaryButton !== null;
+  const shown = nativeHostsBackButton ? native.shown : primaryButton !== null;
 
   const buttonFrame = nativeHostsBackButton
     ? slot
@@ -156,7 +143,7 @@ function useSystemBackButton({
           if (nativeHostsBackButton) {
             setSlotOccupied(occupied);
             if (canReleaseDisabled) {
-              setHeldDisabled(false);
+              releaseHold();
             }
           }
           store.updateBackButton(id, {
@@ -188,6 +175,7 @@ function useSystemBackButton({
       buttonIcon,
       buttonLabel,
       buttonOwnerId,
+      releaseHold,
     ]
   );
 
