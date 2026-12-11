@@ -918,9 +918,9 @@ export function getSystemHeaderItems<
   return null;
 }
 
-/** `SafeAreaDebugOverlay` from `/diagnostics`: draws nothing. */
-export function SafeAreaDebugOverlay() {
-  return null;
+/** `SafeAreaDebugOverlay` from `/diagnostics`: draws nothing. An element, as the real one's type promises. */
+export function SafeAreaDebugOverlay(): ReactElement {
+  return <></>;
 }
 
 export function refreshSafeAreas() {}

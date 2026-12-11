@@ -384,8 +384,8 @@ the overlays ignoring the accessory. Not exercised on a device: folds, desktop c
 (its own window), `underlying`. No system back button slot on Android. Static views measure before every frame there
 (cheap) rather than after each mounting transaction. Fixtures `pixel10Portrait` and `pixel10Landscape`, recorded.
 
-**Phase 7 status (2026-11-20): done, except publishing.** `/jest` (a mock with the main entry's every export, checked
-by the type checker), `/testing` (geometry, metrics, store), README rewritten around the API as built,
+**Phase 7 status (2026-11-20): done, except publishing.** `/jest` (a mock with every export of the main, `/reanimated`,
+`/diagnostics` and `/testing` entries, checked by the type checker in `src/__tests__/jestMockTypes.test.ts`), `/testing` (geometry, metrics, store), README rewritten around the API as built,
 [docs/api.md](docs/api.md) as the reference, and the example running without a provider. Web scroll-view detection
 reads the DOM's scroll containers. The PWA title-bar area isn't supported. Publishing is left to the maintainer.
 

@@ -377,7 +377,7 @@ without transforming it. By default there's nothing to avoid, so
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemBars`, `useSafeAreaDevice`,
   `useSafeAreaInsetsFor`, and `useSystemHeaderItems`, which leaves `navigation` alone and applies `maxVerticalItems`
   overflow collapsing). `useSafeAreaDiagnostics` is a lightweight stand-in whose `checkNow()` resolves to a passing
-  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders `null`.
+  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders nothing.
 - `SystemBackButton` renders a pressable stand-in with `testID="SystemBackButton"` where the system would show its
   button, carrying `icon` and `systemImage` (the SF Symbol the system draws), and supports both element and
   `(shown) => ReactNode` children.
