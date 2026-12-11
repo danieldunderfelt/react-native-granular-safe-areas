@@ -1,9 +1,5 @@
-import {
-  resolveVerticalBarEdge,
-  usesVerticalBarForControls,
-  verticalBarColumn,
-} from './geometry';
-import { bandRect, EDGES, overlaps, ROUNDING_TOLERANCE } from './rect';
+import { androidBandIssue } from './android';
+import { verticalBarBandIssue } from './geometry';
 import type { GranularSafeAreaMetrics } from './types';
 
 /** Why granular safe areas are unavailable or fell back to whole-band avoidance. */
@@ -66,62 +62,31 @@ export function detectMetricsFallback(
   }
 
   if (metrics.platform === 'android') {
-    const sources = metrics.android;
-    if (!sources) {
-      return {
-        reason: 'android-sources-missing',
-        message:
-          'Android inset source breakdown (bars, caption, cutout) is unavailable.',
-        isIssue: true,
-      };
-    }
-
-    for (const edge of EDGES) {
-      const size = metrics.insets[edge];
-      if (size <= 0) continue;
-      const cutoutOnly =
-        sources.bars[edge] <= 0 &&
-        sources.caption[edge] <= 0 &&
-        sources.cutout[edge] + ROUNDING_TOLERANCE >= size;
-      if (cutoutOnly) {
-        const band = bandRect(edge, size, metrics.width, metrics.height);
-        const hasCamera = metrics.occlusions.some(
-          (o) => o.active && overlaps(o, band)
-        );
-        if (!hasCamera) {
-          return {
-            reason: 'android-cutout-unrefined',
-            message: `Display cutout on the ${edge} edge reported no camera bounds.`,
-            isIssue: true,
-          };
-        }
-      }
-    }
-
-    if (
-      metrics.insets.top > 0 &&
-      sources.captionTransparent &&
-      sources.bars.top <= 0 &&
-      sources.cutout.top <= 0 &&
-      sources.caption.top + ROUNDING_TOLERANCE >= metrics.insets.top
-    ) {
-      const band = bandRect(
-        'top',
-        metrics.insets.top,
-        metrics.width,
-        metrics.height
-      );
-      const hasButtons = metrics.systemBars.some((b) => overlaps(b, band));
-      if (!hasButtons) {
+    // The same check `buildRegions` keeps a band whole on.
+    const issue = androidBandIssue(metrics);
+    switch (issue?.reason) {
+      case undefined:
+        return null;
+      case 'android-sources-missing':
         return {
-          reason: 'android-caption-unrefined',
+          reason: issue.reason,
+          message:
+            'Android inset source breakdown (bars, caption, cutout) is unavailable.',
+          isIssue: true,
+        };
+      case 'android-cutout-unrefined':
+        return {
+          reason: issue.reason,
+          message: `Display cutout on the ${issue.edge} edge reported no camera bounds.`,
+          isIssue: true,
+        };
+      case 'android-caption-unrefined':
+        return {
+          reason: issue.reason,
           message: 'Transparent caption bar reported no window button bounds.',
           isIssue: true,
         };
-      }
     }
-
-    return null;
   }
 
   // iOS
@@ -152,50 +117,24 @@ export function detectMetricsFallback(
     return null;
   }
 
-  const barEdge = resolveVerticalBarEdge(metrics);
-  if (barEdge) {
-    const size = metrics.insets[barEdge];
-    const column = verticalBarColumn(barEdge, metrics);
-    if (size > 0) {
-      const hasBarRegionTop =
-        metrics.barRegionInsets !== null && metrics.barRegionInsets.top >= 0;
-      const hasRealStatusBar =
-        metrics.statusBar !== null &&
-        metrics.statusBar.width >= 10 &&
-        metrics.statusBar.height >= 10 &&
-        overlaps(metrics.statusBar, column);
-      if (!hasBarRegionTop && !hasRealStatusBar) {
-        return {
-          reason: 'status-cluster-unknown',
-          message: `Nothing reported where the status cluster ends on the ${barEdge} vertical bar.`,
-          isIssue: true,
-        };
-      }
-    }
-    if (
-      usesVerticalBarForControls(metrics) &&
-      metrics.barContainersVisible &&
-      !metrics.barItemsKnown
-    ) {
-      const hasVerticalBar = metrics.systemBars.some((bar) => {
-        const centerX = bar.x + bar.width / 2;
-        return (
-          bar.width <= column.width + 1 &&
-          centerX >= column.x &&
-          centerX <= column.x + column.width
-        );
-      });
-      if (!hasVerticalBar) {
-        return {
-          reason: 'floating-bar-unrecognized',
-          message: `UIKit bar containers are visible on the ${barEdge} edge, but no floating bar items were recognized.`,
-          isIssue: true,
-        };
-      }
-    }
+  // The same check `buildRegions` keeps the vertical bar's band whole on.
+  const issue = verticalBarBandIssue(metrics);
+  switch (issue?.reason) {
+    case undefined:
+      return null;
+    case 'status-cluster-unknown':
+      return {
+        reason: issue.reason,
+        message: `Nothing reported where the status cluster ends on the ${issue.edge} vertical bar.`,
+        isIssue: true,
+      };
+    case 'floating-bar-unrecognized':
+      return {
+        reason: issue.reason,
+        message: `UIKit bar containers are visible on the ${issue.edge} edge, but no floating bar items were recognized.`,
+        isIssue: true,
+      };
   }
-
-  return null;
 }
 
 const warnedKeys = new Set<string>();

@@ -273,6 +273,7 @@ export function buildRegions(
     ? resolveVerticalBarEdge(metrics)
     : null;
   const barEdge = granular ? resolvedBarEdge : null;
+  const issue = verticalBarBandIssue(metrics);
 
   const regions: SafeAreaRegion[] = [];
   const inColumn = new Set<Rect>();
@@ -282,7 +283,9 @@ export function buildRegions(
     const band = bandRect(edge, size, width, height);
     const refined =
       edge === barEdge
-        ? refineBand(edge, band, metrics)
+        ? issue
+          ? null
+          : refineBand(edge, band, metrics)
         : granular &&
             edge === 'top' &&
             resolvedBarEdge === null &&
@@ -304,11 +307,7 @@ export function buildRegions(
   if (resolvedBarEdge && insets[resolvedBarEdge] <= 0) {
     const column = verticalBarColumn(resolvedBarEdge, metrics);
     const verticalBars = columnBars(column, metrics);
-    const unrecognized =
-      usesVerticalBarForControls(metrics) &&
-      metrics.barContainersVisible &&
-      !metrics.barItemsKnown &&
-      verticalBars.length === 0;
+    const unrecognized = issue?.reason === 'floating-bar-unrecognized';
     if (unrecognized || (!granular && verticalBars.length > 0)) {
       verticalBars.forEach((bar) => inColumn.add(bar));
       regions.push({ kind: 'inset', edge: resolvedBarEdge, frame: column });
@@ -386,15 +385,51 @@ export function buildRegions(
   return regions;
 }
 
+/** Why the band that holds the system's vertical bar stays whole instead of being broken down. */
+export type VerticalBarBandIssue = {
+  /** The physical edge of the vertical bar. */
+  edge: 'left' | 'right';
+  /**
+   * - `status-cluster-unknown`: nothing that knows about the status bar (its frame, or the bar layout region) says
+   *   where the status cluster ends. A camera region alone can stop above the time and signal icons.
+   * - `floating-bar-unrecognized`: UIKit containers with bars are visible, but no bar was found in the column and the
+   *   floating bar containers weren't found either, so the system put something there the native side didn't
+   *   recognize. Not when UIKit doesn't use the column for bars (the iPhone Duo open in landscape, where the tab bar is
+   *   at the bottom and the navigation bar at the top).
+   */
+  reason: 'status-cluster-unknown' | 'floating-bar-unrecognized';
+};
+
+/**
+ * Why the band on the vertical bar edge (or, without a side inset there, the column UIKit puts its bars in) can't be
+ * broken down, or `null` when it can or there's no vertical bar. `buildRegions` keeps the band whole then, and
+ * `detectMetricsFallback` reports the reason, so the two can't disagree.
+ */
+export function verticalBarBandIssue(
+  metrics: GranularSafeAreaMetrics
+): VerticalBarBandIssue | null {
+  if (!metrics.reservedRegionsSupported) return null;
+  const edge = resolveVerticalBarEdge(metrics);
+  if (!edge) return null;
+  const column = verticalBarColumn(edge, metrics);
+  if (statusCluster(edge, column, metrics) === null) {
+    return { edge, reason: 'status-cluster-unknown' };
+  }
+  if (
+    usesVerticalBarForControls(metrics) &&
+    metrics.barContainersVisible &&
+    !metrics.barItemsKnown &&
+    columnBars(column, metrics).length === 0
+  ) {
+    return { edge, reason: 'floating-bar-unrecognized' };
+  }
+  return null;
+}
+
 /**
  * Splits the vertical bar band into the status/camera cluster (at the top or, in closed landscape-right on the Duo,
- * at the bottom) and the system bars in the column. Returns `null`, which keeps the band whole, unless the metrics
- * account for everything in the band:
- *
- * - The cluster must come from a source that knows about the status bar: its frame, or the bar layout region. A camera
- *   region alone can stop above the time and signal icons.
- * - When UIKit containers with bars are visible, at least one vertical bar must have been found in the band.
- *   Otherwise the system put something there the native side didn't recognize.
+ * at the bottom) and the system bars in the column. Only called when {@link verticalBarBandIssue} finds nothing that
+ * keeps the band whole, that is when the metrics account for everything in it.
  *
  * Each region spans the band's full width: the cluster's exact horizontal extent isn't known, and the band is narrow.
  */
@@ -405,19 +440,7 @@ function refineBand(
 ): { regions: SafeAreaRegion[]; bars: Rect[] } | null {
   const cluster = statusCluster(edge, band, metrics);
   if (cluster === null) return null;
-
   const verticalBars = columnBars(band, metrics);
-  // Without the floating bar containers, a visible bar container with no bar found in the column means the system
-  // put something there the native side didn't recognize — unless UIKit isn't using the column for bars (e.g. Duo
-  // open in landscape, where the tab bar is at the bottom and the navigation bar is at the top).
-  if (
-    usesVerticalBarForControls(metrics) &&
-    metrics.barContainersVisible &&
-    !metrics.barItemsKnown &&
-    verticalBars.length === 0
-  ) {
-    return null;
-  }
 
   const regions: SafeAreaRegion[] = cluster.frame
     ? [{ kind: 'status', edge, frame: cluster.frame }]
@@ -814,19 +837,22 @@ function statusCluster(
   };
 }
 
-/** The bars and bar items in the column: centered in the band and no wider than it. Bars that cross it are not. */
+/** Whether a bar or bar item is in the vertical bar column: centered in it and no wider than it. Bars that cross it aren't. */
+function isInColumn(bar: Rect, column: Rect): boolean {
+  const centerX = bar.x + bar.width / 2;
+  return (
+    bar.width <= column.width + EDGE_TOLERANCE &&
+    centerX >= column.x &&
+    centerX <= maxX(column)
+  );
+}
+
+/** The bars and bar items in the column. */
 function columnBars(
-  band: Rect,
+  column: Rect,
   metrics: GranularSafeAreaMetrics
 ): SystemBarFrame[] {
-  return metrics.systemBars.filter((bar) => {
-    const centerX = bar.x + bar.width / 2;
-    return (
-      bar.width <= band.width + EDGE_TOLERANCE &&
-      centerX >= band.x &&
-      centerX <= maxX(band)
-    );
-  });
+  return metrics.systemBars.filter((bar) => isInColumn(bar, column));
 }
 
 /**
@@ -848,13 +874,7 @@ function hasHorizontalBottomBar(
   const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
   return metrics.systemBars.some((bar) => {
     const frame = intersection(bar, bounds);
-    if (!frame) return false;
-    const centerX = frame.x + frame.width / 2;
-    const inColumn =
-      frame.width <= column.width + EDGE_TOLERANCE &&
-      centerX >= column.x &&
-      centerX <= maxX(column);
-    if (inColumn) return false;
+    if (!frame || isInColumn(frame, column)) return false;
     return (
       frame.width > frame.height &&
       frame.y + frame.height / 2 > metrics.height / 2

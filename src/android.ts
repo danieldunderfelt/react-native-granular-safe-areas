@@ -25,68 +25,62 @@ import type {
 //
 // Bands with the status bar or the navigation bar in them stay whole: those bars span the edge.
 
-/** The camera housings in a band made only of the display cutout, and the rounded corners at its ends. */
-function cutoutBand(
+/**
+ * What a band on `edge` is made of, when it's made of only one thing the system breaks down: the display cutout, or
+ * (at the top) a caption bar the app draws the background of. `null` for anything else, such as a band with the status
+ * or navigation bar in it, which stays whole.
+ */
+function bandSource(
   edge: Edge,
-  band: Rect,
   metrics: GranularSafeAreaMetrics,
   android: AndroidInsetSources
-): SafeAreaRegion[] | null {
+): 'cutout' | 'caption' | null {
   const size = metrics.insets[edge];
+  if (android.bars[edge] > 0) return null;
   if (
-    android.bars[edge] > 0 ||
-    android.caption[edge] > 0 ||
-    android.cutout[edge] + ROUNDING_TOLERANCE < size
+    android.caption[edge] <= 0 &&
+    android.cutout[edge] + ROUNDING_TOLERANCE >= size
   ) {
-    return null;
+    return 'cutout';
   }
-  const cameras = metrics.occlusions.flatMap((occlusion) => {
-    const frame = occlusion.active ? acrossBand(edge, band, occlusion) : null;
-    return frame ? [frame] : [];
-  });
-  // A cutout inset without a camera in it is something the native side didn't find.
-  if (cameras.length === 0) return null;
-  const corners = android.corners.flatMap((corner) => {
-    const frame = acrossBand(edge, band, corner);
-    return frame ? [frame] : [];
-  });
-  return mergeAlong(edge, [...cameras, ...corners]).map((frame) => ({
-    kind: 'cutout',
-    edge,
-    frame,
-  }));
+  if (
+    edge === 'top' &&
+    android.captionTransparent &&
+    android.cutout[edge] <= 0 &&
+    android.caption[edge] + ROUNDING_TOLERANCE >= size
+  ) {
+    return 'caption';
+  }
+  return null;
 }
 
-/** The window buttons in a top band made only of a caption bar the app draws the background of. */
-function captionBand(
-  edge: Edge,
-  band: Rect,
-  metrics: GranularSafeAreaMetrics,
-  android: AndroidInsetSources
-): SafeAreaRegion[] | null {
-  const size = metrics.insets[edge];
-  if (
-    edge !== 'top' ||
-    !android.captionTransparent ||
-    android.bars[edge] > 0 ||
-    android.cutout[edge] > 0 ||
-    android.caption[edge] + ROUNDING_TOLERANCE < size
-  ) {
-    return null;
-  }
-  const buttons = metrics.systemBars.flatMap((bar) => {
-    const frame = acrossBand(edge, band, bar);
-    return frame ? [frame] : [];
+/** The parts of `band` level with each frame, across its depth. */
+function framesAcross(edge: Edge, band: Rect, frames: readonly Rect[]): Rect[] {
+  return frames.flatMap((frame) => {
+    const across = acrossBand(edge, band, frame);
+    return across ? [across] : [];
   });
-  // A caption bar without buttons reported: the platform is too old to say where they are.
-  if (buttons.length === 0) return null;
-  return mergeAlong(edge, buttons).map((frame) => ({
-    kind: 'controls',
-    edge,
-    frame,
-  }));
 }
 
+/** The active camera housings in a band, across its depth. */
+function camerasIn(edge: Edge, band: Rect, metrics: GranularSafeAreaMetrics) {
+  return framesAcross(
+    edge,
+    band,
+    metrics.occlusions.filter((occlusion) => occlusion.active)
+  );
+}
+
+/** The window buttons in a caption bar band, across its depth. */
+function buttonsIn(edge: Edge, band: Rect, metrics: GranularSafeAreaMetrics) {
+  return framesAcross(edge, band, metrics.systemBars);
+}
+
+/**
+ * The regions inside a band, or `null` to keep it whole: the camera housings in a band made only of the display cutout
+ * and the rounded corners at its ends, which the whole band kept clear of too, or the window buttons in a top band made
+ * only of a caption bar the app draws the background of.
+ */
 function refineBand(
   edge: Edge,
   band: Rect,
@@ -94,10 +88,75 @@ function refineBand(
 ): SafeAreaRegion[] | null {
   const { android } = metrics;
   if (!android) return null;
-  return (
-    cutoutBand(edge, band, metrics, android) ??
-    captionBand(edge, band, metrics, android)
-  );
+  switch (bandSource(edge, metrics, android)) {
+    case 'cutout': {
+      const cameras = camerasIn(edge, band, metrics);
+      // A cutout inset without a camera in it is something the native side didn't find.
+      if (cameras.length === 0) return null;
+      const corners = framesAcross(edge, band, android.corners);
+      return mergeAlong(edge, [...cameras, ...corners]).map((frame) => ({
+        kind: 'cutout',
+        edge,
+        frame,
+      }));
+    }
+    case 'caption': {
+      const buttons = buttonsIn(edge, band, metrics);
+      // A caption bar without buttons reported: the platform is too old to say where they are.
+      if (buttons.length === 0) return null;
+      return mergeAlong(edge, buttons).map((frame) => ({
+        kind: 'controls',
+        edge,
+        frame,
+      }));
+    }
+    case null:
+      return null;
+  }
+}
+
+/** Why a band on Android stays whole although the system says what it's made of. */
+export type AndroidBandIssue = {
+  /** The band's edge, or `null` when the whole breakdown is missing. */
+  edge: Edge | null;
+  /**
+   * - `android-sources-missing`: the native side didn't say what the insets are made of.
+   * - `android-cutout-unrefined`: a band made only of the display cutout has no camera housing in it.
+   * - `android-caption-unrefined`: a caption bar the app draws the background of has no window buttons reported.
+   */
+  reason:
+    | 'android-sources-missing'
+    | 'android-cutout-unrefined'
+    | 'android-caption-unrefined';
+};
+
+/**
+ * Why a band that Android could break down stays whole, or `null` when nothing does. `buildAndroidRegions` keeps such
+ * a band whole, and `detectMetricsFallback` reports the reason, so the two can't disagree. Bands made of anything
+ * else, such as the status or navigation bar, stay whole by design and aren't an issue.
+ */
+export function androidBandIssue(
+  metrics: GranularSafeAreaMetrics
+): AndroidBandIssue | null {
+  const { android } = metrics;
+  if (!android) return { edge: null, reason: 'android-sources-missing' };
+  const bands = EDGES.flatMap((edge) => {
+    const size = metrics.insets[edge];
+    if (size <= 0) return [];
+    const band = bandRect(edge, size, metrics.width, metrics.height);
+    return [{ edge, band, source: bandSource(edge, metrics, android) }];
+  });
+  for (const { edge, band, source } of bands) {
+    if (source === 'cutout' && camerasIn(edge, band, metrics).length === 0) {
+      return { edge, reason: 'android-cutout-unrefined' };
+    }
+  }
+  for (const { edge, band, source } of bands) {
+    if (source === 'caption' && buttonsIn(edge, band, metrics).length === 0) {
+      return { edge, reason: 'android-caption-unrefined' };
+    }
+  }
+  return null;
 }
 
 /**
