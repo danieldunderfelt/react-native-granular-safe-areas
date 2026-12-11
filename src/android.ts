@@ -154,6 +154,20 @@ export type AndroidBandIssue = {
 };
 
 /**
+ * The edges whose band is made only of the display cutout, which {@link buildAndroidRegions} breaks down into the
+ * camera housings in it. A band on a curved (waterfall) edge isn't one: it stays whole by design.
+ */
+export function cutoutOnlyEdges(metrics: GranularSafeAreaMetrics): Edge[] {
+  const { android } = metrics;
+  if (!android) return [];
+  return EDGES.filter(
+    (edge) =>
+      metrics.insets[edge] > 0 &&
+      bandSource(edge, metrics, android) === 'cutout'
+  );
+}
+
+/**
  * Why a band that Android could break down stays whole, or `null` when nothing does. `buildAndroidRegions` keeps such
  * a band whole, and `detectMetricsFallback` reports the reason, so the two can't disagree. Bands made of anything
  * else, such as the status or navigation bar, stay whole by design and aren't an issue.

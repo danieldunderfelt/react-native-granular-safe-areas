@@ -1,3 +1,4 @@
+import { cutoutOnlyEdges } from './android';
 import {
   getDeviceInfo,
   UNKNOWN_DEVICE,
@@ -557,18 +558,12 @@ function checkAndroidDiagnostics(
       message: 'Android inset sources reported.',
     });
 
-    const cutoutOnlyEdges = (
-      ['top', 'right', 'bottom', 'left'] as const
-    ).filter(
-      (edge) =>
-        sources.cutout[edge] > 0 &&
-        sources.bars[edge] === 0 &&
-        sources.caption[edge] === 0
-    );
-    // Checked with or without camera rects: a cutout band that reported none can't be refined, which
-    // `detectMetricsFallback` (run below) flags too.
-    if (cutoutOnlyEdges.length > 0) {
-      const unrefined = cutoutOnlyEdges.filter((edge) =>
+    // The bands buildRegions breaks down, by the same rule, so a band it keeps whole by design (on a curved edge, or
+    // with more than the cutout in it) isn't reported as unrefined. Checked with or without camera rects: a cutout
+    // band that reported none can't be refined, which `detectMetricsFallback` (run below) flags too.
+    const cutoutEdges = cutoutOnlyEdges(metrics);
+    if (cutoutEdges.length > 0) {
+      const unrefined = cutoutEdges.filter((edge) =>
         regions.some((r) => r.kind === 'inset' && r.edge === edge)
       );
       if (unrefined.length > 0) {
@@ -581,7 +576,7 @@ function checkAndroidDiagnostics(
         checks.push({
           id: 'cutout-refinement',
           status: 'pass',
-          message: `Cutout-only band on ${cutoutOnlyEdges.join(', ')} edge refined.`,
+          message: `Cutout-only band on ${cutoutEdges.join(', ')} edge refined.`,
         });
       }
     }

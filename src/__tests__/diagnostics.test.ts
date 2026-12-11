@@ -832,6 +832,22 @@ describe('checkDiagnostics agrees with detectMetricsFallback', () => {
     expect(report.device.granularSupported).toBe(false);
   });
 
+  it("doesn't report a cutout band on a curved edge as unrefined: it stays whole by design", () => {
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.pixel10Landscape,
+      android: {
+        ...fixtures.pixel10Landscape.android!,
+        waterfall: { top: 0, right: 0, bottom: 0, left: 8 },
+      },
+    };
+    expect(detectMetricsFallback(metrics)).toBeNull();
+    const report = checkDiagnostics(androidDiagnostics(metrics), { metrics });
+    expect(report.ok).toBe(true);
+    expect(report.checks.map((check) => check.id)).not.toContain(
+      'cutout-refinement'
+    );
+  });
+
   it('reports bands, not a verified granular layout, on iOS before 27.1', () => {
     const metrics: GranularSafeAreaMetrics = {
       ...fixtures.iPhone18ProPortrait,
