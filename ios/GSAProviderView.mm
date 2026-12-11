@@ -22,12 +22,6 @@ using namespace facebook::react;
   CGPoint _lastOriginInWindow;
 }
 
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
-}
-
 /// Every mounted provider, by the scope id JS gave it. Weak, so a provider that's gone isn't found.
 static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
 {

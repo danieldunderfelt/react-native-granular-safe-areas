@@ -169,12 +169,6 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   __weak id<UIViewControllerTransitionCoordinator> _awaitedTransition;
 }
 
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
-}
-
 + (ComponentDescriptorProvider)componentDescriptorProvider
 {
   return concreteComponentDescriptorProvider<GranularSafeAreaAnchorComponentDescriptor>();

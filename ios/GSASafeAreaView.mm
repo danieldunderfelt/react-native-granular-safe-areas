@@ -377,12 +377,6 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   BOOL _wasInWindow;
 }
 
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
-}
-
 + (ComponentDescriptorProvider)componentDescriptorProvider
 {
   return concreteComponentDescriptorProvider<GranularSafeAreaViewComponentDescriptor>();

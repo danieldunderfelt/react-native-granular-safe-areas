@@ -30,12 +30,6 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   id<UITraitChangeRegistration> _windowTraitRegistration;
 }
 
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
-}
-
 + (BOOL)shouldBeRecycled
 {
   return NO;
