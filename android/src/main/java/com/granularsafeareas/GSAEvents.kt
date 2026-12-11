@@ -8,10 +8,8 @@ import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.events.Event
 
 /**
- * A direct event. Its payload is the whole state (insets, a frame, metrics), never a change, so when the JS thread is
- * busy, an event still queued for the same view is replaced by the newer one, and JS never replays states that are
- * already stale. Event listeners on the UI thread (Reanimated's handlers) still see every one. `build` is called
- * while the event is dispatched, so it only captures values, never objects that change afterwards.
+ * A direct event, sent the way iOS sends them. `build` is called while the event is dispatched, so it only captures
+ * values, never objects that change afterwards.
  */
 internal class GSAEvent(
     surfaceId: Int,
@@ -21,8 +19,13 @@ internal class GSAEvent(
 ) : Event<GSAEvent>(surfaceId, viewTag) {
   override fun getEventName(): String = name
 
-  /** A press is an action, not a state: every one counts. */
-  override fun canCoalesce(): Boolean = name != BUTTON_PRESS
+  /**
+   * Never coalesced, though each payload but a press is a whole state: React Native sends a coalescable event to JS as
+   * a continuous one, whatever its category, so React would handle it at another priority than the same event from
+   * iOS. With React Native's default mapping that's default priority, scheduled for later, rather than discrete, with
+   * the event: insets, accessories and metrics would apply later than on iOS.
+   */
+  override fun canCoalesce(): Boolean = false
 
   // A new map every time: a map is used up when it's handed to C++, and both React Native and an event listener
   // (Reanimated) ask for the data.
