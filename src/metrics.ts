@@ -129,8 +129,10 @@ export function parseMetricsObject(
   ) {
     metrics.tabBarEdge = data.tabBarEdge;
   }
+  // `null` says there's no tab bar, which isn't the same as not saying.
   const tabBarFrame = parseRect(data.tabBarFrame);
   if (tabBarFrame) metrics.tabBarFrame = tabBarFrame;
+  else if (data.tabBarFrame === null) metrics.tabBarFrame = null;
   if (data.idiom === 'phone' || data.idiom === 'pad')
     metrics.idiom = data.idiom;
   if (

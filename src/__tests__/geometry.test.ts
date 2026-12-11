@@ -31,6 +31,7 @@ import {
   systemControlsEqual,
   systemTabBarEqual,
 } from '../geometry';
+import { verticalHeaderSlotBudget } from '../headerOverflow';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from '../types';
 
@@ -1303,6 +1304,7 @@ describe('getSystemControls on the iPhone Duo', () => {
     const withTabs = {
       ...bottomCam,
       systemBars: [{ x: 606, y: 222, width: 48, height: 162 }],
+      tabBarFrame: { x: 606, y: 222, width: 48, height: 162 },
     };
 
     // Vertical bar geometry: status cluster at the bottom (384..466), controls from y=24 down to y=384.
@@ -1496,38 +1498,72 @@ describe('getTabBarFrame', () => {
     expect(getTabBarFrame(topHalf)).toBeNull();
   });
 
-  it('falls back to matching tab bar platters in systemBars without mistaking header items', () => {
-    expect(getTabBarFrame(null)).toBeNull();
-    expect(getTabBarFrame(fixtures.pixel10Portrait)).toBeNull();
-    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
-    expect(
-      getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
-    ).toBeNull();
+  it('gives the recorded tab bars of the fixtures', () => {
     expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithTabBar)).toEqual({
       x: 394,
       y: 492,
       width: 48,
       height: 162,
     });
-    // Stacked header items in the top half of the column are not mistaken for a vertical tab bar.
+    expect(getTabBarFrame(fixtures.iPhoneDuoInnerSplitLeftWithTabBar)).toEqual({
+      x: 24,
+      y: 483,
+      width: 48,
+      height: 162,
+    });
+    expect(getTabBarFrame(null)).toBeNull();
+    expect(getTabBarFrame(fixtures.pixel10Portrait)).toBeNull();
+    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
     expect(
-      getTabBarFrame({
-        ...fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
-        systemBars: [
-          { x: 0, y: 24, width: 678, height: 58 },
-          { x: 606, y: 24, width: 48, height: 48 },
-          { x: 606, y: 84, width: 48, height: 100 },
-        ],
-      })
+      getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
     ).toBeNull();
-    // Floating horizontal bottom tab bar in open landscape.
+  });
+
+  it('never takes another UIKit bar for the tab bar', () => {
+    // A navigation bar and a bottom toolbar, no tab bar: UIKit reports `null`.
+    const toolbar = {
+      ...fixtures.iPhone18ProPortrait,
+      systemBars: [
+        { x: 0, y: 62, width: 402, height: 54 },
+        { x: 0, y: 791, width: 402, height: 49 },
+      ],
+      barContainersVisible: true,
+    };
+    expect(getTabBarFrame({ ...toolbar, tabBarFrame: null })).toBeNull();
+    // Metrics that don't say (written by hand) have no tab bar either.
+    expect(getTabBarFrame(toolbar)).toBeNull();
+
+    // The Duo closed in landscape: a back button and a tall capsule of header items in the column.
+    const headerItems = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      systemBars: [
+        ...fixtures.iPhoneDuoOuterLandscape.systemBars,
+        { x: 24, y: 138, width: 48, height: 216 },
+      ],
+    };
+    expect(getTabBarFrame({ ...headerItems, tabBarFrame: null })).toBeNull();
+    expect(getTabBarFrame(headerItems)).toBeNull();
+    // So the header items don't lose their own room to a tab bar that isn't there.
+    expect(verticalHeaderSlotBudget(headerItems, true)).toBe(
+      verticalHeaderSlotBudget(fixtures.iPhoneDuoOuterLandscape, true)
+    );
+    expect(verticalHeaderSlotBudget(headerItems, true)).toBe(5);
+  });
+
+  it('keeps "no tab bar" from the native side apart from not saying', () => {
+    const json = (tabBarFrame: unknown) =>
+      JSON.stringify({ ...fixtures.iPhone18ProPortrait, tabBarFrame });
+    expect(parseMetrics(json(null))).toHaveProperty('tabBarFrame', null);
+    expect(parseMetrics(json(undefined))).not.toHaveProperty('tabBarFrame');
+    expect(parseMetrics(json({ x: 0 }))).not.toHaveProperty('tabBarFrame');
     expect(
-      getTabBarFrame({
-        ...fixtures.iPhoneDuoInnerLandscape,
-        tabBarEdge: 'bottom',
-        systemBars: [{ x: 275, y: 565, width: 400, height: 62 }],
-      })
-    ).toEqual({ x: 275, y: 565, width: 400, height: 62 });
+      getTabBarFrame(
+        metricsForSubrect(
+          { ...fixtures.iPhone18ProPortrait, tabBarFrame: null },
+          { x: 0, y: 400, width: 402, height: 474 }
+        )
+      )
+    ).toBeNull();
   });
 });
 
@@ -1799,6 +1835,7 @@ describe('iPhone Duo inner display Split View', () => {
       systemBars: [{ x: 397, y: 483, width: 48, height: 162 }],
       barContainersVisible: true,
       barItemsKnown: true,
+      tabBarFrame: { x: 397, y: 483, width: 48, height: 162 },
     };
     expect(getTabBarFrame(withTabs)).toEqual({
       x: 397,

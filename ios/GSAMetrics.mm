@@ -800,6 +800,10 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   if (GSATabBarInfoForView(view, window, windowBars, insets, barEdge, &tabBarEdge, &tabBarFrame)) {
     metrics[@"tabBarEdge"] = tabBarEdge;
     metrics[@"tabBarFrame"] = GSARect(tabBarFrame);
+  } else {
+    // `null` rather than left out: only UIKit can tell a tab bar from a toolbar or a group of header items, so JS
+    // never has to guess.
+    metrics[@"tabBarFrame"] = NSNull.null;
   }
 
   return metrics;

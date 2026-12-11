@@ -56,6 +56,8 @@ const iPhoneDuoOuterPortraitWithTabBar: GranularSafeAreaMetrics = {
   systemBars: [{ x: 394, y: 492, width: 48, height: 162 }],
   barContainersVisible: true,
   barItemsKnown: true,
+  tabBarEdge: 'right',
+  tabBarFrame: { x: 394, y: 492, width: 48, height: 162 },
 };
 
 /**
@@ -182,9 +184,12 @@ const iPhoneDuoInnerSplitLeft: GranularSafeAreaMetrics = {
  */
 const iPhoneDuoInnerSplitLeftWithTabBar: GranularSafeAreaMetrics = {
   ...iPhoneDuoInnerSplitLeft,
+  // The tab bar platter.
   systemBars: [{ x: 24, y: 483, width: 48, height: 162 }],
   barContainersVisible: true,
   barItemsKnown: true,
+  tabBarEdge: 'left',
+  tabBarFrame: { x: 24, y: 483, width: 48, height: 162 },
 };
 
 /**

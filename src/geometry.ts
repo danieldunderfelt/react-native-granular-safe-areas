@@ -1024,53 +1024,20 @@ export function getTabBarEdge(metrics: GranularSafeAreaMetrics | null): Edge {
  * The frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the provider's
  * coordinates, or `null` when no tab bar is visible (or outside iOS).
  *
- * Uses `metrics.tabBarFrame` reported directly by UIKit when present, falling back to matching a tab bar in
- * `metrics.systemBars` (for recorded fixtures and mocks that omit `tabBarFrame`).
+ * Only UIKit knows which of its bars is the tab bar, so this is `metrics.tabBarFrame`, which the native side always
+ * reports. Metrics without it (written by hand) have no tab bar: a bar in `metrics.systemBars` can as well be a
+ * toolbar or a group of header items, and a guess would make room for a tab bar that isn't there.
  */
 export function getTabBarFrame(
   metrics: GranularSafeAreaMetrics | null
 ): Rect | null {
-  if (metrics?.platform !== 'ios') return null;
-  const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
-  if (metrics.tabBarFrame !== undefined) {
-    return metrics.tabBarFrame
-      ? intersection(metrics.tabBarFrame, bounds)
-      : null;
-  }
-  const edge = getTabBarEdge(metrics);
-  const barEdge = resolveVerticalBarEdge(metrics);
-  const column = barEdge ? verticalBarColumn(barEdge, metrics) : null;
-  for (const bar of metrics.systemBars) {
-    const frame = intersection(bar, bounds);
-    if (!frame) continue;
-    const centerX = frame.x + frame.width / 2;
-    const centerY = frame.y + frame.height / 2;
-    const inColumn =
-      column !== null &&
-      frame.width <= column.width + 1 &&
-      centerX >= column.x &&
-      centerX <= maxX(column);
-    if ((edge === 'left' || edge === 'right') && inColumn) {
-      // A vertical tab bar platter is taller than wide and sits in the lower half of the column (distinguishing it
-      // from a square back button or stacked header items at the top of the column).
-      if (frame.height > frame.width + 1 && centerY > metrics.height / 2) {
-        return frame;
-      }
-    } else if (edge === 'bottom' && !inColumn) {
-      if (frame.width > frame.height && centerY > metrics.height / 2) {
-        return frame;
-      }
-    } else if (
-      edge === 'top' &&
-      metrics.tabBarEdge === 'top' &&
-      !inColumn &&
-      frame.width > frame.height &&
-      centerY <= metrics.height / 2
-    ) {
-      return frame;
-    }
-  }
-  return null;
+  if (metrics?.platform !== 'ios' || !metrics.tabBarFrame) return null;
+  return intersection(metrics.tabBarFrame, {
+    x: 0,
+    y: 0,
+    width: metrics.width,
+    height: metrics.height,
+  });
 }
 
 /** The size of a vertical bar button: the glass circle UIKit draws for the back button and bar items. */

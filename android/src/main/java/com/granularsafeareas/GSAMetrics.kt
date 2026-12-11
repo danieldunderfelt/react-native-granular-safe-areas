@@ -161,6 +161,8 @@ internal object GSAMetrics {
         .put("occlusions", occlusions)
         .put("divisions", divisions)
         .put("systemBars", systemBars)
+        // Android has no system tab bar. Reported as `null` anyway, as on iOS, so JS never has to guess.
+        .put("tabBarFrame", JSONObject.NULL)
         .put("barContainersVisible", false)
         .put("barItemsKnown", false)
         .put("reservedRegionsSupported", false)

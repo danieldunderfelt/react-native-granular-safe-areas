@@ -106,7 +106,8 @@ export type GranularSafeAreaMetrics = {
   tabBarEdge?: Edge;
   /**
    * iOS: the frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the provider's
-   * coordinates, when one is present. Absent or `null` when no UIKit tab bar is visible or on other platforms.
+   * coordinates, or `null` when no UIKit tab bar is visible. The native side always reports it (`null` on Android);
+   * metrics without it have no tab bar.
    */
   tabBarFrame?: Rect | null;
   /** Device idiom (`'phone'` or `'pad'`). Reported on iOS and Android (`smallestScreenWidthDp >= 600`). */
