@@ -412,6 +412,39 @@ describe('SafeAreaView', () => {
     });
   });
 
+  it('leaves nothing for the content to apply when the view applied its insets itself', () => {
+    const seen = jest.fn();
+    function Content({ name }: { name: string }) {
+      seen(name, useParentSafeArea({ paddingHorizontal: 16 }));
+      return null;
+    }
+    const insets = { top: 0, right: 84, bottom: 0, left: 0 };
+    render(
+      <SafeAreaScope mock={duo}>
+        <SafeAreaView edges={['right']}>
+          {({ insets: given, style }) => {
+            seen('padding child', { insets: given, style: style() });
+            return <Content name="padding" />;
+          }}
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="margin">
+          <Content name="margin" />
+        </SafeAreaView>
+        <SafeAreaView edges={['right']} mode="none">
+          <Content name="none" />
+        </SafeAreaView>
+      </SafeAreaScope>
+    );
+    const last = (name: string) =>
+      seen.mock.calls.filter((call) => call[0] === name).at(-1)![1];
+    // The insets say what the view applied, and there's no style to apply them again.
+    expect(last('padding child')).toEqual({ insets, style: null });
+    expect(last('padding')).toEqual({ insets, style: null });
+    expect(last('margin')).toEqual({ insets, style: null });
+    // A view that leaves them to its content.
+    expect(last('none')).toEqual({ insets, style: { paddingRight: 100 } });
+  });
+
   it('gives no insets outside a SafeAreaView and keeps stable references across re-renders', () => {
     const seen = jest.fn();
     function Child({ tick: _tick }: { tick: number }) {
@@ -474,6 +507,183 @@ describe('SafeAreaView', () => {
     // The prop isn't passed on to the view.
     act(() => tree.update(scope(true)));
     expect(hostByTestId(tree, 'accessory').props.accessory).toBeUndefined();
+  });
+
+  it('measures again when the regions change, not when only the rest of the metrics do', () => {
+    const store = new GranularSafeAreaStore(
+      () => SCREEN,
+      () => {}
+    );
+    store.publish(buildRegions(duo), duo);
+    let reads = 0;
+    rects = {};
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <GranularSafeAreaContext.Provider value={store}>
+          <SafeAreaView testID="view" edges={['right']} />
+        </GranularSafeAreaContext.Provider>,
+        {
+          createNodeMock: () => ({
+            getBoundingClientRect: () => {
+              reads++;
+              return SCREEN;
+            },
+          }),
+        }
+      );
+    });
+    mounted.push(renderer);
+    const before = reads;
+    const updated = { ...duo, systemVersion: '27.3' };
+    act(() => store.publish(buildRegions(updated), updated));
+    expect(store.getSnapshot().device.systemVersion).toBe('27.3');
+    expect(reads).toBe(before);
+    const pro = fixtures.iPhone18ProPortrait;
+    act(() => store.publish(buildRegions(pro), pro));
+    expect(reads).toBeGreaterThan(before);
+  });
+
+  it('passes its host view to every kind of ref, and calls a ref callback cleanup instead of the ref with null', () => {
+    const events: string[] = [];
+    const withCleanup = (node: unknown) => {
+      events.push(node ? 'attach' : 'null');
+      return () => {
+        events.push('cleanup');
+      };
+    };
+    const plain = jest.fn();
+    const object: { current: unknown } = { current: null };
+    const tree = render(
+      <>
+        <SafeAreaView testID="cleanup" ref={withCleanup} />
+        <SafeAreaView testID="plain" ref={plain} />
+        <SafeAreaView testID="object" ref={object as never} />
+      </>
+    );
+    expect(events).toEqual(['attach']);
+    expect(plain).toHaveBeenCalledWith(
+      expect.objectContaining({ getBoundingClientRect: expect.any(Function) })
+    );
+    expect(object.current).toEqual(
+      expect.objectContaining({ getBoundingClientRect: expect.any(Function) })
+    );
+    act(() => tree.unmount());
+    expect(events).toEqual(['attach', 'cleanup']);
+    expect(plain).toHaveBeenLastCalledWith(null);
+    expect(object.current).toBeNull();
+  });
+
+  it('keeps the padding of a view sized by its content instead of chasing it, and warns', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let renderer: ReactTestRenderer | undefined;
+    const paddingRight = () => {
+      const style = renderer?.root.find(
+        (node) => node.props.testID === 'pill' && typeof node.type === 'string'
+      ).props.style;
+      const last = Array.isArray(style) ? style[style.length - 1] : undefined;
+      return (last as { paddingRight?: number } | undefined)?.paddingRight ?? 0;
+    };
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <SafeAreaView testID="pill" granular edges={['right']} />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { testID?: string }).testID === 'pill'
+                ? { x: 330, y: 40, width: 60 + paddingRight(), height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(paddingRight()).toBe(8);
+    // Grown by its padding, it overlaps the cluster by 16 now.
+    const pill = hostByTestId(renderer!, 'pill');
+    act(() => pill.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(paddingRight()).toBe(8);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('sized by its content');
+    warn.mockRestore();
+  });
+
+  it('keeps the padding of a useSafeAreaStyle root sized by its content instead of chasing it', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let padding = 0;
+    function Pill() {
+      const safeArea = useSafeAreaStyle({ granular: true, edges: ['right'] });
+      padding =
+        (safeArea.style as { paddingRight?: number } | null)?.paddingRight ?? 0;
+      return safeArea.probe;
+    }
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <Pill />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { importantForAccessibility?: string })
+                .importantForAccessibility === 'no-hide-descendants'
+                ? { x: 330, y: 40, width: 60 + padding, height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(padding).toBe(8);
+    const probe = renderer!.root.find(
+      (node) =>
+        typeof node.type === 'string' &&
+        node.props.importantForAccessibility === 'no-hide-descendants'
+    );
+    act(() => probe.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(padding).toBe(8);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('only holds the insets of a view that applies them as padding: one that leaves them to its content follows', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // Something else grows the view by exactly what it reported, as a content-sized one would grow by its padding.
+    let reported = 0;
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <SafeAreaView
+            testID="pill"
+            granular
+            mode="none"
+            edges={['right']}
+            onInsetsChange={(insets) => {
+              reported = insets.right;
+            }}
+          />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { testID?: string }).testID === 'pill'
+                ? { x: 330, y: 40, width: 60 + reported, height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(reported).toBe(8);
+    const pill = hostByTestId(renderer!, 'pill');
+    act(() => pill.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(reported).toBe(16);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('measures useSafeAreaStyle with granular dynamic like a SafeAreaView', () => {

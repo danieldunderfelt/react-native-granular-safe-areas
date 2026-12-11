@@ -12,6 +12,15 @@ import { registerStore } from './refresh';
 import { GranularSafeAreaStore } from './store';
 import type { GranularSafeAreaMetrics, Rect } from './types';
 
+/** Where the store this module made is stopped, kept across evaluations of the module. */
+const DISPOSE_KEY = '__granularSafeAreasDisposeDefaultStore';
+const globals = globalThis as { [DISPOSE_KEY]?: () => void };
+
+// Fast Refresh evaluates this module again, which starts over with a new store. Stop the one the previous evaluation
+// made, which would otherwise keep following the window and being refreshed for nothing.
+globals[DISPOSE_KEY]?.();
+globals[DISPOSE_KEY] = undefined;
+
 let defaultStore: GranularSafeAreaStore | null = null;
 
 /**
@@ -34,7 +43,8 @@ export function getDefaultStore(): GranularSafeAreaStore {
   }
   const publish = (metrics: GranularSafeAreaMetrics) => {
     window = { x: 0, y: 0, width: metrics.width, height: metrics.height };
-    if (!nativeMissing) {
+    // Only for the warning, which only development builds show: the store works out the same for the device info.
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && !nativeMissing) {
       const fallback = detectMetricsFallback(metrics);
       if (fallback) warnGranularUnavailable(fallback.reason, fallback.message);
     }
@@ -46,8 +56,13 @@ export function getDefaultStore(): GranularSafeAreaStore {
   };
   const initial = parseMetrics(getInitialWindowMetricsJSON());
   if (initial) publish(initial);
-  observeWindowMetrics(publish);
-  registerStore(store);
+  const stopObserving = observeWindowMetrics(publish);
+  const unregister = registerStore(store);
   defaultStore = store;
+  globals[DISPOSE_KEY] = () => {
+    stopObserving();
+    unregister();
+    if (defaultStore === store) defaultStore = null;
+  };
   return store;
 }

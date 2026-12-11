@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -38,16 +37,18 @@ import { measureRect } from './measure';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
 import { useGranularSafeAreaStore } from './hooks';
+import { useContentSizeGuard } from './contentSize';
+import { useInsetsCallback } from './insetsCallback';
 import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
 import { createOwnerId } from './owners';
 import { useScrollViewAxes } from './scrollContext';
-import { shallowEqual } from './selector';
+import { shallowEqual, useStoreSelector } from './selector';
 import type {
   AccessoryChangeEvent,
   InsetsChangeEvent,
 } from './specs/GranularSafeAreaViewNativeComponent';
-import type { GranularSafeAreaStore } from './store';
+import type { GranularSafeAreaSnapshot, GranularSafeAreaStore } from './store';
 import {
   mergeDefaults,
   resolveSafeAreaProps,
@@ -60,6 +61,7 @@ import type {
   EdgeMode,
   Edges,
   GranularInsetsOptions,
+  Rect,
   SafeAreaGranularMode,
   SafeAreaMode,
   SafeAreaRegion,
@@ -68,12 +70,16 @@ import type {
 
 /** What a `SafeAreaView` hands a function child: its insets, and a way to combine them with a style of your own. */
 export type SafeAreaRenderContext = {
-  /** The view's insets: zero until measured, in `offset` mode, and wherever nothing needs avoiding. */
+  /**
+   * The view's insets: zero until measured, in `offset` mode, and wherever nothing needs avoiding. In `padding` and
+   * `margin` modes the view has already applied them; they're here to read, not to apply again.
+   */
   insets: EdgeInsets;
   /**
    * Combines the insets with `baseStyle`, like `useParentSafeArea(baseStyle, options).style`: the padding (or margin)
    * to put after `baseStyle`, respecting the view's edge modes, shorthands and right-to-left layouts. `null` when
-   * nothing changes.
+   * nothing changes, which includes a view in `padding` or `margin` mode: it applied them itself, so there's nothing
+   * left for its content to apply.
    */
   style: (
     baseStyle?: StyleProp<ViewStyle>,
@@ -235,17 +241,27 @@ export function useResolvedProps<P extends SafeAreaDefaultsOptions>(
 type SafeAreaViewInsetsContextValue = {
   insets: EdgeInsets;
   modes: Readonly<Record<Edge, EdgeMode>>;
+  /** Whether the view applied the insets itself, as padding or margin: then its content has nothing left to apply. */
+  applied: boolean;
 };
 
 const DEFAULT_INSETS_CONTEXT: SafeAreaViewInsetsContextValue = Object.freeze({
   insets: ZERO_INSETS,
   modes: edgeModes(undefined),
+  applied: false,
 });
 
 const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
   DEFAULT_INSETS_CONTEXT
 );
 SafeAreaViewInsetsContext.displayName = 'SafeAreaViewInsetsContext';
+
+/**
+ * A new object whenever a view around the component changes the padding or margin it applies its insets with, which
+ * moves everything inside it. A view that measured itself from JS before that happened measures again.
+ */
+const EnclosingLayoutContext = createContext<object>(Object.freeze({}));
+EnclosingLayoutContext.displayName = 'EnclosingLayoutContext';
 
 export type ParentSafeAreaStyleOptions = {
   /**
@@ -258,9 +274,15 @@ export type ParentSafeAreaStyleOptions = {
 };
 
 export type ParentSafeArea = {
-  /** The enclosing `SafeAreaView`'s insets. Zero outside one, and for one in `offset` mode, which moves as a whole. */
+  /**
+   * The enclosing `SafeAreaView`'s insets. Zero outside one, and for one in `offset` mode, which moves as a whole. One
+   * in `padding` or `margin` mode has already applied them: they're here to read, not to apply again.
+   */
   insets: EdgeInsets;
-  /** The padding (or margin) that applies them on top of `style`. Put it after `style`. `null` when nothing changes. */
+  /**
+   * The padding (or margin) that applies them on top of `style`. Put it after `style`. `null` when nothing changes,
+   * which includes inside a `SafeAreaView` in `padding` or `margin` mode, since it applied them itself.
+   */
   style: ViewStyle | null;
 };
 
@@ -283,13 +305,17 @@ export type ParentSafeArea = {
  * The view measures its own box, so its insets fit what's around the list: in a sheet only the home indicator, in a
  * tab screen the tab bar and any accessories too. The style respects the enclosing view's `spacing`, `'maximum'` /
  * `'additive'` edge modes, shorthands (`paddingHorizontal`, `paddingStart`, `paddingEnd`) and right-to-left layouts.
+ *
+ * Only a view that leaves the insets to its content (`mode="none"`) gives a style. One in `padding` or `margin` mode
+ * already applied them, so a component that pads itself with `useParentSafeArea` can sit in either without padding
+ * twice: there `style` is `null`, and `insets` says what the view applied.
  */
 export function useParentSafeArea(
   style?: StyleProp<ViewStyle>,
   options?: ParentSafeAreaStyleOptions
 ): ParentSafeArea {
-  const { insets, modes } = useContext(SafeAreaViewInsetsContext);
-  const nextStyle = parentStyle(insets, modes, style, options);
+  const { insets, modes, applied } = useContext(SafeAreaViewInsetsContext);
+  const nextStyle = applied ? null : parentStyle(insets, modes, style, options);
   const cacheRef = useRef<ParentSafeArea | null>(null);
   const cached = cacheRef.current;
   if (
@@ -335,6 +361,11 @@ export type ImplProps = Omit<SafeAreaViewProps, 'accessory'> & {
    * so corner regions skip the sideways exit when the view's padding already clears them.
    */
   padding?: EdgeInsets;
+  /**
+   * `useSafeAreaStyle`'s probe in `mode="padding"`: the root it fills is padded with its insets, so it grows with them
+   * when it's sized by its content, as a `SafeAreaView` in `mode="padding"` does.
+   */
+  holdContentSize?: boolean;
 };
 
 export function SafeAreaViewImpl(props: ImplProps) {
@@ -353,14 +384,8 @@ export function useEdgeModes(edges: Edges | undefined) {
   return useMemo(() => modes, [key]);
 }
 
-/** The view's own numeric padding from `style` (when `enabled`), stable while its four edge values don't change. */
-export function useOwnPadding(
-  style: StyleProp<ViewStyle> | undefined,
-  enabled: boolean,
-  override?: EdgeInsets
-): EdgeInsets {
-  const value =
-    override ?? (enabled ? ownEdgeNumbers(style, 'padding') : ZERO_INSETS);
+/** `value`, the same object for as long as its four edges don't change, so it can go in a memo or a prop as it is. */
+export function useStableInsets(value: EdgeInsets): EdgeInsets {
   const { top, right, bottom, left } = value;
   return useMemo(
     () =>
@@ -369,6 +394,27 @@ export function useOwnPadding(
         : { top, right, bottom, left },
     [top, right, bottom, left]
   );
+}
+
+/** The view's own numeric padding from `style` (when `enabled`), stable while its four edge values don't change. */
+export function useOwnPadding(
+  style: StyleProp<ViewStyle> | undefined,
+  enabled: boolean,
+  override?: EdgeInsets
+): EdgeInsets {
+  return useStableInsets(
+    override ?? (enabled ? ownEdgeNumbers(style, 'padding') : ZERO_INSETS)
+  );
+}
+
+/**
+ * How far translating a view by `insets` (`mode="offset"`) moved its edges, as margins: what a view filling it takes
+ * out of what it measures, so the offset doesn't feed back into the insets.
+ */
+export function offsetCorrection(insets: EdgeInsets): EdgeInsets {
+  const dx = insets.left - insets.right;
+  const dy = insets.top - insets.bottom;
+  return { top: dy, right: -dx, bottom: -dy, left: dx };
 }
 
 /** Takes an accessory's region out of the store when it unmounts. */
@@ -399,7 +445,19 @@ export type NativeSafeAreaOptions = Pick<
   | 'accessory'
   | 'padding'
   | 'ref'
->;
+> & {
+  /**
+   * Whether the view reads `insets` (applies them, or hands them to its children). One that doesn't, such as one the
+   * native side translates in `offset` mode, only passes them on to `onInsetsChange`, so the native side's reports
+   * don't re-render it. Defaults to `true`.
+   */
+  keepInsets?: boolean;
+  /**
+   * Whether the view applies the insets as its own padding, which grows a view sized by its content: such a view is
+   * kept from chasing its own padding (see `useContentSizeGuard`). Defaults to `false`.
+   */
+  holdContentSize?: boolean;
+};
 
 export type NativeSafeArea = {
   /** Props for the native view, except how it applies the insets (`applyOffset`, `reportInsets`, `margins`). */
@@ -422,8 +480,13 @@ export type NativeSafeArea = {
   };
   /** The edge modes `edges` asks for. */
   modes: Readonly<Record<Edge, EdgeMode>>;
-  /** The insets: the first measurement from JS, then what the native side reports. */
+  /**
+   * The insets: the first measurement from JS, then what the native side reports. Zero while `keepInsets` is off: see
+   * `latest`.
+   */
   insets: EdgeInsets;
+  /** The latest insets, whether or not they're kept in `insets`. Read it outside of rendering. */
+  latest: { readonly current: EdgeInsets };
   /** Takes the insets the native side reported. */
   report: (insets: EdgeInsets) => void;
 };
@@ -444,46 +507,90 @@ export function useNativeSafeArea({
   accessory,
   padding = ZERO_INSETS,
   ref: forwardedRef,
+  keepInsets = true,
+  holdContentSize = false,
 }: NativeSafeAreaOptions): NativeSafeArea {
   const { granular, dynamic } = granularFlags(granularMode);
   const store = useGranularSafeAreaStore();
   const modes = useEdgeModes(edges);
   const avoidKey = (avoid ?? DEFAULT_AVOID).join(',');
 
-  // The regions tell even a view that avoids whole bands which bands have something in them that covers it.
-  const regions = useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().regions
-  );
-  const bands = useSyncExternalStore(store.subscribe, () =>
-    dynamic ? NO_REGIONS : store.getSnapshot().bands
-  );
-  const nativeRegions = useMemo(
-    () =>
+  // The regions tell even a view that avoids whole bands which bands have something in them that covers it. Only
+  // what the view avoids is handed over, and it re-renders only when that changes: an accessory moving doesn't
+  // re-render the views that don't avoid accessories.
+  const selectTracked = useCallback(
+    (regions: readonly SafeAreaRegion[]) =>
       trackedRegions(regions, {
         avoid: avoidKey.split(',') as SafeAreaRegionKind[],
         spacing,
       }),
-    [regions, avoidKey, spacing]
+    [avoidKey, spacing]
   );
-  const nativeBands = useMemo(
-    () =>
-      trackedRegions(bands, {
-        avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-        spacing,
-      }),
-    [bands, avoidKey, spacing]
+  const nativeRegions = useStoreSelector(
+    store,
+    pickRegions,
+    selectTracked,
+    trackedRegionsEqual
+  );
+  const nativeBands = useStoreSelector(
+    store,
+    dynamic ? pickNoRegions : pickBands,
+    selectTracked,
+    trackedRegionsEqual
   );
 
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const onInsetsChangeRef = useRef(onInsetsChange);
+  const latest = useRef<EdgeInsets>(ZERO_INSETS);
+  const notify = useInsetsCallback(onInsetsChange);
+  const apply = useCallback(
+    (next: EdgeInsets) => {
+      latest.current = next;
+      if (keepInsets) {
+        setInsets((previous) =>
+          insetsEqual(previous, next) ? previous : next
+        );
+      }
+      notify(next);
+    },
+    [keepInsets, notify]
+  );
+  const ref = useRef<HostInstance | null>(null);
+  const guardContentSize = useContentSizeGuard();
+  /** Where the view is in the provider, for the content-size guard. */
+  const locate = useCallback((): Rect | null => {
+    const element = measureRect(ref.current);
+    const provider = store.getProviderRect();
+    if (!element || !provider) return null;
+    return { ...element, x: element.x - provider.x, y: element.y - provider.y };
+  }, [store]);
+
+  // Once the native side has reported, it's the one source of truth.
+  const nativeReported = useRef(false);
+  const report = useCallback(
+    (next: EdgeInsets) => {
+      nativeReported.current = true;
+      // The native side measures the view as laid out with the padding it has: a view sized by its content has grown.
+      const rect = holdContentSize ? locate() : null;
+      apply(
+        rect
+          ? guardContentSize(
+              rect,
+              store.getSnapshot().version,
+              latest.current,
+              next,
+              true
+            )
+          : next
+      );
+    },
+    [apply, holdContentSize, locate, guardContentSize, store]
+  );
+  // A view that starts reading its insets (out of `offset` mode) catches up with the latest.
   useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
-  const report = useCallback((next: EdgeInsets) => {
+    if (!keepInsets) return;
+    const next = latest.current;
     setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
-    onInsetsChangeRef.current?.(next);
-  }, []);
+  }, [keepInsets]);
 
   // An accessory tells the store where it's drawn, for the region it takes.
   useAccessoryCleanup(store, accessory);
@@ -501,13 +608,10 @@ export function useNativeSafeArea({
     [store, accessory]
   );
 
-  // Measure once from JS, from React Native's layout, so the first frame is already right. The native side starts
-  // from this, and takes over as soon as it can measure itself: in a screen that's still transitioning in, that's
-  // once the transition is done.
-  const ref = useRef<HostInstance | null>(null);
   const setRef = useMergedRef(ref, forwardedRef);
   const scroll = useScrollViewAxes();
   const [initialInsets, setInitialInsets] = useState<EdgeInsets>(ZERO_INSETS);
+  const enclosingLayout = useContext(EnclosingLayoutContext);
 
   // Register the accessory host node whenever the view becomes an accessory (including after mount), and re-tag an
   // already-reported region immediately if `accessory`'s edge changes without the native view moving.
@@ -528,7 +632,10 @@ export function useNativeSafeArea({
     }
   }, [store, accessory]);
 
-  useLayoutEffect(() => {
+  // Measures from JS, from React Native's layout, so the first frame is already right. The native side starts from
+  // this, and takes over as soon as it can measure itself: in a screen that's still transitioning in, that's once the
+  // transition is done.
+  const measure = useCallback(() => {
     const snapshot = store.getSnapshot();
     const node = ref.current;
     const element = measureRect(node);
@@ -541,33 +648,90 @@ export function useNativeSafeArea({
       if (!other) return true;
       return underlying ? !areRelated(other, node) : isDrawnAbove(other, node);
     };
-    const initial = safeAreaViewInsets(
-      { ...element, x: element.x - provider.x, y: element.y - provider.y },
-      {
-        regions: snapshot.regions,
-        bands: snapshot.bands,
-        granular,
-        dynamic,
-        avoidScrollingEdges,
-        covers,
-        scroll: scroll ?? NO_SCROLL,
-        edges: activeEdges(modes),
-        avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-        spacing,
-        padding,
-        bounds: snapshot.metrics,
-      }
+    const rect = {
+      ...element,
+      x: element.x - provider.x,
+      y: element.y - provider.y,
+    };
+    const computed = safeAreaViewInsets(rect, {
+      regions: snapshot.regions,
+      bands: snapshot.bands,
+      granular,
+      dynamic,
+      avoidScrollingEdges,
+      covers,
+      scroll: scroll ?? NO_SCROLL,
+      edges: activeEdges(modes),
+      avoid: avoidKey.split(',') as SafeAreaRegionKind[],
+      spacing,
+      padding,
+      bounds: snapshot.metrics,
+    });
+    const initial = guardContentSize(
+      rect,
+      snapshot.version,
+      latest.current,
+      computed,
+      holdContentSize
     );
-    setInitialInsets(initial);
-    report(initial);
-    // Only on mount: afterwards the native side is the one source of truth.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    setInitialInsets((previous) =>
+      insetsEqual(previous, initial) ? previous : initial
+    );
+    apply(initial);
+  }, [
+    store,
+    underlying,
+    granular,
+    dynamic,
+    avoidScrollingEdges,
+    scroll,
+    modes,
+    avoidKey,
+    spacing,
+    padding,
+    apply,
+    guardContentSize,
+    holdContentSize,
+  ]);
+  const measureRef = useRef(measure);
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  });
 
-  // New elements usually mean navigation, which can change the system bars.
-  useEffect(() => {
-    store.requestRefresh();
+  // What the view measured on mount can still change before the first frame is painted: inside a `SafeAreaScope`
+  // that mounted with it, the scope only publishes its regions after the views inside have mounted, and a view around
+  // this one applies its padding only once it has measured too. Both happen in layout effects, so React Native lays
+  // them out before painting, and measuring again then is still in time. Afterwards (from the next turn of the event
+  // loop, or once the native side has reported) only the native side measures: JS could only fight it.
+  const settling = useRef(true);
+  useLayoutEffect(() => {
+    settling.current = true;
+    if (!nativeReported.current) measureRef.current();
+    const unsubscribe = store.subscribe(() => {
+      if (settling.current && !nativeReported.current) measureRef.current();
+    });
+    const timer = setTimeout(() => {
+      settling.current = false;
+      unsubscribe();
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, [store]);
+  const enclosingLayoutRef = useRef(enclosingLayout);
+  useLayoutEffect(() => {
+    if (enclosingLayoutRef.current === enclosingLayout) return;
+    enclosingLayoutRef.current = enclosingLayout;
+    if (settling.current && !nativeReported.current) measureRef.current();
+  }, [enclosingLayout]);
+
+  // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
+  // they're mostly list rows mounting as it scrolls.
+  const inScrollView = scroll !== null;
+  useEffect(() => {
+    if (!inScrollView) store.requestMountRefresh();
+  }, [store, inScrollView]);
 
   return {
     props: {
@@ -588,6 +752,7 @@ export function useNativeSafeArea({
     },
     modes,
     insets,
+    latest,
     report,
   };
 }
@@ -605,6 +770,7 @@ function NativeBackedSafeAreaView({
   accessory,
   correction,
   padding,
+  holdContentSize = false,
   style,
   children,
   ref,
@@ -623,6 +789,9 @@ function NativeBackedSafeAreaView({
     accessory,
     padding: ownPadding,
     ref,
+    // The native side translates the view itself: JS only passes the insets on.
+    keepInsets: mode !== 'offset',
+    holdContentSize: mode === 'padding' || holdContentSize,
   });
   const { report } = native;
   const handleInsetsChange = useCallback(
@@ -656,6 +825,7 @@ function NativeBackedSafeAreaView({
       <ChildInsets
         insets={reported ? native.insets : ZERO_INSETS}
         modes={native.modes}
+        applied={mode === 'padding' || mode === 'margin'}
       >
         {children}
       </ChildInsets>
@@ -676,6 +846,7 @@ function MeasuredSafeAreaView({
   accessory,
   correction,
   padding,
+  holdContentSize,
   style,
   onLayout,
   children,
@@ -704,6 +875,7 @@ function MeasuredSafeAreaView({
     accessory,
     correction,
     padding: ownPadding,
+    holdContentSize,
   });
   const setRef = useMergedRef(measured.ref, forwardedRef);
   return (
@@ -716,6 +888,7 @@ function MeasuredSafeAreaView({
       <ChildInsets
         insets={mode === 'offset' ? ZERO_INSETS : measured.insets}
         modes={modes}
+        applied={mode === 'padding' || mode === 'margin'}
       >
         {children}
       </ChildInsets>
@@ -727,31 +900,82 @@ function MeasuredSafeAreaView({
 export function ChildInsets({
   insets,
   modes = DEFAULT_INSETS_CONTEXT.modes,
+  applied = false,
   children,
 }: {
   insets: EdgeInsets;
   modes?: Readonly<Record<Edge, EdgeMode>>;
+  /** Whether the view applies `insets` to its own layout, as padding or margin, which moves what's inside it. */
+  applied?: boolean;
   children?: SafeAreaViewProps['children'];
 }) {
-  const value = useMemo(() => ({ insets, modes }), [insets, modes]);
+  const value = useMemo(
+    () => ({ insets, modes, applied }),
+    [insets, modes, applied]
+  );
   const render = useMemo(
     (): SafeAreaRenderContext => ({
       insets,
       style: (baseStyle, options) =>
-        parentStyle(insets, modes, baseStyle, options),
+        applied ? null : parentStyle(insets, modes, baseStyle, options),
     }),
-    [insets, modes]
+    [insets, modes, applied]
   );
+  const enclosing = useContext(EnclosingLayoutContext);
+  const layoutInsets = applied ? insets : ZERO_INSETS;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => ({}), [enclosing, layoutInsets]);
   return (
-    <SafeAreaViewInsetsContext.Provider value={value}>
-      {typeof children === 'function' ? children(render) : children}
-    </SafeAreaViewInsetsContext.Provider>
+    <EnclosingLayoutContext.Provider value={layout}>
+      <SafeAreaViewInsetsContext.Provider value={value}>
+        {typeof children === 'function' ? children(render) : children}
+      </SafeAreaViewInsetsContext.Provider>
+    </EnclosingLayoutContext.Provider>
   );
 }
 
 const NO_REGIONS: readonly SafeAreaRegion[] = [];
 
-/** One ref callback that fills the library's ref and the caller's. */
+function pickRegions(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.regions;
+}
+
+function pickBands(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot.bands;
+}
+
+/** A dynamic view avoids only the regions it overlaps, so it never needs the bands. */
+function pickNoRegions() {
+  return NO_REGIONS;
+}
+
+function trackedRegionsEqual(
+  a: readonly TrackedRegion[],
+  b: readonly TrackedRegion[]
+) {
+  return (
+    a.length === b.length &&
+    a.every((region, i) => {
+      const other = b[i]!;
+      return (
+        region.x === other.x &&
+        region.y === other.y &&
+        region.width === other.width &&
+        region.height === other.height &&
+        region.edge === other.edge &&
+        region.side === other.side &&
+        region.owner === other.owner &&
+        region.band === other.band
+      );
+    })
+  );
+}
+
+/**
+ * One ref callback that fills the library's ref and the caller's. It returns a cleanup, so React calls that instead of
+ * calling it with `null`, and a callback ref of the caller's that returns a cleanup of its own (React 19) gets that
+ * cleanup called, not itself with `null`.
+ */
 function useMergedRef(
   own: { current: HostInstance | null },
   forwarded: Ref<HostInstance> | undefined
@@ -759,8 +983,19 @@ function useMergedRef(
   return useCallback(
     (node: HostInstance | null) => {
       own.current = node;
-      if (typeof forwarded === 'function') forwarded(node);
-      else if (forwarded) forwarded.current = node;
+      let cleanup: (() => void) | undefined;
+      if (typeof forwarded === 'function') {
+        const result = forwarded(node);
+        if (typeof result === 'function') cleanup = result;
+      } else if (forwarded) {
+        forwarded.current = node;
+      }
+      return () => {
+        own.current = null;
+        if (cleanup) cleanup();
+        else if (typeof forwarded === 'function') forwarded(null);
+        else if (forwarded) forwarded.current = null;
+      };
     },
     [own, forwarded]
   );
@@ -826,14 +1061,14 @@ export function useSafeAreaStyle(
   } = useResolvedProps(options);
   const modes = useEdgeModes(measure.edges);
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const onInsetsChangeRef = useRef(onInsetsChange);
-  useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
-  const handleInsets = useCallback((next: EdgeInsets) => {
-    setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
-    onInsetsChangeRef.current?.(next);
-  }, []);
+  const notify = useInsetsCallback(onInsetsChange);
+  const handleInsets = useCallback(
+    (next: EdgeInsets) => {
+      setInsets((previous) => (insetsEqual(previous, next) ? previous : next));
+      notify(next);
+    },
+    [notify]
+  );
 
   const adjustment =
     mode === 'padding' || mode === 'margin'
@@ -842,18 +1077,14 @@ export function useSafeAreaStyle(
   const offset = mode === 'offset' ? offsetStyle(style, insets) : null;
   // The probe sits in the root, so whatever moves the root moves it. Margin always does; offset only where the probe
   // is measured as drawn (a dynamic view, or measured from JS), since a static native view leaves transforms out.
-  const dx = insets.left - insets.right;
-  const dy = insets.top - insets.bottom;
-  const correction =
+  const correction = useStableInsets(
     mode === 'margin'
       ? adjustment!.added
       : mode === 'offset' &&
           (measure.granular === 'dynamic' || !NativeSafeAreaView)
-        ? { top: dy, right: -dx, bottom: -dy, left: dx }
-        : ZERO_INSETS;
-  const correctionKey = EDGES.map((edge) => correction[edge]).join(',');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stableCorrection = useMemo(() => correction, [correctionKey]);
+        ? offsetCorrection(insets)
+        : ZERO_INSETS
+  );
 
   const probePadding = useOwnPadding(style, mode === 'padding');
 
@@ -862,8 +1093,9 @@ export function useSafeAreaStyle(
       {...measure}
       edges={modes}
       mode="none"
-      correction={stableCorrection}
+      correction={correction}
       padding={probePadding}
+      holdContentSize={mode === 'padding'}
       onInsetsChange={handleInsets}
       pointerEvents="none"
       accessible={false}
