@@ -121,97 +121,95 @@ export function useMeasuredSafeArea({
   // Which way the elements around it scroll, read from the DOM on the web (a computed style per ancestor). Scrolling
   // doesn't change that, so measuring on a scroll frame reuses what the last measurement read.
   const scrollAxes = useRef<{ axes: ScrollAxes | null } | null>(null);
+  const scrolling = useRef(false);
 
-  /** Measures the element. `scrolled`: something scrolled, and nothing else changed. */
-  const measure = useCallback(
-    (scrolled = false) => {
-      const { metrics, regions, bands, version } = store.getSnapshot();
-      if (!metrics) return;
-      const element = measureRect(ref.current);
-      const provider = store.getProviderRect();
-      if (!element || !provider) return;
+  // Measures the element. Reads which way the elements around it scroll unless measuring for a scroll frame.
+  const measure = useCallback(() => {
+    const { metrics, regions, bands, version } = store.getSnapshot();
+    if (!metrics) return;
+    const element = measureRect(ref.current);
+    const provider = store.getProviderRect();
+    if (!element || !provider) return;
 
-      const current = applied.current;
-      const measured: Rect = {
-        x: element.x - provider.x,
-        y: element.y - provider.y,
-        width: element.width,
-        height: element.height,
+    const current = applied.current;
+    const measured: Rect = {
+      x: element.x - provider.x,
+      y: element.y - provider.y,
+      width: element.width,
+      height: element.height,
+    };
+    let rect = measured;
+    if (mode === 'offset') rect = removeOffset(rect, current.insets);
+    if (mode === 'margin') rect = withoutMargins(rect, current.margins);
+    if (current.correction) rect = withoutMargins(rect, current.correction);
+
+    if (!scrolling.current || !scrollAxes.current) {
+      scrollAxes.current = {
+        axes: scrollAxesOf(ref.current, store.getProviderNode()),
       };
-      let rect = measured;
-      if (mode === 'offset') rect = removeOffset(rect, current.insets);
-      if (mode === 'margin') rect = withoutMargins(rect, current.margins);
-      if (current.correction) rect = withoutMargins(rect, current.correction);
-
-      if (!scrolled || !scrollAxes.current) {
-        scrollAxes.current = {
-          axes: scrollAxesOf(ref.current, store.getProviderNode()),
-        };
-      }
-      const axes = scrollAxes.current.axes ?? scroll ?? NO_SCROLL;
-      const node = ref.current;
-      // App UI covers the element only when it's drawn on top of it. JS can tell that for accessories, from the order of
-      // the tree; anything else is assumed to.
-      const covers = (owner: number) => {
-        const other = store.getAccessoryNode(owner);
-        if (!other || !node) return true;
-        return avoidUnderlying
-          ? !areRelated(other, node)
-          : isDrawnAbove(other, node);
-      };
-      const computed = safeAreaViewInsets(rect, {
-        regions,
-        bands,
-        granular: granular || dynamic,
-        dynamic: tracking,
-        avoidScrollingEdges,
-        scroll: axes,
-        covers,
-        edges: activeEdges(modes),
-        avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-        spacing,
-        padding,
-        bounds: metrics,
-      });
-
-      const checked = guardContentSize(
-        measured,
-        version,
-        current.insets,
-        computed
-      );
-      const next = mode === 'padding' ? checked : computed;
-
-      notify(next);
-      setInsets((prev) => (insetsEqual(prev, next) ? prev : next));
-
-      if (accessory) {
-        // Where it's drawn, with its own offset: that's what covers the content beneath it.
-        store.setAccessoryNode(accessory.owner, node);
-        store.setAccessory(
-          accessory.owner,
-          accessoryRegion(store, accessory, measured)
-        );
-      }
-    },
-    [
-      store,
-      modes,
-      avoidKey,
-      spacing,
-      granular,
-      dynamic,
+    }
+    const axes = scrollAxes.current.axes ?? scroll ?? NO_SCROLL;
+    const node = ref.current;
+    // App UI covers the element only when it's drawn on top of it. JS can tell that for accessories, from the order of
+    // the tree; anything else is assumed to.
+    const covers = (owner: number) => {
+      const other = store.getAccessoryNode(owner);
+      if (!other || !node) return true;
+      return avoidUnderlying
+        ? !areRelated(other, node)
+        : isDrawnAbove(other, node);
+    };
+    const computed = safeAreaViewInsets(rect, {
+      regions,
+      bands,
+      granular: granular || dynamic,
+      dynamic: tracking,
       avoidScrollingEdges,
-      tracking,
-      mode,
-      scroll,
-      avoidUnderlying,
-      accessory,
+      scroll: axes,
+      covers,
+      edges: activeEdges(modes),
+      avoid: avoidKey.split(',') as SafeAreaRegionKind[],
+      spacing,
       padding,
-      notify,
-      guardContentSize,
-    ]
-  );
+      bounds: metrics,
+    });
+
+    const checked = guardContentSize(
+      measured,
+      version,
+      current.insets,
+      computed
+    );
+    const next = mode === 'padding' ? checked : computed;
+
+    notify(next);
+    setInsets((prev) => (insetsEqual(prev, next) ? prev : next));
+
+    if (accessory) {
+      // Where it's drawn, with its own offset: that's what covers the content beneath it.
+      store.setAccessoryNode(accessory.owner, node);
+      store.setAccessory(
+        accessory.owner,
+        accessoryRegion(store, accessory, measured)
+      );
+    }
+  }, [
+    store,
+    modes,
+    avoidKey,
+    spacing,
+    granular,
+    dynamic,
+    avoidScrollingEdges,
+    tracking,
+    mode,
+    scroll,
+    avoidUnderlying,
+    accessory,
+    padding,
+    notify,
+    guardContentSize,
+  ]);
 
   // Measure before the first paint, then whenever the regions or the provider change: the store's version says so.
   // Anything else in the snapshot (the device, the system bars, a back button) changes nothing here.
@@ -228,8 +226,15 @@ export function useMeasuredSafeArea({
 
   // A dynamic element also measures again as things scroll, where JS can see that.
   useEffect(() => {
-    if (tracking) return subscribeToScroll(() => measure(true));
-    return undefined;
+    if (!tracking) return undefined;
+    return subscribeToScroll(() => {
+      scrolling.current = true;
+      try {
+        measure();
+      } finally {
+        scrolling.current = false;
+      }
+    });
   }, [tracking, measure]);
 
   // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
