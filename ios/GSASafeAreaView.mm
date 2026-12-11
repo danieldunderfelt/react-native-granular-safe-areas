@@ -13,9 +13,6 @@
 
 using namespace facebook::react;
 
-static void *GSALayerContext = &GSALayerContext;
-static void *GSAScrollContext = &GSAScrollContext;
-
 /// Changes smaller than this are rounding noise from the coordinate conversions, not movement.
 static const CGFloat GSAEpsilon = 0.25;
 
@@ -353,22 +350,6 @@ static BOOL GSAIsBeingPresented(UIView *view)
   return controller.isBeingPresented;
 }
 
-/// Whether `transition` is a window size/rotation/fold transition rather than a navigation push/pop/presentation.
-/// Size transitions have no `from`/`to` view controllers; updating insets during them lets `offset` views move
-/// smoothly alongside rotations and folds instead of snapping once the animation ends.
-static BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
-{
-  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
-      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
-}
-
-/// Layer properties that move what's inside a view. Scroll views also move their content through `contentOffset`,
-/// which is observed on the view instead of their layer's `bounds`.
-static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
-{
-  return scrollView ? @[ @"position", @"transform" ] : @[ @"position", @"bounds", @"transform" ];
-}
-
 @interface GSASafeAreaView () <RCTMountingTransactionObserving>
 @end
 
@@ -392,9 +373,9 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   /// The scope the regions are in, which JS took them from: the view measures itself in that space (see
   /// `+[GSAProviderView spaceForScopeId:window:offset:bounds:]`). 0 for the window.
   NSInteger _scopeId;
-  /// Dynamic views: the views between this one and the provider (or the window), whose geometry is observed. Held, so
-  /// they can always be unobserved; released when this view leaves the window, which it does whenever they do.
-  NSArray<UIView *> *_observed;
+  /// Dynamic views: observes the views between this one and the provider (or the window). Stopped when this view leaves
+  /// the window.
+  GSAAncestorObserver *_Nullable _ancestors;
 
   /// The insets the view has: what JS measured from React Native's layout until the view has measured itself.
   UIEdgeInsets _insets;
@@ -559,19 +540,13 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context
+/// A dynamic view's ancestor moved, scrolled or changed its transform.
+- (void)ancestorMoved
 {
-  if (context == GSALayerContext || context == GSAScrollContext) {
-    // Synchronous, so the view is in its new place in the same frame. During a mounting transaction, the measurement
-    // at its end covers it.
-    if (!GSAMounting) {
-      [self measure];
-    }
-  } else {
-    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  // Synchronous, so the view is in its new place in the same frame. During a mounting transaction, the measurement at
+  // its end covers it.
+  if (!GSAMounting) {
+    [self measure];
   }
 }
 
@@ -596,7 +571,14 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
     for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
       [chain addObject:view];
     }
-    [self observe:chain];
+    if (_ancestors == nil) {
+      __weak __typeof(self) weakSelf = self;
+      _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:NO
+                                                          onChange:^(BOOL scrolled) {
+                                                            [weakSelf ancestorMoved];
+                                                          }];
+    }
+    [_ancestors observe:chain];
   }
   [self measure];
 }
@@ -639,7 +621,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   // While a screen transitions, things are only where they'll be once it's done, so a static view keeps what it has
   // (on mount, what JS measured from React Native's layout) and measures when it's over. A sheet or modal being
   // presented is the exception: its views are where they'll rest from the start, so it measures straight away, while
-  // the sheet is still sliding in.
+  // the sheet is still sliding in. So is a rotation, fold or window resize, so `offset` views move along with it
+  // instead of snapping once it ends.
   if (!_dynamic) {
     id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
     if (transition != nil) {
@@ -875,36 +858,9 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 
 #pragma mark - Observing (dynamic views)
 
-- (void)observe:(NSArray<UIView *> *)chain
-{
-  if ([chain isEqualToArray:_observed ?: @[]]) {
-    return;
-  }
-  [self stopObserving];
-  for (UIView *view in chain) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAObservedLayerKeys(scrollView)) {
-      [view.layer addObserver:self forKeyPath:key options:0 context:GSALayerContext];
-    }
-    if (scrollView) {
-      [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAScrollContext];
-    }
-  }
-  _observed = [chain copy];
-}
-
 - (void)stopObserving
 {
-  for (UIView *view in _observed) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAObservedLayerKeys(scrollView)) {
-      [view.layer removeObserver:self forKeyPath:key context:GSALayerContext];
-    }
-    if (scrollView) {
-      [view removeObserver:self forKeyPath:@"contentOffset" context:GSAScrollContext];
-    }
-  }
-  _observed = nil;
+  [_ancestors stop];
 }
 
 @end

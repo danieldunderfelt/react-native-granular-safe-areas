@@ -15,9 +15,6 @@
 
 using namespace facebook::react;
 
-static void *GSAAnchorLayerContext = &GSAAnchorLayerContext;
-static void *GSAAnchorScrollContext = &GSAAnchorScrollContext;
-
 static NSHashTable<GSAAnchorView *> *GSAAllAnchors(void)
 {
   static NSHashTable<GSAAnchorView *> *anchors;
@@ -35,13 +32,6 @@ static NSUInteger GSANextAnchorOrder = 1;
 static __weak UIWindow *GSARemovedButtonWindow;
 static CGRect GSARemovedButtonFrame;
 static CFTimeInterval GSARemovedButtonTime;
-
-/// Layer properties that can move, transform, clip, or hide an ancestor of the anchor.
-static NSArray<NSString *> *GSAAnchorObservedLayerKeys(BOOL scrollView)
-{
-  return scrollView ? @[ @"position", @"transform", @"hidden", @"opacity" ]
-                    : @[ @"position", @"bounds", @"transform", @"hidden", @"opacity" ];
-}
 
 @interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol, RCTMountingTransactionObserving>
 @end
@@ -74,12 +64,6 @@ static BOOL GSAHasPresentedModalOver(UIView *anchor)
     }
   }
   return NO;
-}
-
-static BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
-{
-  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
-      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
 }
 
 /// Whether the screen `anchor` is in is showing: in a window, neither hidden nor fully transparent through any of its
@@ -148,9 +132,9 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   BOOL _pendingFadeCheckScheduled;
   CFTimeInterval _lastAncestorAnimationTime;
   NSUInteger _anchorOrder;
-  /// Ancestor views between this anchor and its window whose transform, bounds, opacity, or visibility are observed so
-  /// UI-thread animations (Reanimated, Animated native driver, scrolling) update ownership without a React render.
-  NSArray<UIView *> *_observed;
+  /// Observes the views between this anchor and its window, so UI-thread animations (Reanimated, Animated's native
+  /// driver, scrolling) that move, clip, hide or fade them update ownership without a React render.
+  GSAAncestorObserver *_Nullable _ancestors;
 
   /// The screen's system back button, shown in the screen's root view so it moves and leaves with the screen.
   UIButton *_Nullable _button;
@@ -288,30 +272,24 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context
+/// An ancestor moved, scrolled, hid or faded.
+- (void)ancestorChanged:(BOOL)scrolled
 {
-  if (context == GSAAnchorLayerContext || context == GSAAnchorScrollContext) {
-    if (context == GSAAnchorLayerContext) {
-      _lastAncestorAnimationTime = CACurrentMediaTime();
+  if (!scrolled) {
+    _lastAncestorAnimationTime = CACurrentMediaTime();
+  }
+  CFTimeInterval pendingFade = 0;
+  BOOL showing = GSAIsShowing(self, &pendingFade);
+  if (pendingFade > 0) {
+    [self scheduleFadeRecheck:pendingFade];
+  }
+  if (showing != _reportedInWindow) {
+    [self scheduleCheck];
+    if (_button != nil) {
+      [GSAAnchorView updateSharedHostVisibility];
     }
-    CFTimeInterval pendingFade = 0;
-    BOOL showing = GSAIsShowing(self, &pendingFade);
-    if (pendingFade > 0) {
-      [self scheduleFadeRecheck:pendingFade];
-    }
-    if (showing != _reportedInWindow) {
-      [self scheduleCheck];
-      if (_button != nil) {
-        [GSAAnchorView updateSharedHostVisibility];
-      }
-    } else if (_buttonShown && !_buttonInteractive && !_reportedCanReleaseDisabled) {
-      [self scheduleDisableReleaseCheckWithDelay:0];
-    }
-  } else {
-    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  } else if (_buttonShown && !_buttonInteractive && !_reportedCanReleaseDisabled) {
+    [self scheduleDisableReleaseCheckWithDelay:0];
   }
 }
 
@@ -326,34 +304,19 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   for (UIView *view = self.superview; view != nil && view != window; view = view.superview) {
     [chain addObject:view];
   }
-  if ([chain isEqualToArray:_observed ?: @[]]) {
-    return;
+  if (_ancestors == nil) {
+    __weak __typeof(self) weakSelf = self;
+    _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:YES
+                                                        onChange:^(BOOL scrolled) {
+                                                          [weakSelf ancestorChanged:scrolled];
+                                                        }];
   }
-  [self stopObserving];
-  for (UIView *view in chain) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAAnchorObservedLayerKeys(scrollView)) {
-      [view.layer addObserver:self forKeyPath:key options:0 context:GSAAnchorLayerContext];
-    }
-    if (scrollView) {
-      [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAAnchorScrollContext];
-    }
-  }
-  _observed = [chain copy];
+  [_ancestors observe:chain];
 }
 
 - (void)stopObserving
 {
-  for (UIView *view in _observed) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAAnchorObservedLayerKeys(scrollView)) {
-      [view.layer removeObserver:self forKeyPath:key context:GSAAnchorLayerContext];
-    }
-    if (scrollView) {
-      [view removeObserver:self forKeyPath:@"contentOffset" context:GSAAnchorScrollContext];
-    }
-  }
-  _observed = nil;
+  [_ancestors stop];
 }
 
 - (void)scheduleCheck

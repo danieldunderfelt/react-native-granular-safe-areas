@@ -93,7 +93,7 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 - (void)handleHingeUpdate:(UIHingeInteractionUpdate *)update API_AVAILABLE(ios(27.1))
 {
   UIView *view = _view;
-  UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
+  UIWindow *window = GSAWindowOf(view);
   if (window == nil) {
     return;
   }

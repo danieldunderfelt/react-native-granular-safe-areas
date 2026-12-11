@@ -45,7 +45,7 @@ static NSDictionary *GSAInsets(UIEdgeInsets insets)
   };
 }
 
-static UIWindow *_Nullable GSAWindowOf(UIView *view)
+UIWindow *_Nullable GSAWindowOf(UIView *view)
 {
   return [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
 }

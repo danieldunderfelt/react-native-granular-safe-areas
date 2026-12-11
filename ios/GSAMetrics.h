@@ -43,6 +43,9 @@ FOUNDATION_EXTERN BOOL GSANavigationControllerOccupiesSlot(
     UINavigationController *navController,
     CGRect slotInWindow);
 
+/// The window `view` is in, or `view` itself when it's a window.
+FOUNDATION_EXTERN UIWindow *_Nullable GSAWindowOf(UIView *view);
+
 /// Everything the native side can see, for every window of the app. For bug reports and for working out new devices.
 FOUNDATION_EXTERN NSDictionary *GSADiagnostics(void);
 

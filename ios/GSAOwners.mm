@@ -66,6 +66,12 @@ id<UIViewControllerTransitionCoordinator> _Nullable GSATransitionCoordinator(UIV
   return screen != nil ? ((UIViewController *)screen.nextResponder).transitionCoordinator : nil;
 }
 
+BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
+{
+  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
+      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
+}
+
 BOOL GSAAreRelated(UIView *view, UIView *other)
 {
   return [view isDescendantOfView:other] || [other isDescendantOfView:view];
@@ -103,3 +109,79 @@ BOOL GSAIsDrawnAbove(UIView *view, UIView *other)
   }
   return NO;
 }
+
+#pragma mark - Following ancestors
+
+static void *GSAAncestorLayerContext = &GSAAncestorLayerContext;
+static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
+
+@implementation GSAAncestorObserver {
+  /// The layer keys observed on a scroll view, and on any other view. A scroll view moves its content through
+  /// `contentOffset`, which is observed on the view instead of its layer's `bounds`.
+  NSArray<NSString *> *_scrollViewLayerKeys;
+  NSArray<NSString *> *_layerKeys;
+  void (^_onChange)(BOOL scrolled);
+  NSArray<UIView *> *_Nullable _observed;
+}
+
+- (instancetype)initWithAppearance:(BOOL)appearance onChange:(void (^)(BOOL scrolled))onChange
+{
+  if (self = [super init]) {
+    _scrollViewLayerKeys =
+        appearance ? @[ @"position", @"transform", @"hidden", @"opacity" ] : @[ @"position", @"transform" ];
+    _layerKeys = [_scrollViewLayerKeys arrayByAddingObject:@"bounds"];
+    _onChange = [onChange copy];
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  [self stop];
+}
+
+- (void)observe:(NSArray<UIView *> *)views
+{
+  if ([views isEqualToArray:_observed ?: @[]]) {
+    return;
+  }
+  [self stop];
+  for (UIView *view in views) {
+    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
+    for (NSString *key in scrollView ? _scrollViewLayerKeys : _layerKeys) {
+      [view.layer addObserver:self forKeyPath:key options:0 context:GSAAncestorLayerContext];
+    }
+    if (scrollView) {
+      [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAAncestorScrollContext];
+    }
+  }
+  _observed = [views copy];
+}
+
+- (void)stop
+{
+  for (UIView *view in _observed) {
+    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
+    for (NSString *key in scrollView ? _scrollViewLayerKeys : _layerKeys) {
+      [view.layer removeObserver:self forKeyPath:key context:GSAAncestorLayerContext];
+    }
+    if (scrollView) {
+      [view removeObserver:self forKeyPath:@"contentOffset" context:GSAAncestorScrollContext];
+    }
+  }
+  _observed = nil;
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context
+{
+  if (context == GSAAncestorLayerContext || context == GSAAncestorScrollContext) {
+    _onChange(context == GSAAncestorScrollContext);
+  } else {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  }
+}
+
+@end
