@@ -465,6 +465,7 @@ function refineBand(
   const regions: SafeAreaRegion[] = cluster.frame
     ? [{ kind: 'status', edge, frame: cluster.frame }]
     : [];
+  regions.push(...columnCorners(band, cluster, metrics));
   for (const bar of verticalBars) {
     const clipped = intersection(bar, band);
     if (!clipped) continue;
@@ -481,6 +482,48 @@ function refineBand(
     });
   }
   return { regions, bars: verticalBars };
+}
+
+/**
+ * The display's rounded corners at the ends of a vertical bar band, which the whole band kept clear of, where the
+ * status cluster doesn't cover them. UIKit says how far its bar layout region keeps from each end (`barRegionInsets`:
+ * 2.33 pt at the top of the closed iPhone Duo's column in landscape-right, with the cluster at the bottom), and the top
+ * and bottom insets' bands cover what's within them: at the bottom of the column on the closed Duo in portrait, the
+ * region stops right at the 34 pt bottom inset, so there's nothing left to add. A corner hugs the top or the bottom:
+ * an element across the column's end moves down or up by that much, as UIKit's own bar items do, rather than out of
+ * the whole column.
+ */
+function columnCorners(
+  band: Rect,
+  cluster: StatusCluster,
+  metrics: GranularSafeAreaMetrics
+): SafeAreaRegion[] {
+  const region = metrics.barRegionInsets;
+  if (!region) return [];
+  const { insets } = metrics;
+  const corners: SafeAreaRegion[] = [];
+  const top = region.top - insets.top;
+  if (cluster.edge !== 'start' && top > ROUNDING_TOLERANCE) {
+    corners.push({
+      kind: 'cutout',
+      edge: 'top',
+      frame: { x: band.x, y: insets.top, width: band.width, height: top },
+    });
+  }
+  const bottom = region.bottom - insets.bottom;
+  if (cluster.edge !== 'end' && bottom > ROUNDING_TOLERANCE) {
+    corners.push({
+      kind: 'cutout',
+      edge: 'bottom',
+      frame: {
+        x: band.x,
+        y: maxY(band) - region.bottom,
+        width: band.width,
+        height: bottom,
+      },
+    });
+  }
+  return corners;
 }
 
 /**

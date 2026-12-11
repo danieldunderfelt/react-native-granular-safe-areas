@@ -284,6 +284,71 @@ describe('buildRegions', () => {
   });
 });
 
+describe('the rounded corners at the ends of a broken-down column', () => {
+  const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  it('keeps clear of the top corner when the cluster is at the bottom, by as much as UIKit says', () => {
+    // Without the native header, whose back button sits at the top of the column.
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
+      systemBars: [],
+      barContainersVisible: false,
+    };
+    const corner = metrics.barRegionInsets!.top;
+    expect(corner).toBeCloseTo(2.33, 2);
+    const regions = buildRegions(metrics);
+    expect(regions).toContainEqual({
+      kind: 'cutout',
+      edge: 'top',
+      frame: { x: 594, y: 0, width: 84, height: corner },
+    });
+    const options = {
+      regions,
+      bands: buildRegions(metrics, { granular: false }),
+      bounds: { width: 678, height: 466 },
+      granular: true,
+    };
+    // An element in the top-right corner moves down past it, as UIKit's bar items do, not out of the column.
+    expect(
+      safeAreaViewInsets({ x: 600, y: 0, width: 78, height: 20 }, options)
+    ).toEqual({ ...zero, top: corner });
+    // One that may only move sideways isn't pushed out of the whole column for it.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 678, height: 60 },
+        { ...options, edges: ['right'] }
+      )
+    ).toEqual(zero);
+  });
+
+  it('keeps clear of the bottom corner when UIKit keeps its bars further up than the bottom inset', () => {
+    const regions = buildRegions({
+      ...duo,
+      barRegionInsets: { top: 174, right: 6, bottom: 50, left: 376 },
+    });
+    expect(regions).toContainEqual({
+      kind: 'cutout',
+      edge: 'bottom',
+      frame: { x: 382, y: 628, width: 84, height: 16 },
+    });
+  });
+
+  it('adds nothing where the cluster or an inset band already covers the corner', () => {
+    // Portrait on the closed Duo: the cluster is at the top, and the bar layout region stops at the bottom inset.
+    for (const metrics of [
+      duo,
+      duoTabs,
+      fixtures.iPhoneDuoOuterLandscape,
+      fixtures.iPhoneDuoInnerLandscape,
+      fixtures.iPhoneDuoInnerSplitRight,
+    ]) {
+      expect(buildRegions(metrics).some((r) => r.kind === 'cutout')).toBe(
+        false
+      );
+    }
+  });
+});
+
 describe('resolveVerticalBarEdge', () => {
   it('maps trailing to the right in left-to-right layouts', () => {
     expect(resolveVerticalBarEdge(duo)).toBe('right');
