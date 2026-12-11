@@ -2,6 +2,11 @@
 
 #import "GSAMetricsMonitor.h"
 
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
+#import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/EventEmitters.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
@@ -9,7 +14,7 @@
 
 using namespace facebook::react;
 
-@interface GSAProviderView () <RCTGranularSafeAreaProviderViewViewProtocol>
+@interface GSAProviderView () <RCTGranularSafeAreaProviderViewViewProtocol, RCTMountingTransactionObserving>
 @end
 
 @implementation GSAProviderView {
@@ -145,10 +150,24 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
   [_monitor viewSafeAreaInsetsDidChange];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection
+{
+  [super traitCollectionDidChange:previousTraitCollection];
+  [_monitor viewTraitCollectionDidChange:previousTraitCollection];
+}
+
 - (void)updateConstraints
 {
   [_monitor viewUpdateConstraints];
   [super updateConstraints];
+}
+
+/// Any transaction can move the provider without resizing it, which doesn't lay it out: React Native moving it or one
+/// of its ancestors.
+- (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
+               withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
+{
+  [_monitor viewMayHaveMoved];
 }
 
 #pragma mark - Reporting

@@ -256,8 +256,16 @@ static void GSAObserveApplicationState(void)
 
 - (void)viewDidLayoutSubviews
 {
+  [self viewMayHaveMoved];
+}
+
+- (void)viewMayHaveMoved
+{
   // Only the host's own size or position can change what it reports; everything else has its own callback.
   UIView *view = _view;
+  if (view.window == nil) {
+    return;
+  }
   CGRect frameInWindow = [view convertRect:view.bounds toView:nil];
   if (CGRectEqualToRect(frameInWindow, _lastFrameInWindow)) {
     return;
@@ -273,6 +281,21 @@ static void GSAObserveApplicationState(void)
 - (void)viewSafeAreaInsetsDidChange
 {
   [self refresh];
+}
+
+- (void)viewTraitCollectionDidChange:(UITraitCollection *_Nullable)previousTraitCollection
+{
+  if (@available(iOS 17.0, *)) {
+    // Registered for the traits that matter instead, in -initWithView:onChange:.
+    return;
+  }
+  // Poses change the size classes; a right-to-left switch changes which side "trailing" is.
+  UITraitCollection *traits = _view.traitCollection;
+  if (traits.horizontalSizeClass != previousTraitCollection.horizontalSizeClass ||
+      traits.verticalSizeClass != previousTraitCollection.verticalSizeClass ||
+      traits.layoutDirection != previousTraitCollection.layoutDirection) {
+    [self refresh];
+  }
 }
 
 - (void)viewUpdateConstraints

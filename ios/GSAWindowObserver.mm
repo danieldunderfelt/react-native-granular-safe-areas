@@ -48,6 +48,12 @@
   [_monitor viewSafeAreaInsetsDidChange];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection
+{
+  [super traitCollectionDidChange:previousTraitCollection];
+  [_monitor viewTraitCollectionDidChange:previousTraitCollection];
+}
+
 - (void)updateConstraints
 {
   [_monitor viewUpdateConstraints];
