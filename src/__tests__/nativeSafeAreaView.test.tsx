@@ -91,7 +91,13 @@ jest.mock('../nativeBridge', () => {
   };
 });
 
-import { StrictMode, useState, type Context, type ReactElement } from 'react';
+import {
+  Profiler,
+  StrictMode,
+  useState,
+  type Context,
+  type ReactElement,
+} from 'react';
 import { ScrollView } from 'react-native';
 import {
   act,
@@ -960,5 +966,29 @@ describe('SafeAreaScope on iOS and Android', () => {
     expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
     act(() => tree.update(scope(true)));
     expect(native.providerRefreshes).toBe(refreshes + 1);
+    // The native view only reports changes: what it reported while paused is where it is.
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(duo));
+  });
+
+  it("doesn't re-render for the native view's reports while mocked, and follows them once it isn't", () => {
+    const seen = jest.fn();
+    const commits = jest.fn();
+    const scope = (mock: GranularSafeAreaMetrics | null) => (
+      <Profiler id="scope" onRender={commits}>
+        <SafeAreaScope testID="scope" mock={mock}>
+          <Regions seen={seen} />
+        </SafeAreaScope>
+      </Profiler>
+    );
+    const tree = render(scope(duo));
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(duo));
+    const count = commits.mock.calls.length;
+    const pro = fixtures.iPhone18ProPortrait;
+    reportMetrics(tree, 'scope', pro);
+    reportMetrics(tree, 'scope', fixtures.iPhoneDuoOuterLandscape);
+    reportMetrics(tree, 'scope', pro);
+    expect(commits).toHaveBeenCalledTimes(count);
+    act(() => tree.update(scope(null)));
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
   });
 });

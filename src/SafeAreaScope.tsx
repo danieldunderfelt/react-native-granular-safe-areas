@@ -98,8 +98,9 @@ export function SafeAreaScope({
   ...rest
 }: SafeAreaScopeProps) {
   const providerRef = useRef<HostInstance | null>(null);
+  // Kept in step in a layout effect rather than while rendering, so a render React throws away can't leave them wrong.
   const activeRef = useRef(active);
-  activeRef.current = active;
+  const followingRef = useRef(active && !mock);
   const wasActiveRef = useRef(active);
   const [store] = useState(
     () =>
@@ -112,6 +113,8 @@ export function SafeAreaScope({
   );
   const [nativeMetrics, setNativeMetrics] =
     useState<GranularSafeAreaMetrics | null>(null);
+  // What the native view reported last, also while paused or mocked: it only reports changes, so this is where it is.
+  const reportedRef = useRef<GranularSafeAreaMetrics | null>(null);
   const [layout, setLayout] = useState<Rect | null>(null);
   const safeAreaInsets = useContext(SafeAreaInsetsContext);
   const safeAreaFrame = useContext(SafeAreaFrameContext);
@@ -119,6 +122,17 @@ export function SafeAreaScope({
   // frame.
   const isNested = useContext(GranularSafeAreaContext) !== null;
   useEffect(() => registerStore(store), [store]);
+
+  // Native metrics are followed while active and not mocked. Following again picks up what the native view reported
+  // meanwhile, which a refresh doesn't send again unless something changed since.
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    const following = active && !mock;
+    if (following && !followingRef.current && reportedRef.current) {
+      setNativeMetrics(reportedRef.current);
+    }
+    followingRef.current = following;
+  }, [active, mock]);
 
   const measureSelf = useCallback(() => {
     const rect = measureRect(providerRef.current);
@@ -149,9 +163,11 @@ export function SafeAreaScope({
 
   const handleMetricsChange = useCallback(
     (event: NativeSyntheticEvent<MetricsChangeEvent>) => {
-      if (!activeRef.current) return;
       const next = parseMetrics(event.nativeEvent.payload);
-      if (next) setNativeMetrics(next);
+      if (!next) return;
+      reportedRef.current = next;
+      // Paused (a hidden screen) or mocked: nothing to lay out again for, so nothing re-renders.
+      if (followingRef.current) setNativeMetrics(next);
     },
     []
   );
