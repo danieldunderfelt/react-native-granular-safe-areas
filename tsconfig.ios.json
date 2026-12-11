@@ -1,6 +1,7 @@
 {
-  // The iOS files, as Metro resolves them (`nativeBridge.ios.ts`, or a `.native` one), so the code that imports them is
-  // checked against their types too. The plain tsconfig.json resolves the files for the web and other platforms.
+  // The iOS files, as Metro resolves them (an `.ios` one, else a `.native` one such as `nativeBridge.native.tsx`), so the
+  // code that imports them is checked against their types too. The plain tsconfig.json resolves the files for the web
+  // and other platforms.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "moduleSuffixes": [".ios", ".native", ""]
