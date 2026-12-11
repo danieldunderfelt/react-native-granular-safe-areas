@@ -141,7 +141,10 @@ const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
 /** The window the default store starts from. Set before anything reads it. */
 native.windowMetrics = JSON.stringify(duo);
 
-/** Where each host view is on screen, by test ID: a rectangle, or a function that lays it out. */
+/**
+ * Where each host view is on screen, by test ID (`probe` for `useSafeAreaStyle`'s): a rectangle, or a function that
+ * lays it out.
+ */
 let rects: Record<string, Rect | (() => Rect)> = {};
 const mounted: ReactTestRenderer[] = [];
 
@@ -150,7 +153,15 @@ function render(element: ReactElement) {
   act(() => {
     renderer = create(element, {
       createNodeMock: (node) => {
-        const testID = (node.props as { testID?: string }).testID;
+        const props = node.props as {
+          testID?: string;
+          importantForAccessibility?: string;
+        };
+        const testID =
+          props.testID ??
+          (props.importantForAccessibility === 'no-hide-descendants'
+            ? 'probe'
+            : undefined);
         return {
           getBoundingClientRect: () => {
             const rect = testID ? rects[testID] : undefined;
@@ -750,6 +761,35 @@ describe('content-sized views on iOS and Android', () => {
     // A view that doesn't grow with its padding takes what the native side reports.
     reportFromNative(tree, 'fixed', { top: 0, right: 16, bottom: 0, left: 0 });
     expect(applied(tree, 'fixed')).toEqual({ paddingRight: 16 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('keeps the padding of a useSafeAreaStyle root sized by its content the same way', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let padding = 0;
+    // The probe fills a pill as wide as its content plus the padding the hook gives it.
+    rects = {
+      probe: () => ({ x: 330, y: 40, width: 60 + padding, height: 30 }),
+    };
+    function Pill() {
+      const safeArea = useSafeAreaStyle({ granular: true, edges: ['right'] });
+      padding =
+        (safeArea.style as { paddingRight?: number } | null)?.paddingRight ?? 0;
+      return safeArea.probe;
+    }
+    const tree = render(<Pill />);
+    expect(padding).toBe(8);
+    const probe = tree.root.find(
+      (node) =>
+        isHost(node, 'NativeSafeArea') && node.props.testID === undefined
+    );
+    act(() =>
+      (probe.props.onInsetsChange as (event: unknown) => void)({
+        nativeEvent: { top: 0, right: 16, bottom: 0, left: 0 },
+      })
+    );
+    expect(padding).toBe(8);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });

@@ -361,6 +361,11 @@ export type ImplProps = Omit<SafeAreaViewProps, 'accessory'> & {
    * so corner regions skip the sideways exit when the view's padding already clears them.
    */
   padding?: EdgeInsets;
+  /**
+   * `useSafeAreaStyle`'s probe in `mode="padding"`: the root it fills is padded with its insets, so it grows with them
+   * when it's sized by its content, as a `SafeAreaView` in `mode="padding"` does.
+   */
+  holdContentSize?: boolean;
 };
 
 export function SafeAreaViewImpl(props: ImplProps) {
@@ -765,6 +770,7 @@ function NativeBackedSafeAreaView({
   accessory,
   correction,
   padding,
+  holdContentSize = false,
   style,
   children,
   ref,
@@ -785,7 +791,7 @@ function NativeBackedSafeAreaView({
     ref,
     // The native side translates the view itself: JS only passes the insets on.
     keepInsets: mode !== 'offset',
-    holdContentSize: mode === 'padding',
+    holdContentSize: mode === 'padding' || holdContentSize,
   });
   const { report } = native;
   const handleInsetsChange = useCallback(
@@ -840,6 +846,7 @@ function MeasuredSafeAreaView({
   accessory,
   correction,
   padding,
+  holdContentSize,
   style,
   onLayout,
   children,
@@ -868,6 +875,7 @@ function MeasuredSafeAreaView({
     accessory,
     correction,
     padding: ownPadding,
+    holdContentSize,
   });
   const setRef = useMergedRef(measured.ref, forwardedRef);
   return (
@@ -1087,6 +1095,7 @@ export function useSafeAreaStyle(
       mode="none"
       correction={correction}
       padding={probePadding}
+      holdContentSize={mode === 'padding'}
       onInsetsChange={handleInsets}
       pointerEvents="none"
       accessible={false}

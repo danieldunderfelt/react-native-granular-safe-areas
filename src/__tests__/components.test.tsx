@@ -610,6 +610,45 @@ describe('SafeAreaView', () => {
     warn.mockRestore();
   });
 
+  it('keeps the padding of a useSafeAreaStyle root sized by its content instead of chasing it', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let padding = 0;
+    function Pill() {
+      const safeArea = useSafeAreaStyle({ granular: true, edges: ['right'] });
+      padding =
+        (safeArea.style as { paddingRight?: number } | null)?.paddingRight ?? 0;
+      return safeArea.probe;
+    }
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <Pill />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { importantForAccessibility?: string })
+                .importantForAccessibility === 'no-hide-descendants'
+                ? { x: 330, y: 40, width: 60 + padding, height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(padding).toBe(8);
+    const probe = renderer!.root.find(
+      (node) =>
+        typeof node.type === 'string' &&
+        node.props.importantForAccessibility === 'no-hide-descendants'
+    );
+    act(() => probe.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(padding).toBe(8);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('only holds the insets of a view that applies them as padding: one that leaves them to its content follows', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     // Something else grows the view by exactly what it reported, as a content-sized one would grow by its padding.

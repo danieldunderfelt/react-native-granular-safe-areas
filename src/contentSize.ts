@@ -46,7 +46,7 @@ export function useContentSizeGuard() {
       if (typeof __DEV__ !== 'undefined' && __DEV__ && !warned.current) {
         warned.current = true;
         console.warn(
-          `react-native-granular-safe-areas: a SafeAreaView in mode="padding" is sized by its content ${
+          `react-native-granular-safe-areas: a view padded with its insets (mode="padding") is sized by its content ${
             horizontal ? 'horizontally' : 'vertically'
           }, so padding can't move its content. Use mode="offset" for it. Element: ${JSON.stringify(rect)}.`
         );
