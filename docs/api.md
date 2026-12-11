@@ -99,7 +99,8 @@ window's. Never needed at the app root or in native modals. Takes `ViewProps`, p
 | `debug` | `boolean` | `false` | Draw `SafeAreaDebugOverlay` over the scope |
 | `defaults` | `SafeAreaDefaultsOptions` | | `SafeAreaDefaults` for every view inside the scope |
 
-Views and hooks inside measure relative to the scope.
+Views and hooks inside it in React measure relative to the scope, even where a portal or a modal presented from inside
+it takes them. Views outside it, including other views in the same window, keep using the window.
 
 ### `useSafeAreaInsetsFor(placement?, options?): EdgeInsets`
 
@@ -183,7 +184,7 @@ type SystemBars = {
 
 type SystemTabBar = {
   edge: Edge; // where the system puts a tab bar here (visible tab bar edge, vertical bar edge on closed Duo / Split View, 'top' on regular-width iPad, 'bottom' elsewhere)
-  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible
+  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
 };
 
 type SharedTopBand = {
@@ -277,7 +278,9 @@ Returns `{ shown: boolean }`.
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
 `GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaGranularMode`, `GranularPlacement`, `SafeAreaRegion`,
-`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics`, `AndroidInsetSources`, `ReservedRegionFrame`,
+`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side always reports `tabBarFrame`: `null`
+without a tab bar, and always on Android; metrics without it have no tab bar), `AndroidInsetSources`,
+`ReservedRegionFrame`,
 `SystemBarFrame`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`,
 `SystemTabBar`, `SharedTopBand`, `SystemControls`, `ScrollEdgeBleedProps`, `SystemBackButtonProps`,
 `SystemBackButtonIcon`, `HeaderNavigation`, `HeaderItemOf`, `NavigationOptionsOf`, `OverflowMenuOptions`,

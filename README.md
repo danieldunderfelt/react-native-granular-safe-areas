@@ -58,6 +58,20 @@ cd ios && pod install
 Zero-config setup: there's no provider or scope to mount, in the app or in its modals, and nothing to add to Gradle.
 Expo: use a development build (`npx expo run:ios`, `npx expo run:android`); there's no config plugin to add.
 
+On the web, Metro (Expo) needs nothing either. Bundlers built on webpack 5 (Next.js, Storybook's webpack builder) need
+one setting: the package is ES modules (`"type": "module"`), and it imports its platform files without an extension
+(`./nativeBridge`, so each platform picks its own), which webpack rejects in ES modules unless `fullySpecified` is off
+for it:
+
+```js
+// webpack.config.js, or `webpack: (config) => { ... }` in next.config.js
+config.module.rules.push({
+  test: /\.js$/,
+  include: /node_modules[\\/]react-native-granular-safe-areas[\\/]/,
+  resolve: { fullySpecified: false },
+});
+```
+
 ## Usage
 
 ### `SafeAreaView`
@@ -194,7 +208,8 @@ its insets.
 
 `granular="dynamic"` makes a view follow its position as it moves, whatever moves it: scrolling, layout changes,
 gestures, screen transitions, and animations from Reanimated or Animated's native driver. On iOS it observes the
-geometry of every view between itself and the window, and measures itself again in the same frame as one of them moves.
+geometry of every view between itself and its `SafeAreaScope`, or the window when it has no scope or sits outside the
+scope's view (a portal, a modal), and measures itself again in the same frame as one of them moves.
 On Android it checks where it is before each frame is drawn. Nothing runs in JavaScript while it moves. In a scroll
 view it ignores the regions on the scrolling edges, so it doesn't stick under the home indicator as it scrolls past.
 
@@ -407,7 +422,8 @@ type SafeAreaRegion = {
 - `tabBar`: `{ edge, frame }`. `edge` is where the system puts a tab bar here whether or not the app has one (the visible
   UIKit tab bar's edge, `'right'`/`'left'` on closed Duo or inner Split View, `'top'` in a regular-width iPad window,
   `'bottom'` everywhere else). `frame` is the visible UIKit tab bar's `{ x, y, width, height }` in window/scope
-  coordinates, or `null` when none is visible.
+  coordinates, or `null` when none is visible. It comes only from what the platform reports (`tabBarFrame` in the
+  metrics; Android has no system tab bar, so it's always `null` there), never from other bars.
 - `bottomBarInset`: on iOS 27.1+, UIKit's `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` (or `null`
   elsewhere) — how far above the bottom edge UIKit floats a 48 pt bottom bar so a custom composer or action bar aligns
   with the system tab bar.
@@ -702,7 +718,8 @@ keep clear of as well.
   to match. `fixtures` (exported from `react-native-granular-safe-areas/testing`) has the Duo closed in portrait
   (plain, with native tabs, with a native header) and landscape (camera top or bottom), open in landscape, Split View
   left/right, and portrait, folded like a book, a regular iPhone, an iPad full screen and in a smaller window, and a
-  Pixel 10 in portrait and landscape, recorded on the simulators and the emulator.
+  Pixel 10 in portrait and landscape. They were recorded on the simulators and the emulator, except the regular iPhone
+  (`iPhone18ProPortrait`) and the Duo's Split View right half (`iPhoneDuoInnerSplitRight`), which are estimates.
 - **debug**: `debug` draws the regions over the scope, labelled with their kinds, with a caption saying how many there
   are. Without a scope, render `<SafeAreaDebugOverlay />` from `react-native-granular-safe-areas/diagnostics` last in
   the app's root view. Native sheets and modals are drawn above it; render one in them too.
@@ -711,8 +728,9 @@ keep clear of as well.
   and refreshes when `active` becomes `true` again.
 - **set defaults**: `defaults={{ edges: ['left', 'right'], granular: true }}` applies `SafeAreaDefaults` for the views
   inside.
-- **scope a custom overlay**: views and `useSafeAreaInsetsFor` inside measure relative to it. Native modals and sheets
-  don't need this.
+- **scope a custom overlay**: views and `useSafeAreaInsetsFor` inside it in React measure relative to it, even where a
+  portal or a modal presented from inside it takes them. Views outside it, including other views in the same window,
+  keep using the window. Native modals and sheets don't need this.
 
 ```tsx
 import { SafeAreaScope } from 'react-native-granular-safe-areas';
@@ -741,7 +759,8 @@ Jest can't `require`, so mock them all as above. The mock has `/testing`'s geome
 its `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the mock's store.
 
 By default it's a device with nothing to avoid. To test a layout such as the iPhone Duo's, give it one of `fixtures`,
-for a subtree or for the whole test:
+for a subtree or for the whole test. Metrics of your own show a tab bar only with `tabBarFrame` (and usually
+`tabBarEdge`); it isn't inferred from `systemBars`. The recorded fixtures with a tab bar have both.
 
 ```tsx
 import { SafeAreaScope } from 'react-native-granular-safe-areas';
