@@ -123,10 +123,14 @@ export function acrossBand(edge: Edge, band: Rect, frame: Rect): Rect | null {
 }
 
 /**
- * Frames along a band on `edge`, sorted along it, with the ones that overlap or touch merged into one. The frames
- * span the band's depth, as {@link acrossBand} makes them.
+ * Frames along a band on `edge`, sorted along it, with the ones that overlap merged into one, and those that only
+ * touch too unless `touching` is `false`. The frames span the band's depth, as {@link acrossBand} makes them.
  */
-export function mergeAlong(edge: Edge, frames: readonly Rect[]): Rect[] {
+export function mergeAlong(
+  edge: Edge,
+  frames: readonly Rect[],
+  touching = true
+): Rect[] {
   const horizontal = edge === 'top' || edge === 'bottom';
   const start = (r: Rect) => (horizontal ? r.x : r.y);
   const end = (r: Rect) => (horizontal ? maxX(r) : maxY(r));
@@ -134,7 +138,10 @@ export function mergeAlong(edge: Edge, frames: readonly Rect[]): Rect[] {
   const out: Rect[] = [];
   for (const frame of sorted) {
     const last = out[out.length - 1];
-    if (last && start(frame) <= end(last)) {
+    if (
+      last &&
+      (touching ? start(frame) <= end(last) : start(frame) < end(last))
+    ) {
       const to = Math.max(end(last), end(frame));
       out[out.length - 1] = horizontal
         ? { ...last, width: to - last.x }

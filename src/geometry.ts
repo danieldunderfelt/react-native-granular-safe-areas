@@ -1,4 +1,5 @@
 import { buildAndroidRegions, getAndroidSystemControls } from './android';
+import { layOutStrip } from './controls';
 import { foldOrientation, foldRegions, isDivisionActive } from './folds';
 import {
   bandRect,
@@ -1152,7 +1153,11 @@ export type SystemControls = {
   edge: Edge;
   /** The whole strip: the inset band on that edge. */
   strip: Rect;
-  /** What the system has in the strip: the status cluster, its controls, and the end beyond where controls may go. */
+  /**
+   * What the system has in the strip: the status cluster, its controls, the end beyond where controls may go, and the
+   * controls of your own in `extra`, from start to end. Ones that overlap (your back button over UIKit's) are one;
+   * ones that only touch (the back button right below the status cluster) stay apart.
+   */
   occupied: Rect[];
   /** The stretches of the strip nothing occupies, where your own controls may go, from start to end. */
   free: Rect[];
@@ -1179,7 +1184,7 @@ export type SystemControls = {
   /**
    * Where the system's controls start along the strip: a y for a vertical strip, an x for a horizontal one. On the
    * iPhone Duo, the top of the back button's slot (below a top status cluster, or 24 pt from the top when the cluster
-   * sits at the bottom).
+   * sits at the bottom). In an Android caption bar, where its first window button starts.
    */
   start: number;
   /**
@@ -1195,28 +1200,6 @@ export type SystemControls = {
    */
   hasBars: boolean;
 };
-
-/** Inter-item gap between system control capsules in a vertical bar or caption bar. */
-const SYSTEM_CONTROL_ITEM_GAP = 8;
-
-function countAvailableSlots(
-  free: readonly Rect[],
-  edge: Edge,
-  itemSize: number
-): number {
-  if (itemSize <= 0) return 0;
-  const horizontal = edge === 'top' || edge === 'bottom';
-  let total = 0;
-  for (const stretch of free) {
-    const span = horizontal ? stretch.width : stretch.height;
-    if (span >= itemSize) {
-      total += Math.floor(
-        (span + SYSTEM_CONTROL_ITEM_GAP) / (itemSize + SYSTEM_CONTROL_ITEM_GAP)
-      );
-    }
-  }
-  return total;
-}
 
 /**
  * The system controls strip where these metrics are, or `null` when there isn't one, or the platform can't say what's
@@ -1238,23 +1221,20 @@ export function getSystemControls(
     width: column.width,
     height,
   });
-  const occupied: Rect[] = [];
-  if (bar.top > column.y) occupied.push(across(column.y, bar.top - column.y));
+  const taken: Rect[] = [];
+  if (bar.top > column.y) taken.push(across(column.y, bar.top - column.y));
   for (const item of [...bar.items, ...extra]) {
     const clipped = intersection(item, column);
-    if (clipped) occupied.push(across(clipped.y, clipped.height));
+    if (clipped) taken.push(across(clipped.y, clipped.height));
   }
   if (bar.bottom < maxY(column))
-    occupied.push(across(bar.bottom, maxY(column) - bar.bottom));
-  occupied.sort((a, b) => a.y - b.y);
-
-  const free: Rect[] = [];
-  let start = column.y;
-  for (const taken of occupied) {
-    if (taken.y > start) free.push(across(start, taken.y - start));
-    start = Math.max(start, maxY(taken));
-  }
-  if (start < maxY(column)) free.push(across(start, maxY(column) - start));
+    taken.push(across(bar.bottom, maxY(column) - bar.bottom));
+  const { occupied, free, availableSlots } = layOutStrip(
+    bar.edge,
+    column,
+    taken,
+    VERTICAL_BAR_ITEM_SIZE
+  );
 
   return {
     edge: bar.edge,
@@ -1262,7 +1242,7 @@ export function getSystemControls(
     occupied,
     free,
     itemSize: VERTICAL_BAR_ITEM_SIZE,
-    availableSlots: countAvailableSlots(free, bar.edge, VERTICAL_BAR_ITEM_SIZE),
+    availableSlots,
     center: bar.centerX,
     status: bar.status ? rectOf(bar.status) : null,
     statusEdge: bar.statusEdge,

@@ -1,10 +1,10 @@
+import { layOutStrip } from './controls';
 import { foldRegions } from './folds';
 import type { BuildRegionsOptions, SystemControls } from './geometry';
 import {
   acrossBand,
   bandRect,
   EDGES,
-  maxX,
   mergeAlong,
   ROUNDING_TOLERANCE,
 } from './rect';
@@ -201,45 +201,14 @@ export function getAndroidSystemControls(
   if (!buttons || buttons.some((region) => region.kind !== 'controls')) {
     return null;
   }
-  const occupied = mergeAlong(edge, [
-    ...buttons.map((region) => region.frame),
-    ...extra.flatMap((rect) => {
-      const frame = acrossBand(edge, strip, rect);
-      return frame ? [frame] : [];
-    }),
-  ]);
-  const free: Rect[] = [];
-  let start = strip.x;
-  for (const taken of occupied) {
-    if (taken.x > start) {
-      free.push({
-        x: start,
-        y: strip.y,
-        width: taken.x - start,
-        height: strip.height,
-      });
-    }
-    start = Math.max(start, maxX(taken));
-  }
-  if (start < maxX(strip)) {
-    free.push({
-      x: start,
-      y: strip.y,
-      width: maxX(strip) - start,
-      height: strip.height,
-    });
-  }
+  const system = buttons.map((region) => region.frame);
   const itemSize = strip.height;
-  const availableSlots =
-    itemSize > 0
-      ? free.reduce(
-          (sum, stretch) =>
-            stretch.width >= itemSize
-              ? sum + Math.floor((stretch.width + 8) / (itemSize + 8))
-              : sum,
-          0
-        )
-      : 0;
+  const { occupied, free, availableSlots } = layOutStrip(
+    edge,
+    strip,
+    [...system, ...framesAcross(edge, strip, extra)],
+    itemSize
+  );
   return {
     edge,
     strip,
@@ -250,7 +219,8 @@ export function getAndroidSystemControls(
     center: strip.y + strip.height / 2,
     status: null,
     statusEdge: null,
-    start: strip.x,
+    // Where the system's own window buttons start, as on iOS where its controls start: not your own.
+    start: Math.min(...system.map((frame) => frame.x)),
     cameras: [],
     hasBars: true,
   };
