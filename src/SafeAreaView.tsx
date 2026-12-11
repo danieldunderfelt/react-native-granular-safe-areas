@@ -248,6 +248,13 @@ const SafeAreaViewInsetsContext = createContext<SafeAreaViewInsetsContextValue>(
 );
 SafeAreaViewInsetsContext.displayName = 'SafeAreaViewInsetsContext';
 
+/**
+ * A new object whenever a view around the component changes the padding or margin it applies its insets with, which
+ * moves everything inside it. A view that measured itself from JS before that happened measures again.
+ */
+const EnclosingLayoutContext = createContext<object>(Object.freeze({}));
+EnclosingLayoutContext.displayName = 'EnclosingLayoutContext';
+
 export type ParentSafeAreaStyleOptions = {
   /**
    * Edges to apply from the enclosing `SafeAreaView`. Defaults to the enclosing view's own edge modes (including
@@ -492,7 +499,7 @@ export function useNativeSafeArea({
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
   const latest = useRef<EdgeInsets>(ZERO_INSETS);
   const notify = useInsetsCallback(onInsetsChange);
-  const report = useCallback(
+  const apply = useCallback(
     (next: EdgeInsets) => {
       latest.current = next;
       if (keepInsets) {
@@ -503,6 +510,15 @@ export function useNativeSafeArea({
       notify(next);
     },
     [keepInsets, notify]
+  );
+  // Once the native side has reported, it's the one source of truth.
+  const nativeReported = useRef(false);
+  const report = useCallback(
+    (next: EdgeInsets) => {
+      nativeReported.current = true;
+      apply(next);
+    },
+    [apply]
   );
   // A view that starts reading its insets (out of `offset` mode) catches up with the latest.
   useLayoutEffect(() => {
@@ -527,13 +543,11 @@ export function useNativeSafeArea({
     [store, accessory]
   );
 
-  // Measure once from JS, from React Native's layout, so the first frame is already right. The native side starts
-  // from this, and takes over as soon as it can measure itself: in a screen that's still transitioning in, that's
-  // once the transition is done.
   const ref = useRef<HostInstance | null>(null);
   const setRef = useMergedRef(ref, forwardedRef);
   const scroll = useScrollViewAxes();
   const [initialInsets, setInitialInsets] = useState<EdgeInsets>(ZERO_INSETS);
+  const enclosingLayout = useContext(EnclosingLayoutContext);
 
   // Register the accessory host node whenever the view becomes an accessory (including after mount), and re-tag an
   // already-reported region immediately if `accessory`'s edge changes without the native view moving.
@@ -554,7 +568,10 @@ export function useNativeSafeArea({
     }
   }, [store, accessory]);
 
-  useLayoutEffect(() => {
+  // Measures from JS, from React Native's layout, so the first frame is already right. The native side starts from
+  // this, and takes over as soon as it can measure itself: in a screen that's still transitioning in, that's once the
+  // transition is done.
+  const measure = useCallback(() => {
     const snapshot = store.getSnapshot();
     const node = ref.current;
     const element = measureRect(node);
@@ -587,10 +604,52 @@ export function useNativeSafeArea({
     setInitialInsets((previous) =>
       insetsEqual(previous, initial) ? previous : initial
     );
-    report(initial);
-    // Only on mount: afterwards the native side is the one source of truth.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    apply(initial);
+  }, [
+    store,
+    underlying,
+    granular,
+    dynamic,
+    avoidScrollingEdges,
+    scroll,
+    modes,
+    avoidKey,
+    spacing,
+    padding,
+    apply,
+  ]);
+  const measureRef = useRef(measure);
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  });
+
+  // What the view measured on mount can still change before the first frame is painted: inside a `SafeAreaScope`
+  // that mounted with it, the scope only publishes its regions after the views inside have mounted, and a view around
+  // this one applies its padding only once it has measured too. Both happen in layout effects, so React Native lays
+  // them out before painting, and measuring again then is still in time. Afterwards (from the next turn of the event
+  // loop, or once the native side has reported) only the native side measures: JS could only fight it.
+  const settling = useRef(true);
+  useLayoutEffect(() => {
+    settling.current = true;
+    if (!nativeReported.current) measureRef.current();
+    const unsubscribe = store.subscribe(() => {
+      if (settling.current && !nativeReported.current) measureRef.current();
+    });
+    const timer = setTimeout(() => {
+      settling.current = false;
+      unsubscribe();
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [store]);
+  const enclosingLayoutRef = useRef(enclosingLayout);
+  useLayoutEffect(() => {
+    if (enclosingLayoutRef.current === enclosingLayout) return;
+    enclosingLayoutRef.current = enclosingLayout;
+    if (settling.current && !nativeReported.current) measureRef.current();
+  }, [enclosingLayout]);
 
   // New elements usually mean navigation, which can change the system bars.
   useEffect(() => {
@@ -687,6 +746,7 @@ function NativeBackedSafeAreaView({
       <ChildInsets
         insets={reported ? native.insets : ZERO_INSETS}
         modes={native.modes}
+        applied={mode === 'padding' || mode === 'margin'}
       >
         {children}
       </ChildInsets>
@@ -747,6 +807,7 @@ function MeasuredSafeAreaView({
       <ChildInsets
         insets={mode === 'offset' ? ZERO_INSETS : measured.insets}
         modes={modes}
+        applied={mode === 'padding' || mode === 'margin'}
       >
         {children}
       </ChildInsets>
@@ -758,10 +819,13 @@ function MeasuredSafeAreaView({
 export function ChildInsets({
   insets,
   modes = DEFAULT_INSETS_CONTEXT.modes,
+  applied = false,
   children,
 }: {
   insets: EdgeInsets;
   modes?: Readonly<Record<Edge, EdgeMode>>;
+  /** Whether the view applies `insets` to its own layout, as padding or margin, which moves what's inside it. */
+  applied?: boolean;
   children?: SafeAreaViewProps['children'];
 }) {
   const value = useMemo(() => ({ insets, modes }), [insets, modes]);
@@ -773,10 +837,16 @@ export function ChildInsets({
     }),
     [insets, modes]
   );
+  const enclosing = useContext(EnclosingLayoutContext);
+  const layoutInsets = applied ? insets : ZERO_INSETS;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => ({}), [enclosing, layoutInsets]);
   return (
-    <SafeAreaViewInsetsContext.Provider value={value}>
-      {typeof children === 'function' ? children(render) : children}
-    </SafeAreaViewInsetsContext.Provider>
+    <EnclosingLayoutContext.Provider value={layout}>
+      <SafeAreaViewInsetsContext.Provider value={value}>
+        {typeof children === 'function' ? children(render) : children}
+      </SafeAreaViewInsetsContext.Provider>
+    </EnclosingLayoutContext.Provider>
   );
 }
 

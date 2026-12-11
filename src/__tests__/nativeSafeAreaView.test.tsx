@@ -52,10 +52,15 @@ const native = {
   providerRefreshes: 0,
 };
 
+/** The props each native view with a test ID rendered with last, which is what it's laid out with. */
+const mockRendered: Record<string, Record<string, unknown>> = {};
+
 jest.mock('../nativeBridge', () => {
   const { createElement } = jest.requireActual('react');
-  const host = (name: string) => (props: Record<string, unknown>) =>
-    createElement(name, props);
+  const host = (name: string) => (props: Record<string, unknown>) => {
+    if (typeof props.testID === 'string') mockRendered[props.testID] = props;
+    return createElement(name, props);
+  };
   return {
     isNativeModuleAvailable: true,
     NativeProviderView: host('NativeProvider'),
@@ -124,9 +129,8 @@ const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
 /** The window the default store starts from. Set before anything reads it. */
 native.windowMetrics = JSON.stringify(duo);
 
-/** Where each host view is on screen, by test ID: a rectangle, or a function of its current props. */
-let rects: Record<string, Rect | ((props: Record<string, unknown>) => Rect)> =
-  {};
+/** Where each host view is on screen, by test ID: a rectangle, or a function that lays it out. */
+let rects: Record<string, Rect | (() => Rect)> = {};
 const mounted: ReactTestRenderer[] = [];
 
 function render(element: ReactElement) {
@@ -138,10 +142,7 @@ function render(element: ReactElement) {
         return {
           getBoundingClientRect: () => {
             const rect = testID ? rects[testID] : undefined;
-            if (typeof rect === 'function') {
-              return rect(hostProps(renderer, testID!));
-            }
-            return rect ?? SCREEN;
+            return (typeof rect === 'function' ? rect() : rect) ?? SCREEN;
           },
         };
       },
@@ -164,13 +165,6 @@ function nativeView(tree: ReactTestRenderer, testID: string) {
   return tree.root.find(
     (node) => isHost(node, 'NativeSafeArea') && node.props.testID === testID
   );
-}
-
-/** The current props of the host view with `testID`. */
-function hostProps(tree: ReactTestRenderer, testID: string) {
-  return tree.root.find(
-    (node) => typeof node.type === 'string' && node.props.testID === testID
-  ).props as Record<string, unknown>;
 }
 
 /** Sends `insets` from the native side of the view with `testID`, the way it reports them. */
@@ -385,22 +379,132 @@ describe('SafeAreaView on iOS and Android', () => {
 
   it('measures and cleans up the same way under StrictMode', () => {
     const onInsetsChange = jest.fn();
-    const tree = render(
+    const scoped = jest.fn();
+    const kinds = jest.fn();
+    function Regions() {
+      kinds(
+        useSafeAreaRegions().filter((region) => region.kind === 'accessory')
+      );
+      return null;
+    }
+    const app = (showBar: boolean) => (
       <StrictMode>
         <SafeAreaView
           testID="view"
           edges={['right']}
           onInsetsChange={onInsetsChange}
         />
+        <SafeAreaScope mock={duo}>
+          <Regions />
+          <SafeAreaView
+            testID="scoped"
+            edges={['right']}
+            onInsetsChange={scoped}
+          />
+          {showBar ? (
+            <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
+          ) : null}
+        </SafeAreaScope>
       </StrictMode>
     );
+    const tree = render(app(true));
+    const right84 = { top: 0, right: 84, bottom: 0, left: 0 };
     expect(applied(tree, 'view')).toEqual({ paddingRight: 84 });
-    expect(onInsetsChange).toHaveBeenLastCalledWith({
-      top: 0,
-      right: 84,
-      bottom: 0,
-      left: 0,
-    });
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+    expect(onInsetsChange).toHaveBeenLastCalledWith(right84);
+    expect(applied(tree, 'scoped')).toEqual({ paddingRight: 84 });
+    expect(scoped).toHaveBeenCalledTimes(1);
+    expect(scoped).toHaveBeenLastCalledWith(right84);
+
+    act(() =>
+      (nativeView(tree, 'bar').props.onAccessoryChange as (e: unknown) => void)(
+        { nativeEvent: { visible: true, x: 0, y: 600, width: 466, height: 78 } }
+      )
+    );
+    expect(kinds.mock.lastCall![0]).toHaveLength(1);
+    act(() => tree.update(app(false)));
+    expect(kinds).toHaveBeenLastCalledWith([]);
+  });
+});
+
+describe('the first frame on iOS and Android', () => {
+  const right84 = { top: 0, right: 84, bottom: 0, left: 0 };
+
+  it('measures a view inside a SafeAreaScope that mounts with it', () => {
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <SafeAreaScope mock={duo}>
+        <SafeAreaView
+          testID="view"
+          granular
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+      </SafeAreaScope>
+    );
+    expect(nativeView(tree, 'view').props.initialInsets).toEqual(right84);
+    expect(applied(tree, 'view')).toEqual({ paddingRight: 84 });
+    expect(onInsetsChange).toHaveBeenCalledWith(right84);
+  });
+
+  it('measures a view again once the view around it applied its padding, until the native side reports', () => {
+    // The inner view fills the outer one's content box.
+    const outerPadding = () => {
+      const style = mockRendered.outer?.style;
+      const last = Array.isArray(style) ? style[style.length - 1] : undefined;
+      return (last as { paddingRight?: number } | undefined)?.paddingRight ?? 0;
+    };
+    rects = {
+      inner: () => ({
+        x: 0,
+        y: 0,
+        width: duo.width - outerPadding(),
+        height: duo.height,
+      }),
+    };
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <SafeAreaView testID="outer" edges={['right']}>
+        <SafeAreaView
+          testID="inner"
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+      </SafeAreaView>
+    );
+    expect(applied(tree, 'outer')).toEqual({ paddingRight: 84 });
+    expect(nativeView(tree, 'inner').props.initialInsets).toEqual(ZERO);
+    expect(applied(tree, 'inner')).toBeUndefined();
+    expect(onInsetsChange).toHaveBeenLastCalledWith(ZERO);
+
+    // Once the native side has reported, it's the one that measures: the outer view changing doesn't make JS
+    // measure the inner one again.
+    reportFromNative(tree, 'inner', ZERO);
+    reportFromNative(tree, 'outer', { top: 0, right: 40, bottom: 0, left: 0 });
+    expect(applied(tree, 'outer')).toEqual({ paddingRight: 40 });
+    expect(nativeView(tree, 'inner').props.initialInsets).toEqual(ZERO);
+  });
+
+  it('leaves measuring to the native side once the turn it mounted in is over', async () => {
+    const store = new GranularSafeAreaStore(
+      () => SCREEN,
+      () => {}
+    );
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <SafeAreaView
+          testID="view"
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+      </GranularSafeAreaContext.Provider>
+    );
+    expect(onInsetsChange).not.toHaveBeenCalled();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    act(() => store.publish(buildRegions(duo), duo));
+    expect(onInsetsChange).not.toHaveBeenCalled();
+    expect(nativeView(tree, 'view').props.initialInsets).toEqual(ZERO);
   });
 });
 

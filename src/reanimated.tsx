@@ -226,6 +226,7 @@ function NativeAnimatedSafeAreaView({
       <ChildInsets
         insets={mode === 'offset' ? ZERO_INSETS : native.insets}
         modes={native.modes}
+        applied={mode === 'padding' || mode === 'margin'}
       >
         {children}
       </ChildInsets>

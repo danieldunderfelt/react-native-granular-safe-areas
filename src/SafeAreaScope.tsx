@@ -208,8 +208,8 @@ export function SafeAreaScope({
     [metrics]
   );
 
-  // Children's layout effects run before this one, so on mount they measure, then measure again here. Both happen
-  // before the first frame is painted.
+  // Children's layout effects run before this one, so on mount they find no regions yet, and measure again when they
+  // are published here. Both happen before the first frame is painted.
   useLayoutEffect(() => {
     store.setMocked(Boolean(mock));
     store.publish(regions, metrics, bands);
