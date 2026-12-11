@@ -572,7 +572,8 @@ export function useNativeSafeArea({
               rect,
               store.getSnapshot().version,
               latest.current,
-              next
+              next,
+              true
             )
           : next
       );
@@ -661,13 +662,13 @@ export function useNativeSafeArea({
       padding,
       bounds: snapshot.metrics,
     });
-    const checked = guardContentSize(
+    const initial = guardContentSize(
       rect,
       snapshot.version,
       latest.current,
-      computed
+      computed,
+      holdContentSize
     );
-    const initial = holdContentSize ? checked : computed;
     setInitialInsets((previous) =>
       insetsEqual(previous, initial) ? previous : initial
     );

@@ -174,13 +174,13 @@ export function useMeasuredSafeArea({
       bounds: metrics,
     });
 
-    const checked = guardContentSize(
+    const next = guardContentSize(
       measured,
       version,
       current.insets,
-      computed
+      computed,
+      mode === 'padding'
     );
-    const next = mode === 'padding' ? checked : computed;
 
     notify(next);
     setInsets((prev) => (insetsEqual(prev, next) ? prev : next));

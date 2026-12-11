@@ -610,6 +610,43 @@ describe('SafeAreaView', () => {
     warn.mockRestore();
   });
 
+  it('only holds the insets of a view that applies them as padding: one that leaves them to its content follows', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // Something else grows the view by exactly what it reported, as a content-sized one would grow by its padding.
+    let reported = 0;
+    let renderer: ReactTestRenderer | undefined;
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <SafeAreaView
+            testID="pill"
+            granular
+            mode="none"
+            edges={['right']}
+            onInsetsChange={(insets) => {
+              reported = insets.right;
+            }}
+          />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { testID?: string }).testID === 'pill'
+                ? { x: 330, y: 40, width: 60 + reported, height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(reported).toBe(8);
+    const pill = hostByTestId(renderer!, 'pill');
+    act(() => pill.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(reported).toBe(16);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('measures useSafeAreaStyle with granular dynamic like a SafeAreaView', () => {
     rects = {};
     let result!: ReturnType<typeof useSafeAreaStyle>;

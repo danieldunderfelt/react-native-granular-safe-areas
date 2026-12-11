@@ -7,7 +7,8 @@ import type { Edge, EdgeInsets, Rect } from './types';
  * gets, towards the region it avoids, so measuring the grown box asks for more padding, which grows it more, and so on.
  *
  * Returns a function that takes each new measurement: where the view is (`rect`, in the provider's coordinates), the
- * store version it was measured against, the insets the view has applied, and the insets it measured. It gives back
+ * store version it was measured against, the insets the view has applied, the insets it measured, and whether it
+ * applies them as padding (`hold`; otherwise the measurement is only kept to compare the next one with). It gives back
  * the insets to apply: on an axis where the view grew by exactly the padding it last got, the padding it has, and a
  * warning in development builds. Growing is fine when the box grew away from the region (a bar pinned to the bottom
  * grows upwards): the padding still moves its content, and the result doesn't change. Measurements are only compared
@@ -26,11 +27,12 @@ export function useContentSizeGuard() {
       rect: Rect,
       version: number,
       applied: EdgeInsets,
-      next: EdgeInsets
+      next: EdgeInsets,
+      hold: boolean
     ): EdgeInsets => {
       const previous = last.current?.version === version ? last.current : null;
       last.current = { rect, applied, version };
-      if (!previous) return next;
+      if (!hold || !previous) return next;
       const settled = (a: Edge, b: Edge) =>
         Math.abs(next[a] - applied[a]) < 0.25 &&
         Math.abs(next[b] - applied[b]) < 0.25;
