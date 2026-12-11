@@ -1,5 +1,10 @@
 #import "GSAScrollEdgeBleedView.h"
 
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
+#import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
 
@@ -11,9 +16,13 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   GSABleedSideRight = 2,
 };
 
+@interface GSAScrollEdgeBleedView () <RCTMountingTransactionObserving>
+@end
+
 @implementation GSAScrollEdgeBleedView {
   BOOL _enabled;
-  // Fabric recycles scroll views, so every modification is undone before this view leaves the window or unmounts.
+  // Fabric recycles scroll views, and doesn't reset any of this, so every modification is undone before the scroll
+  // view leaves this view, or this view leaves the window or unmounts.
   __weak UIScrollView *_scrollView;
   __weak UIView *_container;
   /// React Native's plain `UIView` content wrapper inside the `UIScrollView`, which every child lives in.
@@ -115,6 +124,34 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
     [self detach];
   }
   [super willRemoveSubview:subview];
+}
+
+/// A transaction can unmount the scroll view from deeper inside this view (`cond ? <ScrollA /> : <ScrollB />` inside a
+/// nested view), which `-willRemoveSubview:` doesn't hear about, and Fabric recycles it straight away: it's put back as
+/// it was once the transaction has mounted. One mounted in its place is picked up the same way.
+- (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
+               withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
+{
+  UIScrollView *scrollView = _scrollView;
+  if (scrollView != nil && ![scrollView isDescendantOfView:self]) {
+    [self detach];
+  }
+  if (_enabled && self.window != nil && [self findScrollView] != _scrollView) {
+    [self setNeedsLayout];
+  }
+}
+
+- (void)prepareForRecycle
+{
+  [super prepareForRecycle];
+  [self detach];
+}
+
+/// Fabric deletes this view (it's never recycled): the scroll view inside it is recycled.
+- (void)invalidate
+{
+  [super invalidate];
+  [self detach];
 }
 
 - (void)observeWindowTraits
