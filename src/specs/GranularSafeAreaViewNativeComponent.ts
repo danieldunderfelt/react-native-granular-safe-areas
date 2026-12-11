@@ -98,6 +98,12 @@ export interface NativeProps extends ViewProps {
    */
   ownerId?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;
   onAccessoryChange?: CodegenTypes.DirectEventHandler<AccessoryChangeEvent>;
+  /**
+   * Which space `regions` and `bands` are in, and so the one the view measures itself in: the `SafeAreaScope`
+   * registered under this id, or 0 for the window (the default store's). While that scope's view can't be found, the
+   * view keeps the insets it has.
+   */
+  scopeId?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;
 }
 
 /**

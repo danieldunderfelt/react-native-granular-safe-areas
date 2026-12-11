@@ -118,7 +118,12 @@ export class GranularSafeAreaStore {
     private readonly measureProvider: () => Rect | null,
     private readonly refreshNative: () => unknown,
     /** The provider's host view. */
-    readonly getProviderNode: () => HostInstance | null = () => null
+    readonly getProviderNode: () => HostInstance | null = () => null,
+    /**
+     * The `SafeAreaScope` the regions are in, which native views are told so they measure in the same space: the id
+     * its native provider view registers under, or 0 for the window, as the default store's regions are.
+     */
+    readonly scopeId: number = 0
   ) {}
 
   getSnapshot = (): GranularSafeAreaSnapshot => this.snapshot;

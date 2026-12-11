@@ -22,6 +22,7 @@ export const isNativeModuleAvailable = NativeGranularSafeAreas != null;
 
 function FallbackProviderView({
   onMetricsChange: _onMetricsChange,
+  scopeId: _scopeId,
   ...props
 }: ProviderProps & { ref?: Ref<HostInstance> }) {
   return createElement(View, props);
@@ -31,6 +32,7 @@ function FallbackAnchorView({
   onWindowChange: _onWindowChange,
   onButtonPress: _onButtonPress,
   button: _button,
+  scopeId: _scopeId,
   ...props
 }: AnchorProps) {
   return createElement(View, props);

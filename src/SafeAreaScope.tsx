@@ -44,6 +44,7 @@ import { measureRect } from './measure';
 import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
 import type { SafeAreaDefaultsOptions } from './resolveProps';
+import { createScopeId } from './scopeId';
 import { SafeAreaDefaults } from './SafeAreaView';
 import type { MetricsChangeEvent } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import { GranularSafeAreaStore } from './store';
@@ -113,7 +114,8 @@ export function SafeAreaScope({
       new GranularSafeAreaStore(
         () => measureRect(providerRef.current),
         () => refreshNativeProvider(providerRef.current),
-        () => providerRef.current
+        () => providerRef.current,
+        createScopeId()
       )
   );
   const [nativeMetrics, setNativeMetrics] =
@@ -241,6 +243,9 @@ export function SafeAreaScope({
       <NativeProviderView
         {...rest}
         ref={providerRef}
+        // Views inside are measured in this view because they're given this id, not because they're inside it: a
+        // portal or a modal can take them anywhere.
+        scopeId={store.scopeId}
         style={[styles.fill, style]}
         onLayout={handleLayout}
         onMetricsChange={handleMetricsChange}

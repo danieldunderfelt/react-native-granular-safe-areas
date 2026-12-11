@@ -145,6 +145,8 @@ function useSystemBackButton({
     () => (
       <AnchorView
         style={styles.anchor}
+        // The button's frame is in the store's space, so the anchor places it from there.
+        scopeId={store.scopeId}
         onWindowChange={(event) => {
           const {
             inWindow,

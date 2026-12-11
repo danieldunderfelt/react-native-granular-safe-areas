@@ -16,6 +16,7 @@ export const isNativeModuleAvailable = false;
 
 export function NativeProviderView({
   onMetricsChange: _onMetricsChange,
+  scopeId: _scopeId,
   ...props
 }: NativeProps & { ref?: Ref<HostInstance> }) {
   return <View {...props} />;
@@ -29,6 +30,7 @@ export function AnchorView({
   onWindowChange: _onWindowChange,
   onButtonPress: _onButtonPress,
   button: _button,
+  scopeId: _scopeId,
   ...props
 }: AnchorProps) {
   return <View {...props} />;

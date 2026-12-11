@@ -415,6 +415,7 @@ export type NativeSafeArea = {
     spacing: number;
     initialInsets: EdgeInsets;
     ownerId: number;
+    scopeId: number;
     onAccessoryChange?: (
       event: NativeSyntheticEvent<AccessoryChangeEvent>
     ) => void;
@@ -581,6 +582,8 @@ export function useNativeSafeArea({
       spacing,
       initialInsets,
       ownerId: accessory?.owner ?? 0,
+      // The regions are in the store's space, so the view measures itself there.
+      scopeId: store.scopeId,
       onAccessoryChange: accessory ? handleAccessoryChange : undefined,
     },
     modes,
