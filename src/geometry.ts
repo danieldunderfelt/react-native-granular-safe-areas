@@ -665,17 +665,38 @@ function refineTopBand(
 ): { regions: SafeAreaRegion[]; bars: Rect[] } | null {
   const cluster = topCornerCluster(metrics);
   if (!cluster) return null;
-  return {
-    regions: [
-      {
-        kind: 'status',
-        edge: 'top',
-        side: cluster.side,
-        frame: cluster.frame,
+  const regions: SafeAreaRegion[] = [
+    {
+      kind: 'status',
+      edge: 'top',
+      side: cluster.side,
+      frame: cluster.frame,
+    },
+  ];
+  // The display's rounded corner at the other end of the band, which the whole band kept clear of. UIKit says how far
+  // its top bar layout region keeps from it (`topBarRegionInsets`: 16 pt on the left of the iPhone Duo inner display
+  // in portrait, with the cluster on the right), so an element in the band's corner moves that far in, as UIKit's bar
+  // items do, rather than below the whole band.
+  const outer = OPPOSITE[cluster.side] as 'left' | 'right';
+  const { width } = metrics;
+  const corner = Math.min(
+    metrics.topBarRegionInsets?.[outer] ?? 0,
+    width - cluster.frame.width
+  );
+  if (corner > ROUNDING_TOLERANCE) {
+    regions.push({
+      kind: 'cutout',
+      edge: 'top',
+      side: outer,
+      frame: {
+        x: outer === 'left' ? 0 : width - corner,
+        y: 0,
+        width: corner,
+        height: cluster.frame.height,
       },
-    ],
-    bars: [],
-  };
+    });
+  }
+  return { regions, bars: [] };
 }
 
 /**

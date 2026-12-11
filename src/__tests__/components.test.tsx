@@ -314,14 +314,15 @@ describe('SafeAreaView', () => {
       </SafeAreaScope>
     );
 
-    // Header row leveled at `sharedTopBand.center - 24` stops at `sharedTopBand.right + 16 = 160`.
+    // Header row leveled at `sharedTopBand.center - 24` stops at `sharedTopBand.right + 16 = 160`, and starts 16 pt
+    // past the rounded corner UIKit's top bar region keeps clear of on the left.
     expect(hostByTestId(tree, 'levelRow').props.style).toEqual([
       { paddingHorizontal: 16 },
-      { paddingRight: 160 },
+      { paddingRight: 160, paddingLeft: 32 },
     ]);
     expect(hostByTestId(tree, 'levelRowSpaced').props.style).toEqual([
       { paddingHorizontal: 16 },
-      { paddingRight: 160 },
+      { paddingRight: 160, paddingLeft: 32 },
     ]);
     // Views padded below the 82 pt band keep their full width (both additive and with spacing).
     expect(hostByTestId(tree, 'paddedBelow').props.style).toEqual({
@@ -339,10 +340,11 @@ describe('SafeAreaView', () => {
         style: null,
       })
     );
-    // In offset mode, the box itself sits at y = 0..138 and still shifts sideways clear of the cluster.
+    // In offset mode, the box itself sits at y = 0..138 and still shifts sideways: by the 144 pt cluster, less the
+    // 16 pt it moves in from the corner on the other side, which a full-width box can't clear both of.
     expect(hostByTestId(tree, 'offsetPadded').props.style).toEqual([
       { paddingTop: 90 },
-      { transform: [{ translateX: -144 }, { translateY: 0 }] },
+      { transform: [{ translateX: -128 }, { translateY: 0 }] },
     ]);
   });
 
@@ -365,7 +367,7 @@ describe('SafeAreaView', () => {
     const tree = render(renderRow(24));
     expect(hostByTestId(tree, 'row').props.style).toEqual([
       { paddingTop: 24, paddingHorizontal: 16 },
-      { paddingRight: 160 },
+      { paddingRight: 160, paddingLeft: 32 },
     ]);
     act(() => tree.update(renderRow(90)));
     expect(hostByTestId(tree, 'row').props.style).toEqual({

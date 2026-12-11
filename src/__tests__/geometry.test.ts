@@ -2016,6 +2016,13 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         side: 'right',
         frame: { x: 525, y: 0, width: 144, height: 82 },
       },
+      // The rounded display corner at the other end, as far as UIKit's top bar region keeps from it.
+      {
+        kind: 'cutout',
+        edge: 'top',
+        side: 'left',
+        frame: { x: 0, y: 0, width: 16, height: 82 },
+      },
       {
         kind: 'inset',
         edge: 'bottom',
@@ -2037,13 +2044,14 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
     });
 
     const pBounds = { width: portrait.width, height: portrait.height };
-    // Short granular header level with the status cluster moves horizontally past it (top: 0, right: 144).
+    // Short granular header level with the status cluster moves horizontally past it (top: 0, right: 144), and past
+    // the rounded corner at the other end (left: 16).
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 56 },
         { regions, bands, bounds: pBounds, granular: true }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     // 48 pt header row placed at `sharedTopBand.center - 48 / 2 = 24` moves horizontally past the cluster.
     expect(
       safeAreaViewInsets(
@@ -2056,7 +2064,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           edges: ['left', 'right'],
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 24, width: 669, height: 48 },
@@ -2069,7 +2077,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           spacing: 16,
         }
       )
-    ).toEqual({ top: 0, right: 160, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 160, bottom: 0, left: 32 });
     // Tall granular view (whole screen) still moves down below the 82 pt top cluster.
     expect(
       safeAreaViewInsets(
@@ -2084,6 +2092,36 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         { regions, bands, bounds: pBounds, granular: false }
       )
     ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
+  });
+
+  it('keeps clear of the rounded corner at the far end of the band, as far as UIKit says, on either side', () => {
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    const topCorners = (metrics: GranularSafeAreaMetrics) =>
+      buildRegions(metrics).filter(
+        (region) => region.kind === 'cutout' && region.edge === 'top'
+      );
+    // The cluster in the top-left corner, and UIKit's top bar region with it.
+    const mirrored: GranularSafeAreaMetrics = {
+      ...inner,
+      occlusions: [{ x: 0, y: 0, width: 144, height: 82, active: true }],
+      topBarRegionInsets: { top: 24, right: 16, bottom: 879, left: 144 },
+    };
+    expect(topCorners(mirrored)).toEqual([
+      {
+        kind: 'cutout',
+        edge: 'top',
+        side: 'right',
+        frame: { x: 653, y: 0, width: 16, height: 82 },
+      },
+    ]);
+    // Without UIKit's top bar region, there's nothing to go by.
+    expect(topCorners({ ...inner, topBarRegionInsets: null })).toEqual([]);
+    // Band mode keeps the whole band, corner and all.
+    expect(
+      buildRegions(inner, { granular: false }).filter(
+        (region) => region.kind === 'cutout'
+      )
+    ).toEqual([]);
   });
 
   it('skips the sideways cornerExit when own padding or position already clears the corner band', () => {
@@ -2149,7 +2187,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 80, right: 16, bottom: 0, left: 16 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 72 },
@@ -2162,7 +2200,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 24, right: 16, bottom: 0, left: 16 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
 
     // A view positioned below the 82 pt band (top: 90) with spacing={16} and horizontal edges only keeps full width.
     expect(
@@ -2209,7 +2247,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 55, right: 0, bottom: 0, left: 0 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 150 },
