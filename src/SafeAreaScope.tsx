@@ -67,7 +67,7 @@ export type SafeAreaScopeProps = ViewProps & {
   /**
    * When `false`, pauses incoming native metric updates (keeping the last active metrics) so hidden screens or
    * background tabs don't recompute layouts from detached or obscured view hierarchies. When `active` becomes `true`
-   * again, refreshes metrics from the native view. Defaults to `true`.
+   * again, takes what the native view reported meanwhile and refreshes. Defaults to `true`.
    */
   active?: boolean;
   /** Draw the regions over the scope, to see what views avoid. Defaults to `false`. */
@@ -83,6 +83,8 @@ export type SafeAreaScopeProps = ViewProps & {
  *
  * - `mock` lays out for a recorded device, for previews and tests.
  * - A custom overlay that doesn't fill the window, such as a sheet drawn in JS, gets regions in its own coordinates.
+ *   Only views and hooks inside the scope in React measure relative to it, also where a portal or a modal presented
+ *   from inside it takes them; views outside it, other views in the same window included, keep using the window.
  * - `refine={false}` compares with regular safe areas, `debug` draws the regions, `active={false}` pauses a hidden
  *   screen, and `defaults` sets `SafeAreaDefaults` for the views inside.
  */
