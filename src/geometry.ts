@@ -1,4 +1,5 @@
 import { buildAndroidRegions, getAndroidSystemControls } from './android';
+import { foldRegions, isDivisionActive } from './folds';
 import {
   bandRect,
   CLEARANCE_TOLERANCE,
@@ -377,11 +378,7 @@ export function buildRegions(
     });
   }
 
-  for (const division of metrics.divisions) {
-    if (!division.active) continue;
-    regions.push({ kind: 'fold', edge: null, frame: rectOf(division) });
-  }
-
+  regions.push(...foldRegions(metrics));
   return regions;
 }
 
@@ -650,16 +647,14 @@ export function getSafeAreaFold(
   const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
   const valid = metrics.divisions.flatMap((d) => {
     const clipped = intersection(d, bounds);
-    return clipped ? [{ raw: d, frame: clipped, active: d.active }] : [];
+    return clipped
+      ? [{ frame: clipped, active: isDivisionActive(metrics, d) }]
+      : [];
   });
   const chosen = valid.find((d) => d.active) ?? valid[0];
   if (!chosen) return null;
-  const { frame } = chosen;
-  // A half-open hinge is active even where the division itself doesn't say so, while a closed hinge is never active,
-  // so `fold.active` agrees with the device's `'half-opened'` posture.
-  const active =
-    metrics.hingeStatus !== 'closed' &&
-    (chosen.active || metrics.hingeStatus === 'partially-open');
+  // Active by the same rule as the fold regions and the device's `'half-opened'` posture.
+  const { frame, active } = chosen;
   const orientation: 'vertical' | 'horizontal' =
     frame.width > frame.height ? 'horizontal' : 'vertical';
   const tolerance = EDGE_TOLERANCE;

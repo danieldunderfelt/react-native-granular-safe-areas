@@ -1,3 +1,4 @@
+import { foldRegions } from './folds';
 import type { BuildRegionsOptions, SystemControls } from './geometry';
 import {
   acrossBand,
@@ -180,15 +181,7 @@ export function buildAndroidRegions(
       ])
     );
   }
-  for (const division of metrics.divisions) {
-    if (!division.active) continue;
-    const { x, y, width: w, height: h } = division;
-    regions.push({
-      kind: 'fold',
-      edge: null,
-      frame: { x, y, width: w, height: h },
-    });
-  }
+  regions.push(...foldRegions(metrics));
   return regions;
 }
 
