@@ -1,5 +1,5 @@
 import type { Ref } from 'react';
-import { Dimensions, View, type HostInstance } from 'react-native';
+import { Dimensions, Platform, View, type HostInstance } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { metricsFromInsets, ZERO_INSETS } from './geometry';
 import { parseMetrics } from './metrics';
@@ -11,15 +11,20 @@ import ProviderView, {
   type NativeProps as ProviderProps,
 } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import NativeView from './specs/GranularSafeAreaViewNativeComponent';
-import type { NativeProps as ScrollEdgeBleedProps } from './specs/GranularScrollEdgeBleedNativeComponent';
+import ScrollEdgeBleedView, {
+  type NativeProps as ScrollEdgeBleedProps,
+} from './specs/GranularScrollEdgeBleedNativeComponent';
 import NativeGranularSafeAreas from './specs/NativeGranularSafeAreas';
 import type { GranularSafeAreaMetrics, ScrollAxes } from './types';
 
-// Android: the same native components as on iOS. The provider reports the window's insets broken down by what the
-// system draws there, and `SafeAreaView` measures itself natively, following itself as it moves when it's dynamic.
+// iOS and Android: the same native components on both. The provider reports the window's insets broken down by what
+// the system draws there, and `SafeAreaView` measures itself natively, following itself as it moves when it's dynamic.
+// Only the scroll-edge bleed and the system back button are iOS's alone.
 
 /** `true` when the native GranularSafeAreas module is linked and available at runtime. */
 export const isNativeModuleAvailable = NativeGranularSafeAreas != null;
+
+const isIOS = Platform.OS === 'ios';
 
 function FallbackProviderView({
   onMetricsChange: _onMetricsChange,
@@ -39,27 +44,40 @@ function FallbackAnchorView({
   return <View {...props} />;
 }
 
-export const NativeProviderView = isNativeModuleAvailable
-  ? ProviderView
-  : FallbackProviderView;
-/** Reports whether its screen is attached to a window. Android has no system back button slot, so it never shows one. */
-export const AnchorView = isNativeModuleAvailable
-  ? NativeAnchor
-  : FallbackAnchorView;
-/** Measures itself natively, and follows its own position when it's dynamic. */
-export const NativeSafeAreaView: typeof NativeView | null =
-  isNativeModuleAvailable ? NativeView : null;
-
-/** iOS-only vertical-bar scroll-edge bleed; plain `<View>` on Android. */
-export function NativeScrollEdgeBleedView({
+function FallbackScrollEdgeBleedView({
   enabled: _enabled,
   ...props
 }: ScrollEdgeBleedProps) {
   return <View {...props} />;
 }
 
-/** Android has no place for a system back button; for mocked layouts, the provider draws a stand-in. */
-export const nativeHostsBackButton = false;
+export const NativeProviderView = isNativeModuleAvailable
+  ? ProviderView
+  : FallbackProviderView;
+/**
+ * Reports whether its screen is showing, and on iOS draws the system back button there. Android has no place for a
+ * system back button, so it never shows one.
+ */
+export const AnchorView = isNativeModuleAvailable
+  ? NativeAnchor
+  : FallbackAnchorView;
+/** Measures itself natively, and follows its own position when it's dynamic. */
+export const NativeSafeAreaView: typeof NativeView | null =
+  isNativeModuleAvailable ? NativeView : null;
+/**
+ * iOS: widens a child `UIScrollView` under the iPhone Duo's vertical bar while keeping its content inside the safe
+ * area. Android has no such bar, and no native view for it: a plain `View`.
+ */
+export const NativeScrollEdgeBleedView =
+  isIOS && isNativeModuleAvailable
+    ? ScrollEdgeBleedView
+    : FallbackScrollEdgeBleedView;
+
+/**
+ * Whether the system back button is drawn natively, by its anchor, in its own screen: on iOS. Android has no place for
+ * one; for mocked layouts, the provider draws a stand-in.
+ */
+export const nativeHostsBackButton = isIOS && isNativeModuleAvailable;
 
 export { BackButtonStandIn } from './BackButtonStandIn';
 
@@ -86,8 +104,9 @@ export function getInitialWindowMetricsJSON(): string | null {
 }
 
 /**
- * Follows the app's window, for apps without a provider: the activity's window reports its metrics. Falls back to
- * window dimensions and `initialWindowMetrics` bands when the native module isn't linked.
+ * Follows the app's window, for apps without a provider: on iOS an empty view behind everything in the window reports
+ * its metrics, the way a provider reports its own; on Android the activity's window does. Falls back to window
+ * dimensions and `initialWindowMetrics` bands when the native module isn't linked.
  */
 export function observeWindowMetrics(
   listener: (metrics: GranularSafeAreaMetrics) => void
@@ -100,7 +119,7 @@ export function observeWindowMetrics(
           width,
           height,
           initialWindowMetrics?.insets ?? ZERO_INSETS,
-          'android'
+          isIOS ? 'ios' : 'android'
         )
       );
     };
