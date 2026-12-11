@@ -314,6 +314,45 @@ describe('resolveVerticalBarEdge', () => {
     ).toBe('left');
   });
 
+  it('keeps an inset-less column on its physical side in right-to-left layouts', () => {
+    const rtl = (
+      metrics: GranularSafeAreaMetrics
+    ): GranularSafeAreaMetrics => ({
+      ...metrics,
+      layoutDirection: 'rtl',
+    });
+    const left = fixtures.iPhoneDuoInnerSplitLeft;
+    const leftWithTabs = fixtures.iPhoneDuoInnerSplitLeftWithTabBar;
+    // The trait says leading, which is the right in a right-to-left layout, but every piece of evidence is on the left:
+    // the tab bar, the bar layout region, and the hinge on the right.
+    for (const metrics of [
+      leftWithTabs,
+      left,
+      { ...left, barRegionInsets: null },
+      { ...leftWithTabs, tabBarEdge: undefined, barRegionInsets: null },
+    ]) {
+      expect(resolveVerticalBarEdge(rtl(metrics))).toBe('left');
+    }
+    // So the tab platter is a control in the left column, not one on the bottom edge.
+    expect(buildRegions(rtl(leftWithTabs))).toContainEqual({
+      kind: 'controls',
+      edge: 'left',
+      frame: { x: 0, y: 483, width: 84, height: 162 },
+    });
+  });
+
+  it("doesn't take a bar layout region that spans the window for a column on either side", () => {
+    const spanning: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoInnerSplitLeft,
+      divisions: [],
+      barRegionInsets: { top: 16, right: 0, bottom: 34, left: 0 },
+    };
+    expect(resolveVerticalBarEdge(spanning)).toBeNull();
+    expect(
+      resolveVerticalBarEdge({ ...spanning, layoutDirection: 'rtl' })
+    ).toBeNull();
+  });
+
   it('returns null without a vertical bar or any side column', () => {
     expect(resolveVerticalBarEdge(fixtures.iPhone18ProPortrait)).toBeNull();
     expect(

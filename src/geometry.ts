@@ -148,42 +148,57 @@ export function hasVerticalInteriorDivision(
 }
 
 /**
- * Whether `metrics` has an inset-less vertical bar column on `mapped` (iPhone Duo inner display in left Split View,
- * where there is no status cluster on the leading edge so the window's side inset is 0, yet UIKit still places
- * vertical bars there).
+ * Whether UIKit's bar layout region (`barRegionInsets`) is a narrow column that hugs `side`: closer to that edge than
+ * its own width, and further than that from the other one. A region that spans the window, or sits in its middle,
+ * says nothing about either side.
  */
-function hasInsetlessVerticalBar(
+function barRegionHugs(
+  metrics: GranularSafeAreaMetrics,
+  side: 'left' | 'right'
+): boolean {
+  const region = metrics.barRegionInsets;
+  if (!region) return false;
+  const { width } = metrics;
+  const start = region.left;
+  const end = width - region.right;
+  const size = end - start;
+  if (size <= 0 || size > width / 2) return false;
+  const gap = side === 'left' ? start : width - end;
+  const otherGap = side === 'left' ? width - end : start;
+  return gap < size && otherGap > size;
+}
+
+/**
+ * The physical side of an inset-less vertical bar column, from what UIKit shows on each side (the iPhone Duo inner
+ * display in left Split View, where there is no status cluster on the leading edge so the window's side inset is 0,
+ * yet UIKit still places vertical bars there). The trait can't say which side that is: Apple keeps the bars on the
+ * same physical side in right-to-left languages.
+ *
+ * The evidence, strongest first: where UIKit laid out its tab bar, bar items in a column on one side, a bar layout
+ * region hugging one side, and a fold hugging the other side (the bars are on the outer side of a Split View half).
+ * The first that points to exactly one side decides; one that points to both falls to the side the trait maps to.
+ * `null` when nothing points to a side.
+ */
+function insetlessVerticalBarEdge(
   metrics: GranularSafeAreaMetrics,
   mapped: 'left' | 'right'
-): boolean {
-  if (metrics.width <= 0 || metrics.height <= 0) return false;
-  if (metrics.tabBarEdge === mapped) return true;
-  const region = metrics.barRegionInsets;
-  if (region) {
-    const start = region.left;
-    const end = metrics.width - region.right;
-    const center = (start + end) / 2;
-    if (
-      end > start &&
-      center >= 0 &&
-      center <= metrics.width &&
-      (mapped === 'left'
-        ? center <= metrics.width / 2
-        : center >= metrics.width / 2)
-    ) {
-      return true;
-    }
+): 'left' | 'right' | null {
+  const { width, height } = metrics;
+  if (width <= 0 || height <= 0) return null;
+  const columnOn = (side: 'left' | 'right') =>
+    bandRect(side, Math.min(width, DEFAULT_VERTICAL_BAR_WIDTH), width, height);
+  const evidence: ((side: 'left' | 'right') => boolean)[] = [
+    (side) => metrics.tabBarEdge === side,
+    (side) => columnBars(columnOn(side), metrics).length > 0,
+    (side) => barRegionHugs(metrics, side),
+    (side) => hasEdgeDivision(metrics, side === 'left' ? 'right' : 'left'),
+  ];
+  for (const test of evidence) {
+    const sides = (['left', 'right'] as const).filter(test);
+    if (sides.length === 2) return mapped;
+    if (sides[0]) return sides[0];
   }
-  if (hasEdgeDivision(metrics, OPPOSITE[mapped] as 'left' | 'right')) {
-    return true;
-  }
-  const column = bandRect(
-    mapped,
-    Math.min(metrics.width, DEFAULT_VERTICAL_BAR_WIDTH),
-    metrics.width,
-    metrics.height
-  );
-  return columnBars(column, metrics).length > 0;
+  return null;
 }
 
 /**
@@ -233,7 +248,7 @@ export function verticalBarColumn(
  * UIKit reports the edge as leading/trailing, but Apple says the bars stay on the same physical side in right-to-left
  * languages. So when the edge the trait maps to has no inset and the opposite one does, the inset wins. On the iPhone
  * Duo inner display in left Split View, neither side has a window safe-area inset (there is no status cluster on the
- * left), yet UIKit still places vertical bars along the leading edge.
+ * left), yet UIKit still places vertical bars along the leading edge: then what UIKit shows on each side decides.
  */
 export function resolveVerticalBarEdge(
   metrics: GranularSafeAreaMetrics
@@ -245,7 +260,7 @@ export function resolveVerticalBarEdge(
   const other = OPPOSITE[mapped] as 'left' | 'right';
   if (metrics.insets[mapped] > 0) return mapped;
   if (metrics.insets[other] > 0) return other;
-  return hasInsetlessVerticalBar(metrics, mapped) ? mapped : null;
+  return insetlessVerticalBarEdge(metrics, mapped);
 }
 
 export type BuildRegionsOptions = {
