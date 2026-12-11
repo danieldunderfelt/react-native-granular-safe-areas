@@ -33,7 +33,9 @@ static __weak UIWindow *GSARemovedButtonWindow;
 static CGRect GSARemovedButtonFrame;
 static CFTimeInterval GSARemovedButtonTime;
 
-@interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol, RCTMountingTransactionObserving>
+@interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol,
+                             RCTMountingTransactionObserving,
+                             GSABeforeCommitUpdating>
 @end
 
 static UIViewController *_Nullable GSAViewControllerForView(UIView *view)
@@ -272,12 +274,18 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
 }
 
-/// An ancestor moved, scrolled, hid or faded.
+/// An ancestor moved, scrolled, hid or faded. Checked once, just before Core Animation commits, however many of them
+/// changed and however often.
 - (void)ancestorChanged:(BOOL)scrolled
 {
   if (!scrolled) {
     _lastAncestorAnimationTime = CACurrentMediaTime();
   }
+  GSAUpdateBeforeCommit(self);
+}
+
+- (void)updateBeforeCommit
+{
   CFTimeInterval pendingFade = 0;
   BOOL showing = GSAIsShowing(self, &pendingFade);
   if (pendingFade > 0) {

@@ -185,3 +185,126 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
 }
 
 @end
+
+#pragma mark - Updating once per frame
+
+/// The order of the run-loop observer Core Animation commits the main thread's implicit transaction in, when the run
+/// loop is about to wait for something to do (and when it exits). UIKit lays views out in that commit.
+static const CFIndex GSACoreAnimationCommitOrder = 2000000;
+
+typedef NS_ENUM(NSInteger, GSARunLoopPhase) {
+  /// Handling events, timers, display links and dispatched blocks. What changes now is committed when the run loop is
+  /// next about to wait, right after the pending updates.
+  GSARunLoopPhaseRunning,
+  /// Core Animation is committing, laying views out as it goes.
+  GSARunLoopPhaseCommitting,
+  /// Committed, and about to wait: nothing that changes now is committed until something wakes the run loop up.
+  GSARunLoopPhaseCommitted,
+};
+
+static GSARunLoopPhase GSAPhase = GSARunLoopPhaseRunning;
+static NSUInteger GSATurn = 0;
+static BOOL GSAUpdating = NO;
+
+static NSHashTable<id<GSABeforeCommitUpdating>> *GSAPendingUpdates(void)
+{
+  static NSHashTable<id<GSABeforeCommitUpdating>> *pending;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    pending = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+  });
+  return pending;
+}
+
+static void GSARunPendingUpdates(void)
+{
+  NSHashTable<id<GSABeforeCommitUpdating>> *pending = GSAPendingUpdates();
+  GSAUpdating = YES;
+  // An update can move views that others follow, such as a dynamic view inside another one: those update in the same
+  // pass of the run loop, a few levels deep at most. Anything past that waits for the next one.
+  for (int pass = 0; pass < 4 && pending.count > 0; pass++) {
+    NSArray<id<GSABeforeCommitUpdating>> *targets = pending.allObjects;
+    [pending removeAllObjects];
+    for (id<GSABeforeCommitUpdating> target in targets) {
+      [target updateBeforeCommit];
+    }
+  }
+  GSAUpdating = NO;
+  if (pending.count > 0) {
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  }
+}
+
+/// Follows the main run loop around Core Animation's commit, on every common mode (scrolling runs the tracking mode).
+static void GSAObserveRunLoop(void)
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    CFRunLoopRef runLoop = CFRunLoopGetMain();
+    CFRunLoopObserverRef started = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopEntry | kCFRunLoopBeforeTimers | kCFRunLoopAfterWaiting,
+        true,
+        LONG_MIN,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+          GSAPhase = GSARunLoopPhaseRunning;
+        });
+    CFRunLoopObserverRef beforeCommit = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopBeforeWaiting | kCFRunLoopExit,
+        true,
+        GSACoreAnimationCommitOrder - 1,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+          GSARunPendingUpdates();
+          GSAPhase = GSARunLoopPhaseCommitting;
+        });
+    CFRunLoopObserverRef afterCommit = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopBeforeWaiting | kCFRunLoopExit,
+        true,
+        GSACoreAnimationCommitOrder + 1,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+          GSAPhase = GSARunLoopPhaseCommitted;
+          GSATurn++;
+        });
+    CFRunLoopAddObserver(runLoop, started, kCFRunLoopCommonModes);
+    CFRunLoopAddObserver(runLoop, beforeCommit, kCFRunLoopCommonModes);
+    CFRunLoopAddObserver(runLoop, afterCommit, kCFRunLoopCommonModes);
+  });
+}
+
+void GSAUpdateBeforeCommit(id<GSABeforeCommitUpdating> target)
+{
+  if (!NSThread.isMainThread) {
+    // Layers can change on other threads, which commit on their own.
+    __weak id<GSABeforeCommitUpdating> weakTarget = target;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      id<GSABeforeCommitUpdating> strongTarget = weakTarget;
+      if (strongTarget != nil) {
+        GSAUpdateBeforeCommit(strongTarget);
+      }
+    });
+    return;
+  }
+  GSAObserveRunLoop();
+  [GSAPendingUpdates() addObject:target];
+  if (!GSAUpdating && GSAPhase != GSARunLoopPhaseRunning) {
+    // The updates for this pass have run already: have the run loop go round once more instead of waiting.
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  }
+}
+
+BOOL GSAIsCommitting(void)
+{
+  if (!NSThread.isMainThread) {
+    return NO;
+  }
+  GSAObserveRunLoop();
+  return GSAPhase == GSARunLoopPhaseCommitting;
+}
+
+NSUInteger GSARunLoopTurn(void)
+{
+  GSAObserveRunLoop();
+  return GSATurn;
+}

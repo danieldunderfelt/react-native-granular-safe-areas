@@ -350,7 +350,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
   return controller.isBeingPresented;
 }
 
-@interface GSASafeAreaView () <RCTMountingTransactionObserving>
+@interface GSASafeAreaView () <RCTMountingTransactionObserving, GSABeforeCommitUpdating>
 @end
 
 @implementation GSASafeAreaView {
@@ -376,6 +376,8 @@ static BOOL GSAIsBeingPresented(UIView *view)
   /// Dynamic views: observes the views between this one and the provider (or the window). Stopped when this view leaves
   /// the window.
   GSAAncestorObserver *_Nullable _ancestors;
+  /// Whether an ancestor moved since the view last measured.
+  BOOL _needsMeasure;
 
   /// The insets the view has: what JS measured from React Native's layout until the view has measured itself.
   UIEdgeInsets _insets;
@@ -540,12 +542,27 @@ static BOOL GSAIsBeingPresented(UIView *view)
   }
 }
 
-/// A dynamic view's ancestor moved, scrolled or changed its transform.
+/// A dynamic view's ancestor moved, scrolled or changed its transform. The view measures once, just before Core
+/// Animation commits, so it's in its new place in the same frame without measuring once per change: a frame being set
+/// changes an ancestor's bounds, then its position, and the geometry in between is neither where it was nor where it's
+/// going. During a mounting transaction, the measurement at its end covers it.
 - (void)ancestorMoved
 {
-  // Synchronous, so the view is in its new place in the same frame. During a mounting transaction, the measurement at
-  // its end covers it.
-  if (!GSAMounting) {
+  if (GSAMounting) {
+    return;
+  }
+  if (GSAIsCommitting()) {
+    // Laid out by UIKit while Core Animation commits: only measuring straight away is still in this frame.
+    [self measure];
+    return;
+  }
+  _needsMeasure = YES;
+  GSAUpdateBeforeCommit(self);
+}
+
+- (void)updateBeforeCommit
+{
+  if (_needsMeasure) {
     [self measure];
   }
 }
@@ -601,6 +618,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
 /// Measures where the view is in the space its regions are in and applies the insets it needs there.
 - (void)measure
 {
+  _needsMeasure = NO;
   UIView *superview = self.superview;
   UIWindow *window = self.window;
   if (superview == nil || window == nil) {

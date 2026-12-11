@@ -2,8 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Helpers the native views share: which views draw app UI and in what order, screens and their transitions, and
-// following ancestors as they move.
+// Helpers the native views share: which views draw app UI and in what order, screens and their transitions, following
+// ancestors as they move, and updating once per frame.
 
 /// The views that draw app UI other views may have to avoid: UIKit bars, the vertical bar back button, accessories.
 /// A region names its view by id, because regions travel through JS as plain numbers. UIKit bars get positive ids here;
@@ -49,5 +49,23 @@ FOUNDATION_EXTERN BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordina
 - (void)stop;
 
 @end
+
+/// Something that updates at most once per frame, however often it's told to.
+@protocol GSABeforeCommitUpdating <NSObject>
+- (void)updateBeforeCommit;
+@end
+
+/// Has `target` update once, just before Core Animation next commits the main thread's changes, however many times it's
+/// called until then: in the same frame as whatever called it (a scroll, a display link, a gesture, a dispatched block),
+/// with every change made so far in place. Updates that move views others follow have those update in the same frame
+/// too. Holds `target` weakly.
+FOUNDATION_EXTERN void GSAUpdateBeforeCommit(id<GSABeforeCommitUpdating> target);
+
+/// Whether Core Animation is committing the main thread's changes right now, which is when UIKit lays views out. A
+/// change made then is only in this frame if it's made straight away.
+FOUNDATION_EXTERN BOOL GSAIsCommitting(void);
+
+/// Counts the turns of the main run loop (each ends when it's about to sleep), for work done at most once per turn.
+FOUNDATION_EXTERN NSUInteger GSARunLoopTurn(void);
 
 NS_ASSUME_NONNULL_END
