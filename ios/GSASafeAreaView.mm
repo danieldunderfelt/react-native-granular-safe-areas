@@ -358,8 +358,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   /// The provider the regions are measured in: the nearest `GSAProviderView` above this view, or the one covering
   /// its window (for content in a sheet or a modal).
   __weak GSAProviderView *_provider;
-  /// Dynamic views: the views between this one and the provider, whose geometry is observed. Held, so they can always
-  /// be unobserved; released when this view leaves the window, which it does whenever they do.
+  /// Dynamic views: the views between this one and the provider (or the window), whose geometry is observed. Held, so
+  /// they can always be unobserved; released when this view leaves the window, which it does whenever they do.
   NSArray<UIView *> *_observed;
 
   /// Offset mode: the translation applied, the layer transform it was applied on top of, and the result.
@@ -546,9 +546,12 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   [self updateCovers:_regions];
   [self updateCovers:_bands];
   if (_dynamic) {
-    // Views above the provider move it along with this one, so they change nothing.
+    // Everything between this view and the space it's measured in can move it there: up to the provider when it's
+    // above this view, and otherwise (no provider, or one this view isn't inside, as in a sheet) up to the window.
+    // Views above the provider move it along with this one, so they change nothing, and neither does the window.
+    UIWindow *window = self.window;
     NSMutableArray<UIView *> *chain = [NSMutableArray new];
-    for (UIView *view = self.superview; view != nil && view != provider && provider != nil; view = view.superview) {
+    for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
       [chain addObject:view];
     }
     [self observe:chain];
