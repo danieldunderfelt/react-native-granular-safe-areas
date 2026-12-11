@@ -19,15 +19,18 @@ using namespace facebook::react;
 
 @implementation GSAProviderView {
   GSAMetricsMonitor *_monitor;
-  /// The id this provider is registered under, or 0.
+  /// The scope id JS gave this provider, or 0.
   NSInteger _scopeId;
+  /// The key this provider is registered under (`GSAScopeKey`), or nil.
+  NSNumber *_Nullable _registeredKey;
   /// The window the provider was last in, and where its origin was there, for content presented from inside the scope
   /// while the provider is out of every window.
   __weak UIWindow *_lastWindow;
   CGPoint _lastOriginInWindow;
 }
 
-/// Every mounted provider, by the scope id JS gave it. Weak, so a provider that's gone isn't found.
+/// Every mounted provider, by its surface and the scope id JS gave it (`GSAScopeKey`). Weak, so a provider that's gone
+/// isn't found.
 static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
 {
   static NSMapTable<NSNumber *, GSAProviderView *> *providers;
@@ -38,12 +41,33 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
   return providers;
 }
 
-+ (nullable GSAProviderView *)providerForScopeId:(NSInteger)scopeId
+/// The key the provider of `scopeId` in `surfaceId` is registered under. `nil` for no scope (0), or a view that isn't
+/// in a surface yet.
+static NSNumber *_Nullable GSAScopeKey(NSInteger surfaceId, NSInteger scopeId)
 {
-  return scopeId != 0 ? [GSAProvidersByScope() objectForKey:@(scopeId)] : nil;
+  if (scopeId == 0 || surfaceId < 0) {
+    return nil;
+  }
+  return @(((int64_t)surfaceId << 32) | (int64_t)(uint32_t)scopeId);
+}
+
++ (NSInteger)surfaceIdForEventEmitter:(const std::shared_ptr<const EventEmitter> &)eventEmitter
+{
+  if (eventEmitter == nullptr) {
+    return -1;
+  }
+  const auto &target = eventEmitter->getEventTarget();
+  return target != nullptr ? target->getSurfaceId() : -1;
+}
+
++ (nullable GSAProviderView *)providerForScopeId:(NSInteger)scopeId surfaceId:(NSInteger)surfaceId
+{
+  NSNumber *key = GSAScopeKey(surfaceId, scopeId);
+  return key != nil ? [GSAProvidersByScope() objectForKey:key] : nil;
 }
 
 + (nullable UIView *)spaceForScopeId:(NSInteger)scopeId
+                           surfaceId:(NSInteger)surfaceId
                               window:(UIWindow *)window
                               offset:(CGPoint *)offset
                               bounds:(CGRect *)bounds
@@ -53,7 +77,7 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
     *bounds = window.bounds;
     return window;
   }
-  GSAProviderView *provider = [self providerForScopeId:scopeId];
+  GSAProviderView *provider = [self providerForScopeId:scopeId surfaceId:surfaceId];
   if (provider == nil) {
     return nil;
   }
@@ -69,19 +93,18 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
   return nil;
 }
 
-/// Registers under `scopeId`, for the views JS gives the scope's regions. The latest registration for an id wins.
-- (void)registerUnderScopeId:(NSInteger)scopeId
+/// Registers under its surface and scope id, for the views JS gives the scope's regions: once it has both, which the
+/// props and the event emitter bring. The latest registration for a key wins.
+- (void)updateRegistration
 {
-  if (scopeId == _scopeId) {
-    return;
-  }
+  NSNumber *key = GSAScopeKey([GSAProviderView surfaceIdForEventEmitter:_eventEmitter], _scopeId);
   NSMapTable<NSNumber *, GSAProviderView *> *providers = GSAProvidersByScope();
-  if (_scopeId != 0 && [providers objectForKey:@(_scopeId)] == self) {
-    [providers removeObjectForKey:@(_scopeId)];
+  if (_registeredKey != nil && ![_registeredKey isEqual:key] && [providers objectForKey:_registeredKey] == self) {
+    [providers removeObjectForKey:_registeredKey];
   }
-  _scopeId = scopeId;
-  if (scopeId != 0) {
-    [providers setObject:self forKey:@(scopeId)];
+  _registeredKey = key;
+  if (key != nil && [providers objectForKey:key] != self) {
+    [providers setObject:self forKey:key];
   }
 }
 
@@ -114,7 +137,8 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaProviderViewProps>(props);
-  [self registerUnderScopeId:newProps.scopeId];
+  _scopeId = newProps.scopeId;
+  [self updateRegistration];
   [super updateProps:props oldProps:oldProps];
 }
 
@@ -184,8 +208,9 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
 {
   [super updateEventEmitter:eventEmitter];
-  // A new emitter hasn't seen anything yet.
+  // A new emitter hasn't seen anything yet. It also says which surface the provider is in.
   [_monitor resetReported];
+  [self updateRegistration];
 }
 
 - (void)prepareForRecycle
@@ -193,7 +218,8 @@ static NSMapTable<NSNumber *, GSAProviderView *> *GSAProvidersByScope(void)
   [super prepareForRecycle];
   [_monitor stop];
   // The next scope this view is used for registers it again.
-  [self registerUnderScopeId:0];
+  _scopeId = 0;
+  [self updateRegistration];
   _lastWindow = nil;
 }
 

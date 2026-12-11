@@ -375,7 +375,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
   BOOL _accessoryShown;
 
   /// The scope the regions are in, which JS took them from: the view measures itself in that space (see
-  /// `+[GSAProviderView spaceForScopeId:window:offset:bounds:]`). 0 for the window.
+  /// `+[GSAProviderView spaceForScopeId:surfaceId:window:offset:bounds:]`). 0 for the window.
   NSInteger _scopeId;
   /// Dynamic views: observes the views between this one and the provider (or the window). Stopped when this view leaves
   /// the window.
@@ -533,7 +533,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
       // Coming back (a full-screen modal dismissed, a screen popped back to, a tab selected again) can bring back bars
       // that left the window with it, and nothing else reports those. The views coming back together share one scan.
       // Mounting needs none of this: JS asks for a scan when views mount.
-      [[GSAProviderView providerForScopeId:_scopeId] refresh];
+      [[GSAProviderView providerForScopeId:_scopeId surfaceId:[self scopeSurfaceId]] refresh];
       [[GSAWindowObserver shared] refresh];
     }
     _wasInWindow = YES;
@@ -573,6 +573,12 @@ static BOOL GSAIsBeingPresented(UIView *view)
 
 #pragma mark - Measuring
 
+/// The surface this view is in, which tells its scope apart from another React Native instance's with the same id.
+- (NSInteger)scopeSurfaceId
+{
+  return [GSAProviderView surfaceIdForEventEmitter:_eventEmitter];
+}
+
 /// Works out which app UI is drawn on top of this view, and for a dynamic view observes everything between it and the
 /// space it's measured in. Then measures. A walk up the superview chain, cheap enough for every transaction.
 - (void)refresh
@@ -587,7 +593,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
     // Everything between this view and the space it's measured in can move it there: up to the scope's provider when
     // it's above this view, and otherwise (no scope, or a portal or a modal out of it) up to the window. Views above
     // the provider move it along with this one, so they change nothing, and neither does the window.
-    GSAProviderView *provider = [GSAProviderView providerForScopeId:_scopeId];
+    GSAProviderView *provider = [GSAProviderView providerForScopeId:_scopeId surfaceId:[self scopeSurfaceId]];
     NSMutableArray<UIView *> *chain = [NSMutableArray new];
     for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
       [chain addObject:view];
@@ -633,7 +639,11 @@ static BOOL GSAIsBeingPresented(UIView *view)
   // than measure itself somewhere its regions aren't.
   CGPoint offset;
   CGRect spaceBounds;
-  UIView *space = [GSAProviderView spaceForScopeId:_scopeId window:window offset:&offset bounds:&spaceBounds];
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId
+                                         surfaceId:[self scopeSurfaceId]
+                                            window:window
+                                            offset:&offset
+                                            bounds:&spaceBounds];
   if (space == nil) {
     return;
   }

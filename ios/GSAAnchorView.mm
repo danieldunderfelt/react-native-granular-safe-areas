@@ -455,7 +455,11 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
   CGPoint offset;
   CGRect bounds;
-  UIView *space = [GSAProviderView spaceForScopeId:_scopeId window:window offset:&offset bounds:&bounds];
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId
+                                         surfaceId:[GSAProviderView surfaceIdForEventEmitter:_eventEmitter]
+                                            window:window
+                                            offset:&offset
+                                            bounds:&bounds];
   if (space == nil) {
     return NO;
   }
