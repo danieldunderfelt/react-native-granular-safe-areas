@@ -114,7 +114,7 @@ internal object GSAMetrics {
       val cutoutInsets: Insets,
       val cutout: DisplayCutoutCompat?,
       val captionButtons: List<Rect>,
-      val corners: List<RoundedCorner?>,
+      val corners: List<RoundedCorner>,
   ) {
     companion object {
       fun of(raw: WindowInsets, root: View): InsetsKey {
@@ -125,18 +125,8 @@ internal object GSAMetrics {
             caption = insets.getInsets(CAPTION),
             cutoutInsets = insets.getInsets(CUTOUT),
             cutout = insets.displayCutout,
-            captionButtons =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                  raw.getBoundingRects(WindowInsets.Type.captionBar())
-                } else {
-                  emptyList()
-                },
-            corners =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                  CORNERS.map { raw.getRoundedCorner(it) }
-                } else {
-                  emptyList()
-                },
+            captionButtons = captionButtons(raw),
+            corners = roundedCorners(raw),
         )
       }
     }
@@ -211,6 +201,22 @@ internal object GSAMetrics {
         0
       }
 
+  /** The display's rounded corners, which the platform reports from API 31. */
+  private fun roundedCorners(raw: WindowInsets): List<RoundedCorner> =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        buildList { for (position in CORNERS) raw.getRoundedCorner(position)?.let(::add) }
+      } else {
+        emptyList()
+      }
+
+  /** The window buttons in a caption bar (desktop windowing), which the platform reports from API 35. */
+  private fun captionButtons(raw: WindowInsets): List<Rect> =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        raw.getBoundingRects(WindowInsets.Type.captionBar())
+      } else {
+        emptyList()
+      }
+
   /**
    * The metrics for `view`, reported for `frame` in its window (where it's laid out, or for the window, its
    * [windowFrame]), or `null` while it isn't laid out in a window.
@@ -258,33 +264,27 @@ internal object GSAMetrics {
       }
     }
 
-    // The window buttons in a caption bar (desktop windowing), which the platform reports from API 35.
     val systemBars = JSONArray()
-    if (Build.VERSION.SDK_INT >= 35) {
-      for (rect in raw.getBoundingRects(WindowInsets.Type.captionBar())) {
-        if (!rect.isEmpty) systemBars.put(local(rect))
-      }
+    for (rect in captionButtons(raw)) {
+      if (!rect.isEmpty) systemBars.put(local(rect))
     }
 
     val bounds = RectF(0f, 0f, width, height)
     val corners = JSONArray()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      for (position in CORNERS) {
-        val corner = raw.getRoundedCorner(position) ?: continue
-        val r = corner.radius.toFloat()
-        if (r <= 0f) continue
-        val cx = corner.center.x.toFloat()
-        val cy = corner.center.y.toFloat()
-        val square =
-            when (position) {
-              RoundedCorner.POSITION_TOP_LEFT -> RectF(cx - r, cy - r, cx, cy)
-              RoundedCorner.POSITION_TOP_RIGHT -> RectF(cx, cy - r, cx + r, cy)
-              RoundedCorner.POSITION_BOTTOM_RIGHT -> RectF(cx, cy, cx + r, cy + r)
-              else -> RectF(cx - r, cy, cx, cy + r)
-            }
-        square.offset(-frame.left, -frame.top)
-        if (square.intersect(bounds)) corners.put(rectJSON(square))
-      }
+    for (corner in roundedCorners(raw)) {
+      val r = corner.radius.toFloat()
+      if (r <= 0f) continue
+      val cx = corner.center.x.toFloat()
+      val cy = corner.center.y.toFloat()
+      val square =
+          when (corner.position) {
+            RoundedCorner.POSITION_TOP_LEFT -> RectF(cx - r, cy - r, cx, cy)
+            RoundedCorner.POSITION_TOP_RIGHT -> RectF(cx, cy - r, cx + r, cy)
+            RoundedCorner.POSITION_BOTTOM_RIGHT -> RectF(cx, cy, cx + r, cy + r)
+            else -> RectF(cx - r, cy, cx, cy + r)
+          }
+      square.offset(-frame.left, -frame.top)
+      if (square.intersect(bounds)) corners.put(rectJSON(square))
     }
 
     val android =
@@ -418,18 +418,13 @@ internal object GSAMetrics {
               .put("waterfallInsets", insetsJSON(c.waterfallInsets))
         }
     val caption = JSONArray()
-    if (Build.VERSION.SDK_INT >= 35) {
-      raw.getBoundingRects(WindowInsets.Type.captionBar()).forEach { caption.put(pxRect(it)) }
-    }
+    captionButtons(raw).forEach { caption.put(pxRect(it)) }
     val corners = JSONObject()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      for (position in CORNERS) {
-        val corner = raw.getRoundedCorner(position) ?: continue
-        corners.put(
-            position.toString(),
-            JSONObject().put("radius", corner.radius).put("centerX", corner.center.x).put("centerY", corner.center.y),
-        )
-      }
+    for (corner in roundedCorners(raw)) {
+      corners.put(
+          corner.position.toString(),
+          JSONObject().put("radius", corner.radius).put("centerX", corner.center.x).put("centerY", corner.center.y),
+      )
     }
     val folds = JSONArray()
     for (fold in GSAFolds.current(activity)) {
@@ -442,12 +437,7 @@ internal object GSAMetrics {
               .put("active", fold.active),
       )
     }
-    val appearance =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          decor.windowInsetsController?.systemBarsAppearance ?: 0
-        } else {
-          0
-        }
+    val appearance = appearance(decor)
     val metricsFrame = windowFrame(decor)
     return out.put(
         "window",
