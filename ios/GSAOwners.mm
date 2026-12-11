@@ -77,6 +77,16 @@ BOOL GSAAreRelated(UIView *view, UIView *other)
   return [view isDescendantOfView:other] || [other isDescendantOfView:view];
 }
 
+/// How many superviews `view` has.
+static NSUInteger GSADepth(UIView *view)
+{
+  NSUInteger depth = 0;
+  for (UIView *current = view.superview; current != nil; current = current.superview) {
+    depth++;
+  }
+  return depth;
+}
+
 BOOL GSAIsDrawnAbove(UIView *view, UIView *other)
 {
   UIWindow *window = view.window;
@@ -86,28 +96,31 @@ BOOL GSAIsDrawnAbove(UIView *view, UIView *other)
   if (window != other.window) {
     return window.windowLevel > other.window.windowLevel;
   }
-  if (GSAAreRelated(view, other)) {
+  // Where the two branches meet: bring both up to the same depth, then go up together until they're siblings. One walk
+  // up each, which runs for every view and every region with an owner after every mounting transaction.
+  NSUInteger depth = GSADepth(view);
+  NSUInteger otherDepth = GSADepth(other);
+  UIView *below = view;
+  UIView *otherBelow = other;
+  for (; depth > otherDepth; depth--) {
+    below = below.superview;
+  }
+  for (; otherDepth > depth; otherDepth--) {
+    otherBelow = otherBelow.superview;
+  }
+  if (below == otherBelow) {
+    // One of them contains the other.
     return NO;
   }
-  // The two chains up to the window, and where they meet.
-  NSMutableArray<UIView *> *otherChain = [NSMutableArray new];
-  for (UIView *current = other; current != nil; current = current.superview) {
-    [otherChain addObject:current];
+  while (below.superview != otherBelow.superview) {
+    below = below.superview;
+    otherBelow = otherBelow.superview;
   }
-  UIView *below = view;
-  for (UIView *current = view.superview; current != nil; below = current, current = current.superview) {
-    NSUInteger index = [otherChain indexOfObjectIdenticalTo:current];
-    if (index == NSNotFound || index == 0) {
-      continue;
-    }
-    UIView *otherBelow = otherChain[index - 1];
-    if (below.layer.zPosition != otherBelow.layer.zPosition) {
-      return below.layer.zPosition > otherBelow.layer.zPosition;
-    }
-    NSArray<UIView *> *siblings = current.subviews;
-    return [siblings indexOfObjectIdenticalTo:below] > [siblings indexOfObjectIdenticalTo:otherBelow];
+  if (below.layer.zPosition != otherBelow.layer.zPosition) {
+    return below.layer.zPosition > otherBelow.layer.zPosition;
   }
-  return NO;
+  NSArray<UIView *> *siblings = below.superview.subviews;
+  return [siblings indexOfObjectIdenticalTo:below] > [siblings indexOfObjectIdenticalTo:otherBelow];
 }
 
 #pragma mark - Following ancestors

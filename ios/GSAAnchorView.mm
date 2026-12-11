@@ -473,7 +473,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   if (GSAHasPresentedModalOver(self)) {
     return NO;
   }
-  if ([self isCoveredBySiblingAnchor]) {
+  if ([self isCoveredBySiblingAnchorAmong:nil]) {
     return NO;
   }
   if (_lastAncestorAnimationTime > 0 && CACurrentMediaTime() - _lastAncestorAnimationTime < 0.1) {
@@ -525,8 +525,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 /// Whether another actively shown anchor's button sits in the same host (e.g. JS stack / JS modal) or overlaps this
 /// anchor's button from above (e.g. a JS overlay at the root, a settled sheet covering the slot, or an ancestor-hosted
 /// button). During a UIKit screen/modal transition between two screen-hosted buttons, both stay visible so each slides
-/// smoothly with its own screen.
-- (BOOL)isCoveredBySiblingAnchor
+/// smoothly with its own screen. `shown` is every anchor whose button is actively shown, when the caller already knows.
+- (BOOL)isCoveredBySiblingAnchorAmong:(NSHashTable<GSAAnchorView *> *_Nullable)shown
 {
   UIWindow *window = self.window;
   if (window == nil || _button == nil || _button.superview == nil) {
@@ -534,8 +534,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
   const BOOL myTransitioning = GSATransitionCoordinator(self) != nil;
   CGRect myFrameInWindow = CGRectNull;
-  for (GSAAnchorView *other in [GSAAllAnchors() allObjects]) {
-    if (other == self || other.window != window || ![other isButtonActivelyShown]) {
+  for (GSAAnchorView *other in shown != nil ? shown.allObjects : [GSAAllAnchors() allObjects]) {
+    if (other == self || other.window != window || (shown == nil && ![other isButtonActivelyShown])) {
       continue;
     }
     if (other->_button.superview == _button.superview) {
@@ -566,6 +566,14 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 + (void)updateSharedHostVisibility
 {
   NSArray<GSAAnchorView *> *anchors = [GSAAllAnchors() allObjects];
+  // Worked out once for each anchor, rather than once for each pair: every anchor checks every other one.
+  NSHashTable<GSAAnchorView *> *shown =
+      [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+  for (GSAAnchorView *anchor in anchors) {
+    if ([anchor isButtonActivelyShown]) {
+      [shown addObject:anchor];
+    }
+  }
   for (GSAAnchorView *anchor in anchors) {
     UIButton *button = anchor->_button;
     if (button == nil || button.superview == nil) {
@@ -576,11 +584,11 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
       button.hidden = NO;
       continue;
     }
-    if (![anchor isButtonActivelyShown]) {
+    if (![shown containsObject:anchor]) {
       button.hidden = YES;
       continue;
     }
-    button.hidden = [anchor isCoveredBySiblingAnchor];
+    button.hidden = [anchor isCoveredBySiblingAnchorAmong:shown];
   }
 }
 
