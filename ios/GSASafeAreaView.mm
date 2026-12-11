@@ -4,7 +4,11 @@
 #import "GSAProviderView.h"
 #import "GSAWindowObserver.h"
 
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
 #import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/EventEmitters.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
