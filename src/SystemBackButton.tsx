@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { createBackButtonId } from './backButtonId';
 import { useGranularSafeAreaStore } from './hooks';
 import { AnchorView, nativeHostsBackButton } from './nativeBridge';
 import { backButtonSystemImage, type BackButtonIcon } from './store';
@@ -60,7 +61,8 @@ function useSystemBackButton({
   accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
 }: BackButtonOptions): BackButtonResult {
   const store = useGranularSafeAreaStore();
-  const [id] = useState(() => store.createBackButtonId());
+  // Unique across stores rather than taken from this one, as the button keeps it when its store changes.
+  const [id] = useState(createBackButtonId);
   const onPressRef = useRef(onPress);
   useLayoutEffect(() => {
     onPressRef.current = onPress;

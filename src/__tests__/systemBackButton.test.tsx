@@ -328,4 +328,41 @@ describe('SystemBackButton (native iOS host)', () => {
     );
     expect(hostNodes(tree, 'fallback')).toHaveLength(1);
   });
+
+  it("keeps another button's registration when a mounted button moves to its store", () => {
+    // A scope inserted above a mounted button, or taken away, gives it another store while it stays mounted.
+    const outer = storeWith(duo);
+    const scope = storeWith(duo);
+    const onMoved = jest.fn();
+    const onStaying = jest.fn();
+    const screens = (movedStore: GranularSafeAreaStore | null) => (
+      <>
+        {movedStore ? (
+          <GranularSafeAreaContext.Provider key="moved" value={movedStore}>
+            <SystemBackButton onPress={onMoved} />
+          </GranularSafeAreaContext.Provider>
+        ) : null}
+        <GranularSafeAreaContext.Provider key="staying" value={scope}>
+          <SystemBackButton onPress={onStaying} icon="close" />
+        </GranularSafeAreaContext.Provider>
+      </>
+    );
+    const pressStaying = () => {
+      const anchor = tree.root
+        .findAllByType('NativeAnchor' as never)
+        .find((node) => node.props.button?.systemImage === 'xmark')!;
+      act(() => anchor.props.onButtonPress());
+    };
+
+    const tree = render(screens(outer));
+    act(() => tree.update(screens(scope)));
+    pressStaying();
+    expect(onStaying).toHaveBeenCalledTimes(1);
+    expect(onMoved).not.toHaveBeenCalled();
+
+    // Unmounting the button that moved leaves the other one registered.
+    act(() => tree.update(screens(null)));
+    pressStaying();
+    expect(onStaying).toHaveBeenCalledTimes(2);
+  });
 });
