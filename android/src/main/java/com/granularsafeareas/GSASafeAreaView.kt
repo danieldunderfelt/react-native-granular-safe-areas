@@ -206,7 +206,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       // Coming back (a Modal dismissed, a screen popped back to, a tab selected again) can change what's around the
       // provider, and the views coming back together share one re-read.
       GSAProviderView.forScope(this, scopeId)?.scheduleRefresh()
-      GSAWindowObserver.scheduleRefresh()
+      GSAWindowObserver.of(this)?.scheduleRefresh()
     }
     wasAttached = true
     coversDirty = true
@@ -245,7 +245,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private fun space(): View? {
     if (scopeId != 0) return GSAProviderView.forScope(this, scopeId)?.takeIf { it.isAttachedToWindow }
     val window =
-        GSAWindowObserver.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView
+        GSAWindowObserver.of(this)?.view ?: (context as? ThemedReactContext)?.currentActivity?.window?.decorView
     return window?.takeIf { it.isAttachedToWindow } ?: rootView
   }
 

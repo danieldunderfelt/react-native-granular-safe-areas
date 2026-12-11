@@ -3,6 +3,8 @@ package com.granularsafeareas
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.SparseArray
 import android.view.View
@@ -27,6 +29,9 @@ import java.util.WeakHashMap
  * scroll. "Laid out" leaves the transforms out: where layout put things, wherever animations have them for the moment.
  */
 internal object GSAViews {
+  /** The main thread's handler, shared: for work posted to run after everything happening now. */
+  val mainHandler = Handler(Looper.getMainLooper())
+
   /**
    * Maps `rect`, in `view`'s own coordinates, to `ancestor`'s. Returns false when `ancestor` isn't above `view` (or is
    * `null`): `rect` is then in the window's coordinates.
