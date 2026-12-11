@@ -7,7 +7,7 @@ Everything the package exports, by entry point. The [README](../README.md) expla
 | `react-native-granular-safe-areas` | Apps: components, hooks, and drop-in re-exports from `react-native-safe-area-context` |
 | `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4.1+ and `react-native-worklets` 0.5+ |
 | `react-native-granular-safe-areas/diagnostics` | Runtime checks, native diagnostics, and `SafeAreaDebugOverlay` |
-| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests |
+| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Also ships as CommonJS |
 | `react-native-granular-safe-areas/testing` | The geometry, metrics, fixtures, and store behind the components, for tests, previews, and tools |
 
 ## Main entry
@@ -362,7 +362,9 @@ it last in the app's root view (and inside native sheets/modals if needed). Take
 
 ## `/jest`
 
-A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default there's nothing to avoid, so
+A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Unlike the other entry points, which
+are ES modules only, it also ships as CommonJS (the `require` condition), so Jest with React Native's preset loads it
+without transforming it. By default there's nothing to avoid, so
 `SafeAreaView` and `AnimatedSafeAreaView` render plain `View`s with no insets. With `<SafeAreaScope mock={...}>` or
 `mockSafeAreaMetrics(metrics | null)`:
 
@@ -389,6 +391,7 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 ```
 
@@ -398,8 +401,9 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 | `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach`, which also forgets every screen's header items |
 | `getSystemHeaderItems()` | `{ headerRightItems, headerLeftItems, headerBackVisible } \| null`: what the system would show for the most recently mounted screen whose `useSystemHeaderItems` items are shown, with its latest handlers |
 
-Mirrors every value and type from `.`, `/reanimated`, and `/diagnostics`, plus `FixtureName`, `MockSystemHeaderItems`,
-and `MockSystemHeaderItem`.
+Mirrors every value and type from `.`, `/reanimated`, `/diagnostics`, and `/testing` (whose geometry, metrics, and
+fixtures it has as they are; `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the mock's store),
+plus `FixtureName`, `MockSystemHeaderItems`, and `MockSystemHeaderItem`.
 
 ## `/testing`
 

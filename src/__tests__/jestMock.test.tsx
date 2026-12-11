@@ -1093,6 +1093,32 @@ describe('useSystemHeaderItems in the Jest mock', () => {
 });
 
 describe('the Jest entry', () => {
+  it("stands in for /testing, with hooks that read the mock's store", () => {
+    const seen = jest.fn();
+    function StoreProbe() {
+      const store = jestEntry.useGranularSafeAreaStore();
+      seen({
+        metrics: jestEntry.useGranularSafeAreaMetrics(),
+        regions: store.getSnapshot().regions,
+      });
+      return null;
+    }
+    render(<StoreProbe />);
+    expect(seen).toHaveBeenLastCalledWith({ metrics: null, regions: [] });
+
+    const duo = fixtures.iPhoneDuoOuterPortrait;
+    render(
+      <SafeAreaScope mock={duo}>
+        <StoreProbe />
+      </SafeAreaScope>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      metrics: duo,
+      regions: jestEntry.buildRegions(duo),
+    });
+    expect(jestEntry.parseMetrics(JSON.stringify(duo))).toEqual(duo);
+  });
+
   // No Node types in this project: just what the test needs.
   const { readFileSync } = jest.requireActual<{
     readFileSync(path: string, encoding: 'utf8'): string;
@@ -1122,11 +1148,12 @@ describe('the Jest entry', () => {
     return names;
   }
 
-  it('mirrors the runtime exports of the main, reanimated and diagnostics entries', () => {
+  it('mirrors the runtime exports of the main, reanimated, diagnostics and testing entries', () => {
     const expected = [
       ...runtimeExports('index.tsx'),
       'AnimatedSafeAreaView',
       ...runtimeExports('diagnostics.ts'),
+      ...runtimeExports('testing.ts'),
     ];
     expect(expected).toEqual(
       expect.arrayContaining([
@@ -1151,6 +1178,10 @@ describe('the Jest entry', () => {
         'useSafeAreaDiagnostics',
         'getDiagnostics',
         'checkDiagnostics',
+        'buildRegions',
+        'parseMetrics',
+        'useGranularSafeAreaStore',
+        'useGranularSafeAreaMetrics',
       ])
     );
     for (const name of expected) {

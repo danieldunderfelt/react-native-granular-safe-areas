@@ -723,16 +723,22 @@ import { fixtures } from 'react-native-granular-safe-areas/testing';
 </SafeAreaScope>
 ```
 
-**Tests.** In Jest there's no native side; swap in the mock (which mirrors `.`, `/reanimated`, and `/diagnostics`), and
-safe-area-context's own mock:
+**Tests.** In Jest there's no native side; swap in the mock (which mirrors `.`, `/reanimated`, `/diagnostics`, and
+`/testing`), and safe-area-context's own mock:
 
 ```ts
 // jest.setup.ts
 jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 ```
+
+That's all the setup it needs with React Native's Jest preset: `/jest` also ships as CommonJS, so it loads without
+adding the package to `transformIgnorePatterns`. The other entry points are ES modules only (`"type": "module"`), which
+Jest can't `require`, so mock them all as above. The mock has `/testing`'s geometry, metrics, and fixtures as they are;
+its `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the mock's store.
 
 By default it's a device with nothing to avoid. To test a layout such as the iPhone Duo's, give it one of `fixtures`,
 for a subtree or for the whole test:
@@ -790,7 +796,9 @@ Like the real one, the mock `SafeAreaScope` is a view that fills its parent (`fl
 `onLayout` and the other view props.
 
 The geometry behind the components (`buildRegions`, `safeAreaViewInsets`, `getSystemBars`, `getDeviceInfo`,
-`parseMetrics`, `fixtures`, ...) is exported from `react-native-granular-safe-areas/testing`, for tests and tools.
+`parseMetrics`, `fixtures`, ...) is exported from `react-native-granular-safe-areas/testing`, for tests and tools (and
+from `/jest` in Jest). `/testing` also has `useGranularSafeAreaStore()`, which reads the native module, so it loads
+where React Native does (an app, or Jest with React Native's preset), not in plain Node.
 
 **Diagnostics, band fallback and external logging.** When granular safe areas aren't available (unlinked native module,
 older OS/SDK, or unrecognized system bars), the library falls back to whole-band avoidance and logs a one-time warning

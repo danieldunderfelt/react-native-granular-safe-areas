@@ -3,6 +3,10 @@
 //   jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 //   jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 //   jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+//   jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
+//
+// This entry also ships as CommonJS (the others are ES modules only), so Jest can load it without transforming it.
+// It has `/testing`'s geometry, metrics and fixtures as they are, and its hooks read the mock's store.
 //
 // By default it's a device with nothing to avoid: views render as plain `View`s with no insets, hooks return no regions
 // and zero insets, and the system back button shows your own. Give it recorded metrics to test a layout such as the
@@ -143,6 +147,21 @@ export {
   type SafeAreaProviderProps,
 } from 'react-native-safe-area-context';
 export { fixtures };
+// What `/testing` has, as it is: none of it touches the native side.
+export {
+  computeElementInsets,
+  getSystemBars,
+  getSystemControls,
+  metricsForSubrect,
+  metricsFromInsets,
+  type BuildRegionsOptions,
+  type ElementInsetsOptions,
+  type SafeAreaViewInsetsOptions,
+} from './geometry';
+export { getDeviceInfo, type GetDeviceInfoOptions } from './device';
+export { detectMetricsFallback, type SafeAreaFallbackInfo } from './fallback';
+export { parseMetrics } from './metrics';
+export type { GranularSafeAreaSnapshot } from './store';
 
 function createStore(metrics: GranularSafeAreaMetrics | null) {
   const store = new GranularSafeAreaStore(
@@ -504,6 +523,20 @@ export function useSafeAreaInsetsFor(
 
 export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
   return useSnapshot().regions;
+}
+
+/** `/testing`'s: the store the mock's hooks read, the nearest `SafeAreaScope`'s or the one `mockSafeAreaMetrics` sets. */
+export function useGranularSafeAreaStore(): GranularSafeAreaStore {
+  return useStore();
+}
+
+/** `/testing`'s: the mocked metrics the hooks lay out for, or `null` without any. */
+export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
+  const store = useStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().metrics
+  );
 }
 
 function pickDevice(snapshot: { device: SafeAreaDeviceInfo }) {
@@ -897,7 +930,10 @@ export function getDiagnostics(): Promise<Record<string, unknown> | null> {
 }
 
 export {
+  buildRegions,
   checkDiagnostics,
+  placementToRect,
+  safeAreaViewInsets,
   type AndroidInsetSources,
   type AnimatedSafeAreaViewProps,
   type CheckDiagnosticsOptions,
@@ -911,6 +947,7 @@ export {
   type GranularInsetsOptions,
   type GranularPlacement,
   type GranularSafeAreaMetrics,
+  type GranularSafeAreaStore,
   type HeaderItemOf,
   type HeaderNavigation,
   type NavigationOptionsOf,
