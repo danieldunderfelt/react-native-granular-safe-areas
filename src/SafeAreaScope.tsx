@@ -32,7 +32,6 @@ import {
 import { parseMetrics } from './metrics';
 import {
   BackButtonStandIn,
-  getInitialWindowMetricsJSON,
   isNativeModuleAvailable,
   nativeHostsBackButton,
   NativeProviderView,
@@ -40,6 +39,7 @@ import {
 } from './nativeBridge';
 import { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 import { GranularSafeAreaContext } from './context';
+import { getDefaultStore } from './defaultStore';
 import { measureRect } from './measure';
 import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
@@ -75,14 +75,6 @@ export type SafeAreaScopeProps = ViewProps & {
   /** `SafeAreaDefaults` for every view inside the scope. */
   defaults?: SafeAreaDefaultsOptions;
 };
-
-let initialWindowMetrics: GranularSafeAreaMetrics | null | undefined;
-function getInitialWindowMetrics() {
-  if (initialWindowMetrics === undefined) {
-    initialWindowMetrics = parseMetrics(getInitialWindowMetricsJSON());
-  }
-  return initialWindowMetrics;
-}
 
 /**
  * Optional: measures where the OS draws over this view and shares it with the granular safe-area views and hooks
@@ -169,9 +161,13 @@ export function SafeAreaScope({
     // Reported by the provider's own native view, already in its coordinates.
     if (nativeMetrics) return nativeMetrics;
     if (!layout) return null;
-    // Until the native view reports, use the key window's metrics so the first frame is already right. This assumes
-    // the root view sits at the window's origin, which holds for the main app view.
-    const windowMetrics = isNested ? null : getInitialWindowMetrics();
+    // Until the native view reports, use the window's metrics as they are now (the default store follows them, through
+    // rotation and folding), so the first frame is already right. This assumes the root view sits at the window's
+    // origin, which holds for the main app view.
+    const windowMetrics =
+      isNested || !isNativeModuleAvailable
+        ? null
+        : getDefaultStore().getSnapshot().metrics;
     if (windowMetrics) return metricsForSubrect(windowMetrics, layout);
     // Platforms without granular metrics: plain bands from react-native-safe-area-context.
     const fallbackPlatform: GranularSafeAreaMetrics['platform'] =

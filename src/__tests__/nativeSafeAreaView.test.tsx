@@ -100,6 +100,7 @@ import {
   type ReactTestRenderer,
 } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
+import { getDefaultStore } from '../defaultStore';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import { useSafeAreaInsetsFor, useSafeAreaRegions } from '../hooks';
@@ -844,6 +845,26 @@ describe('SafeAreaScope on iOS and Android', () => {
     const pro = fixtures.iPhone18ProPortrait;
     reportMetrics(tree, 'scope', pro);
     expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
+  });
+
+  it('starts from the window as it is now, after a rotation', () => {
+    const landscape = fixtures.iPhoneDuoOuterLandscape;
+    getDefaultStore();
+    act(() => native.windowListener!(landscape));
+    try {
+      rects = {
+        scope: { x: 0, y: 0, width: landscape.width, height: landscape.height },
+      };
+      const seen = jest.fn();
+      render(
+        <SafeAreaScope testID="scope">
+          <Regions seen={seen} />
+        </SafeAreaScope>
+      );
+      expect(seen).toHaveBeenLastCalledWith(buildRegions(landscape));
+    } finally {
+      act(() => native.windowListener!(duo));
+    }
   });
 
   it('pauses while inactive, and refreshes when active again', () => {
