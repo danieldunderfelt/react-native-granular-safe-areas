@@ -1,6 +1,10 @@
 import { fixtures } from '../fixtures';
 import { buildRegions, safeAreaViewInsets } from '../geometry';
-import { GranularSafeAreaStore, type BackButtonRegistration } from '../store';
+import {
+  GranularSafeAreaStore,
+  MOUNT_REFRESH_INTERVAL,
+  type BackButtonRegistration,
+} from '../store';
 
 const duo = fixtures.iPhoneDuoOuterPortraitWithTabBar;
 
@@ -153,6 +157,39 @@ describe('GranularSafeAreaStore', () => {
     store.requestRefresh();
     jest.runAllTimers();
     expect(refresh).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
+  });
+
+  it('refreshes for views mounting at most once per interval, the first right away and the rest at its end', () => {
+    jest.useFakeTimers();
+    const { store, refresh } = makeStore();
+    // A screen mounting.
+    store.requestMountRefresh();
+    store.requestMountRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // List rows mounting in batches as it scrolls, or the rest of a transition.
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(50);
+      store.requestMountRefresh();
+    }
+    expect(refresh).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // Nothing more was asked for.
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL * 3);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // After a quiet while, right away again.
+    store.requestMountRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    // An explicit refresh doesn't wait for the interval.
+    store.requestMountRefresh();
+    store.requestRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL);
+    expect(refresh).toHaveBeenCalledTimes(4);
     jest.useRealTimers();
   });
 

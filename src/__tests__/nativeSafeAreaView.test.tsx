@@ -2,7 +2,7 @@
 // props can be read and their events fired. Host views are measured through `createNodeMock`, the way React Native's
 // layout answers `getBoundingClientRect`.
 jest.mock('react-native', () => {
-  const { createElement } = jest.requireActual('react');
+  const { createContext, createElement } = jest.requireActual('react');
   const host =
     (name: string) =>
     (props: Record<string, unknown>): unknown =>
@@ -27,7 +27,7 @@ jest.mock('react-native', () => {
       addEventListener: () => ({ remove() {} }),
     },
     I18nManager: { isRTL: false, doLeftAndRightSwapInRTL: true },
-    ScrollView: {},
+    ScrollView: { Context: createContext(null) },
   };
 });
 
@@ -91,7 +91,8 @@ jest.mock('../nativeBridge', () => {
   };
 });
 
-import { StrictMode, useState, type ReactElement } from 'react';
+import { StrictMode, useState, type Context, type ReactElement } from 'react';
+import { ScrollView } from 'react-native';
 import {
   act,
   create,
@@ -600,6 +601,49 @@ describe('onInsetsChange and re-renders on iOS and Android', () => {
       )
     );
     expect(applied(tree, 'view')).toEqual({ paddingRight: 60 });
+  });
+});
+
+describe('refreshing on iOS and Android', () => {
+  const ScrollViewContext = (
+    ScrollView as unknown as {
+      Context: Context<{ horizontal: boolean } | null>;
+    }
+  ).Context;
+
+  it('asks the native side to re-read the system UI when views mount, except for rows of a scroll view', () => {
+    jest.useFakeTimers();
+    try {
+      const refresh = jest.fn();
+      const store = new GranularSafeAreaStore(() => SCREEN, refresh);
+      store.publish(buildRegions(duo), duo);
+      const rows = (count: number) => (
+        <GranularSafeAreaContext.Provider value={store}>
+          <ScrollViewContext.Provider value={{ horizontal: false }}>
+            {Array.from({ length: count }, (_, i) => (
+              <SafeAreaView key={i} edges={['right']} />
+            ))}
+          </ScrollViewContext.Provider>
+        </GranularSafeAreaContext.Provider>
+      );
+      const tree = render(rows(10));
+      act(() => jest.advanceTimersByTime(1000));
+      act(() => tree.update(rows(20)));
+      act(() => jest.advanceTimersByTime(1000));
+      expect(refresh).not.toHaveBeenCalled();
+
+      // A screen: one refresh for all its views, right away.
+      render(
+        <GranularSafeAreaContext.Provider value={store}>
+          <SafeAreaView edges={['top']} />
+          <SafeAreaView edges={['bottom']} />
+        </GranularSafeAreaContext.Provider>
+      );
+      act(() => jest.advanceTimersByTime(0));
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

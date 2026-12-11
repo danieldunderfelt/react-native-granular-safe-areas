@@ -649,10 +649,12 @@ export function useNativeSafeArea({
     if (settling.current && !nativeReported.current) measureRef.current();
   }, [enclosingLayout]);
 
-  // New elements usually mean navigation, which can change the system bars.
+  // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
+  // they're mostly list rows mounting as it scrolls.
+  const inScrollView = scroll !== null;
   useEffect(() => {
-    store.requestRefresh();
-  }, [store]);
+    if (!inScrollView) store.requestMountRefresh();
+  }, [store, inScrollView]);
 
   return {
     props: {

@@ -84,6 +84,9 @@ export type BackButtonRegistration = {
 
 type Registration = BackButtonRegistration & { order: number };
 
+/** How often safe-area views mounting can make the native side re-read the system UI, in milliseconds. */
+export const MOUNT_REFRESH_INTERVAL = 300;
+
 /** What the store works out from one metrics object. */
 type Derived = {
   metrics: GranularSafeAreaMetrics | null;
@@ -119,7 +122,12 @@ export class GranularSafeAreaStore {
   readonly backButtonOwnerId = createOwnerId();
   private readonly listeners = new Set<() => unknown>();
   private providerRect: { version: number; rect: Rect | null } | null = null;
-  private refreshScheduled = false;
+  /** The refresh that's coming, if any, and when. */
+  private pendingRefresh: {
+    at: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  private lastRefresh = -Infinity;
   private readonly backButtons = new Map<number, Registration>();
   private backButtonSlot: Rect | null = null;
   private nextId = 1;
@@ -207,13 +215,38 @@ export class GranularSafeAreaStore {
 
   /** Asks the native side to re-read the system UI. Calls in the same tick are coalesced into one. */
   requestRefresh = () => {
-    if (this.refreshScheduled) return;
-    this.refreshScheduled = true;
-    setTimeout(() => {
-      this.refreshScheduled = false;
-      this.refreshNative();
-    }, 0);
+    this.scheduleRefresh(Date.now());
   };
+
+  /**
+   * A safe-area view mounted, which usually means navigation, and that can change the system bars. Each refresh is a
+   * walk of the native view hierarchy, so these are throttled: the first in a while refreshes in the next tick, and
+   * any more within {@link MOUNT_REFRESH_INTERVAL} of the last refresh share one at its end, so the bars that come
+   * with a transition are still picked up.
+   */
+  requestMountRefresh = () => {
+    const now = Date.now();
+    this.scheduleRefresh(
+      Math.max(now, this.lastRefresh + MOUNT_REFRESH_INTERVAL)
+    );
+  };
+
+  /** Refreshes at `at` (a `Date.now()` time), unless a refresh is already coming by then. */
+  private scheduleRefresh(at: number) {
+    if (this.pendingRefresh) {
+      if (this.pendingRefresh.at <= at) return;
+      clearTimeout(this.pendingRefresh.timer);
+    }
+    const timer = setTimeout(
+      () => {
+        this.pendingRefresh = null;
+        this.lastRefresh = Date.now();
+        this.refreshNative();
+      },
+      Math.max(0, at - Date.now())
+    );
+    this.pendingRefresh = { at, timer };
+  }
 
   /**
    * Adds, moves or (with `null`) removes the region of an accessory: app UI floating over the content, which other
