@@ -1,4 +1,5 @@
-import { StrictMode, type ReactElement } from 'react';
+import { StrictMode, type ReactElement, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
@@ -245,6 +246,31 @@ describe('useSystemHeaderItems', () => {
     });
     expect(navigation.setOptions).toHaveBeenCalledTimes(2);
   });
+  it('sets the header again when a custom element gets new props', () => {
+    function Badge(_props: { count: number }) {
+      return null;
+    }
+    const custom = (count: number) =>
+      ({
+        type: 'custom',
+        element: <Badge count={count} />,
+      }) as unknown as Item;
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    render({ headerRightItems: [custom(3)] });
+    // A new inline element with the same props.
+    render({ headerRightItems: [custom(3)] });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+
+    render({ headerRightItems: [custom(4)] });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(2);
+    const [item] = (
+      lastOptions(navigation).unstable_headerRightItems as () => {
+        element: ReactElement<{ count: number }>;
+      }[]
+    )();
+    expect(item!.element.props.count).toBe(4);
+  });
+
   it.each([
     ['', false],
     [' under StrictMode', true],
@@ -506,6 +532,58 @@ describe('shapeKey', () => {
     circular.self = circular;
     (element as Record<string, unknown>)._owner = circular;
     expect(shapeKey([{ element }])).toContain('[element View x]');
+  });
+
+  it("sees an element's props, but not its handlers or ref", () => {
+    function Badge(_props: {
+      count: number;
+      style?: object;
+      onPress?: () => void;
+      children?: ReactNode;
+    }) {
+      return null;
+    }
+    const key = (element: ReactElement) =>
+      shapeKey([{ type: 'custom', element }]);
+    const three = key(<Badge count={3} style={{ opacity: 1 }} />);
+    expect(key(<Badge count={3} style={{ opacity: 1 }} />)).toBe(three);
+    expect(key(<Badge count={4} style={{ opacity: 1 }} />)).not.toBe(three);
+    expect(key(<Badge count={3} style={{ opacity: 0.5 }} />)).not.toBe(three);
+    expect(
+      key(<Badge count={3} style={{ opacity: 1 }} onPress={() => {}} />)
+    ).toBe(key(<Badge count={3} style={{ opacity: 1 }} onPress={() => {}} />));
+
+    // Children are elements too.
+    const label = (text: string) =>
+      key(
+        <Badge count={3}>
+          <Badge count={1}>{text}</Badge>
+        </Badge>
+      );
+    expect(label('New')).toBe(label('New'));
+    expect(label('New')).not.toBe(label('Old'));
+
+    // A ref's `current` changes once mounted, without changing what shows.
+    const ref = { current: null as unknown };
+    const withRef = key(<View ref={ref as never} />);
+    ref.current = { self: ref };
+    expect(key(<View ref={ref as never} />)).toBe(withRef);
+  });
+
+  it("doesn't throw on props it can't copy", () => {
+    class Animated {
+      self = this;
+    }
+    const circular: Record<string, unknown> = { size: 1 };
+    circular.self = circular;
+    function Icon(_props: Record<string, unknown>) {
+      return null;
+    }
+    const element = (
+      <Icon value={new Animated()} data={circular} big={BigInt(1)} />
+    );
+    expect(shapeKey([{ element }])).toContain('[object Animated]');
+    expect(shapeKey([{ element }])).toContain('[circular]');
   });
 });
 

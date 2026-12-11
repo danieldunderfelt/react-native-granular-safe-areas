@@ -383,31 +383,68 @@ function setOptions(navigation: HeaderNavigation, options: object) {
 
 /**
  * What items or options show, as a string: everything but their functions (handlers), which are called through to
- * the latest ones instead. React elements count by their type and key.
+ * the latest ones instead. React elements count by their type, key and props, so an element in a custom item that
+ * gets new props (a badge's count, say) sets the header again, and an inline one whose props are the same doesn't.
  */
 export function shapeKey(value: unknown): string {
   const elements = new Map<unknown, number>();
   return (
     JSON.stringify(value ?? null, (_key, v: unknown) => {
       if (typeof v === 'function') return '[function]';
+      if (typeof v === 'bigint') return `${v}n`;
       if (isElement(v)) {
         const type = v.type as { displayName?: string; name?: string } | string;
         let id = elements.get(v.type);
         if (id === undefined) elements.set(v.type, (id = elements.size));
-        return `[element ${typeof type === 'string' ? type : (type?.displayName ?? type?.name ?? id)} ${String(v.key)}]`;
+        // Nested elements in the props (children) are described in turn by this replacer.
+        return [
+          `[element ${typeof type === 'string' ? type : (type?.displayName ?? type?.name ?? id)} ${String(v.key)}]`,
+          elementProps(v.props),
+        ];
       }
       return v;
     }) ?? ''
   );
 }
 
-function isElement(value: unknown): value is { type: unknown; key: unknown } {
+function isElement(
+  value: unknown
+): value is { type: unknown; key: unknown; props?: unknown } {
   return (
     typeof value === 'object' &&
     value !== null &&
     '$$typeof' in value &&
     'type' in value
   );
+}
+
+/**
+ * An element's props as data `shapeKey` can describe: arrays and plain objects copied, elements and primitives kept,
+ * and anything else (an instance of a class, such as an animated value or a native view) standing for itself by its
+ * class's name. Leaves out `ref`, whose `current` changes once mounted without changing what shows, and cuts cycles.
+ */
+function elementProps(props: unknown): unknown {
+  const ancestors = new Set<object>();
+  const copy = (value: unknown): unknown => {
+    if (typeof value !== 'object' || value === null || isElement(value)) {
+      return value;
+    }
+    if (ancestors.has(value)) return '[circular]';
+    if (!Array.isArray(value) && !isPlainObject(value)) {
+      return `[object ${value.constructor?.name ?? 'Object'}]`;
+    }
+    ancestors.add(value);
+    const out = Array.isArray(value)
+      ? value.map(copy)
+      : Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [key, copy(item)])
+        );
+    ancestors.delete(value);
+    return out;
+  };
+  if (!isPlainObject(props)) return copy(props);
+  const { ref: _ref, ...rest } = props;
+  return copy(rest);
 }
 
 /**
