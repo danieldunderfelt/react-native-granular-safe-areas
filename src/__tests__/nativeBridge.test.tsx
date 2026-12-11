@@ -32,9 +32,12 @@ const duo = fixtures.iPhoneDuoOuterPortrait;
 let dimensionsListener: (() => void) | null = null;
 const refreshCommand = jest.fn();
 
-/** The native bridge as `os` loads it, with the native module linked (`linked`) or not (`null`). */
+/**
+ * The native bridge as `os` loads it, with the native module linked (`linked`) or not (`null`). Metro also resolves it
+ * for out-of-tree platforms such as `macos` and `windows`, which have no native side of their own.
+ */
 function loadBridge(
-  os: 'ios' | 'android',
+  os: 'ios' | 'android' | 'macos' | 'windows',
   linked: NativeModuleMock | null
 ): Bridge {
   let bridge!: Bridge;
@@ -236,6 +239,16 @@ describe('native bridge', () => {
       expect(listener).toHaveBeenCalledTimes(2);
       stop();
       expect(dimensionsListener).toBeNull();
+    }
+  });
+
+  it("labels the window's metrics as the web's on out-of-tree platforms, as without a native side", () => {
+    for (const os of ['macos', 'windows'] as const) {
+      const bridge = loadBridge(os, null);
+      const listener = jest.fn<void, [GranularSafeAreaMetrics]>();
+      const stop = bridge.observeWindowMetrics(listener);
+      expect(listener.mock.lastCall![0].platform).toBe('web');
+      stop();
     }
   });
 

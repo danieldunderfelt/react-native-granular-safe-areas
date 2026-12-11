@@ -106,12 +106,17 @@ export function getInitialWindowMetricsJSON(): string | null {
 /**
  * Follows the app's window, for apps without a provider: on iOS an empty view behind everything in the window reports
  * its metrics, the way a provider reports its own; on Android the activity's window does. Falls back to window
- * dimensions and `initialWindowMetrics` bands when the native module isn't linked.
+ * dimensions and `initialWindowMetrics` bands when the native module isn't linked, and on out-of-tree platforms
+ * (`react-native-macos`, `react-native-windows`), which Metro resolves this file for too but which have no native side.
  */
 export function observeWindowMetrics(
   listener: (metrics: GranularSafeAreaMetrics) => void
 ): () => void {
   if (!NativeGranularSafeAreas) {
+    // Labelled as `nativeBridge.tsx` labels any other platform without a native side: as the web's, which only has
+    // bands.
+    const platform: GranularSafeAreaMetrics['platform'] =
+      Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
     const report = () => {
       const { width, height } = Dimensions.get('window');
       listener(
@@ -119,7 +124,7 @@ export function observeWindowMetrics(
           width,
           height,
           initialWindowMetrics?.insets ?? ZERO_INSETS,
-          isIOS ? 'ios' : 'android'
+          platform
         )
       );
     };
