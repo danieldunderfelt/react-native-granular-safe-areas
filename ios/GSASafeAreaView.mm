@@ -46,12 +46,23 @@ enum : int { GSATop = 1, GSARight = 2, GSABottom = 4, GSALeft = 8, GSAAvoidScrol
 enum : int { GSAVertical = 1, GSAHorizontal = 2 };
 } // namespace
 
+/// `value`, or 0 when it isn't a number: props come straight from JS, and a NaN or an infinity would end up in the
+/// layer's transform.
+static CGFloat GSAFinite(CGFloat value)
+{
+  return isfinite(value) ? value : 0;
+}
+
+/// The regions in `source`, leaving out any that can't be placed.
 template <typename T>
 static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
 {
   std::vector<GSARegion> regions;
   regions.reserve(source.size());
   for (const auto &region : source) {
+    if (!isfinite(region.x) || !isfinite(region.y) || !isfinite(region.width) || !isfinite(region.height)) {
+      continue;
+    }
     regions.push_back({
         CGRectMake(region.x, region.y, region.width, region.height),
         region.edge,
@@ -62,6 +73,23 @@ static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
     });
   }
   return regions;
+}
+
+/// Replaces `regions` with the ones in `source` when they differ, and says whether they did. Animated and Reanimated
+/// update props on every frame with the same regions, and fresh regions don't know yet which of them cover the view.
+template <typename T>
+static BOOL GSAUpdateRegions(std::vector<GSARegion> &regions, const std::vector<T> &source)
+{
+  std::vector<GSARegion> next = GSARegionsFrom(source);
+  BOOL same = next.size() == regions.size();
+  for (size_t i = 0; same && i < next.size(); i++) {
+    same = CGRectEqualToRect(next[i].frame, regions[i].frame) && next[i].edge == regions[i].edge &&
+        next[i].side == regions[i].side && next[i].owner == regions[i].owner && next[i].band == regions[i].band;
+  }
+  if (!same) {
+    regions = std::move(next);
+  }
+  return !same;
 }
 
 /// How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps.
@@ -249,6 +277,12 @@ static std::vector<GSARegion> GSABandsThatCover(
   return covering;
 }
 
+/// The translation that moves a view in by `insets` in offset mode.
+static CGPoint GSAOffsetForInsets(UIEdgeInsets insets)
+{
+  return CGPointMake(insets.left - insets.right, insets.top - insets.bottom);
+}
+
 static BOOL GSAInsetsClose(UIEdgeInsets a, UIEdgeInsets b)
 {
   return fabs(a.top - b.top) < GSAEpsilon && fabs(a.right - b.right) < GSAEpsilon &&
@@ -362,6 +396,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   /// they can always be unobserved; released when this view leaves the window, which it does whenever they do.
   NSArray<UIView *> *_observed;
 
+  /// The insets the view has: what JS measured from React Native's layout until the view has measured itself.
+  UIEdgeInsets _insets;
   /// Offset mode: the translation applied, the layer transform it was applied on top of, and the result.
   CGPoint _offset;
   CATransform3D _baseTransform;
@@ -411,11 +447,12 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaViewProps>(props);
-  _regions = GSARegionsFrom(newProps.regions);
-  _bands = GSARegionsFrom(newProps.bands);
+  BOOL coversChanged = newProps.underlying != _underlying;
+  _underlying = newProps.underlying;
+  coversChanged = GSAUpdateRegions(_regions, newProps.regions) || coversChanged;
+  coversChanged = GSAUpdateRegions(_bands, newProps.bands) || coversChanged;
   _edges = newProps.edges;
   _granular = newProps.granular;
-  _underlying = newProps.underlying;
   _scopeId = newProps.scopeId;
   if (newProps.ownerId != _ownerId) {
     GSAUnregisterOwner(_ownerId, self);
@@ -423,22 +460,29 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
     GSARegisterOwner(_ownerId, self);
     _accessoryShown = NO;
   }
-  _margins = UIEdgeInsetsMake(newProps.margins.top, newProps.margins.left, newProps.margins.bottom, newProps.margins.right);
-  _paddings = UIEdgeInsetsMake(newProps.paddings.top, newProps.paddings.left, newProps.paddings.bottom, newProps.paddings.right);
-  _spacing = MAX(0.0, newProps.spacing);
+  _margins = UIEdgeInsetsMake(
+      GSAFinite(newProps.margins.top),
+      GSAFinite(newProps.margins.left),
+      GSAFinite(newProps.margins.bottom),
+      GSAFinite(newProps.margins.right));
+  _paddings = UIEdgeInsetsMake(
+      GSAFinite(newProps.paddings.top),
+      GSAFinite(newProps.paddings.left),
+      GSAFinite(newProps.paddings.bottom),
+      GSAFinite(newProps.paddings.right));
+  _spacing = MAX(0.0, GSAFinite(newProps.spacing));
   if (newProps.reportInsets != _reportInsets) {
     _reportInsets = newProps.reportInsets;
     _reported = _reported && !_measured;
   }
   _applyOffset = newProps.applyOffset;
-  CGPoint offset = _offset;
   if (!_measured) {
     // Start from what JS measured from React Native's layout, so the first frame is right even before this view can
     // measure itself (in a screen that is still transitioning in).
     const auto &initial = newProps.initialInsets;
-    const UIEdgeInsets insets = UIEdgeInsetsMake(initial.top, initial.left, initial.bottom, initial.right);
-    offset = CGPointMake(insets.left - insets.right, insets.top - insets.bottom);
-    _reportedInsets = insets;
+    _insets = UIEdgeInsetsMake(
+        GSAFinite(initial.top), GSAFinite(initial.left), GSAFinite(initial.bottom), GSAFinite(initial.right));
+    _reportedInsets = _insets;
     _reported = YES;
   }
   if (newProps.dynamic != _dynamic) {
@@ -449,18 +493,23 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 
   [super updateProps:props oldProps:oldProps];
-  // A new `transform` prop (or Animated) replaced the layer's transform: put the translation back on top of it, or
-  // take it off when the view no longer applies one. Everything else is measured once the transaction has mounted,
-  // when every ancestor is in its new place.
-  [self applyOffset:_applyOffset ? offset : CGPointZero];
+  if (coversChanged) {
+    // The view can measure before the transaction has mounted (an ancestor moving), so it never goes without knowing
+    // which app UI covers it. The transaction refreshes this once every view is in place.
+    [self updateCovers:_regions];
+    [self updateCovers:_bands];
+  }
+  // Everything else is measured once the transaction has mounted, when every ancestor is in its new place.
 }
 
-- (void)updateLayoutMetrics:(const LayoutMetrics &)layoutMetrics
-           oldLayoutMetrics:(const LayoutMetrics &)oldLayoutMetrics
+- (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
 {
-  [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
-  // React Native re-resolves a `transform` prop when the size changes.
-  [self applyOffset:_offset];
+  [super finalizeUpdates:updateMask];
+  // Every update ends here: a mounting transaction's, after React Native has applied a new `transform` prop or
+  // re-resolved it for a new size, and the ones Animated and Reanimated make on the UI thread, which write the layer's
+  // transform after `-updateProps:oldProps:`. Put the translation back on top of whatever transform the layer has now,
+  // or take it off when the view no longer applies one.
+  [self applyOffset:_applyOffset ? GSAOffsetForInsets(_insets) : CGPointZero];
 }
 
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
@@ -777,7 +826,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 
 - (void)applyInsets:(UIEdgeInsets)insets
 {
-  [self applyOffset:_applyOffset ? CGPointMake(insets.left - insets.right, insets.top - insets.bottom) : CGPointZero];
+  _insets = insets;
+  [self applyOffset:_applyOffset ? GSAOffsetForInsets(insets) : CGPointZero];
   if (_reportInsets) {
     [self reportInsets:insets];
   }
