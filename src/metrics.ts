@@ -1,3 +1,4 @@
+import { metricsFromInsets } from './geometry';
 import type {
   AndroidInsetSources,
   EdgeInsets,
@@ -13,7 +14,8 @@ const isObject = (v: unknown): v is Json =>
 const num = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
 
-function parseRect(v: unknown): Rect | null {
+/** Any rectangle with finite values, including an empty or inverted one. */
+function parseAnyRect(v: unknown): Rect | null {
   if (!isObject(v)) return null;
   const x = num(v.x);
   const y = num(v.y);
@@ -22,6 +24,26 @@ function parseRect(v: unknown): Rect | null {
   if (x === null || y === null || width === null || height === null)
     return null;
   return { x, y, width, height };
+}
+
+/**
+ * A rectangle with an area. An empty or inverted one covers nothing, and as a region it would still be avoided by
+ * whatever its edges are next to.
+ */
+function parseRect(v: unknown): Rect | null {
+  const rect = parseAnyRect(v);
+  return rect && rect.width > 0 && rect.height > 0 ? rect : null;
+}
+
+/** A fold: a rectangle, or a line (Android reports a fold without a hinge as having no width or no height). */
+function parseFold(v: unknown): Rect | null {
+  const rect = parseAnyRect(v);
+  return rect &&
+    rect.width >= 0 &&
+    rect.height >= 0 &&
+    (rect.width > 0 || rect.height > 0)
+    ? rect
+    : null;
 }
 
 function parseInsets(v: unknown): EdgeInsets | null {
@@ -35,13 +57,22 @@ function parseInsets(v: unknown): EdgeInsets | null {
   return { top, right, bottom, left };
 }
 
-function parseRegions(v: unknown): ReservedRegionFrame[] {
+/**
+ * Reserved regions. Without `active`, a region is taken as `defaultActive`: a camera is there unless the platform says
+ * it's off, while a fold only divides the app when the platform says so.
+ */
+function parseRegions(
+  v: unknown,
+  parse: (item: unknown) => Rect | null,
+  defaultActive: boolean
+): ReservedRegionFrame[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((item) => {
-    const rect = parseRect(item);
-    return rect && isObject(item)
-      ? [{ ...rect, active: item.active !== false }]
-      : [];
+    const rect = parse(item);
+    if (!rect || !isObject(item)) return [];
+    const active =
+      typeof item.active === 'boolean' ? item.active : defaultActive;
+    return [{ ...rect, active }];
   });
 }
 
@@ -91,6 +122,28 @@ export function parseMetricsObject(
   const insets = parseInsets(data.insets);
   if (width === null || height === null || !insets) return null;
 
+  // Each platform breaks the bands down its own way, so metrics from one the library doesn't know (a newer native side
+  // on another OS) can't be read as another's: they're its regular insets and nothing else, as on the web. Metrics that
+  // don't say come from a native side older than the field, which only ran on iOS.
+  if (
+    data.platform !== undefined &&
+    data.platform !== 'ios' &&
+    data.platform !== 'android' &&
+    data.platform !== 'web'
+  ) {
+    const plain = metricsFromInsets(width, height, insets, 'web');
+    if (typeof data.deviceModel === 'string' && data.deviceModel.length > 0) {
+      plain.deviceModel = data.deviceModel;
+    }
+    if (
+      typeof data.systemVersion === 'string' &&
+      data.systemVersion.length > 0
+    ) {
+      plain.systemVersion = data.systemVersion;
+    }
+    return plain;
+  }
+
   const metrics: GranularSafeAreaMetrics = {
     platform:
       data.platform === 'android' || data.platform === 'web'
@@ -106,8 +159,8 @@ export function parseMetricsObject(
     layoutDirection: data.layoutDirection === 'rtl' ? 'rtl' : 'ltr',
     statusBar: parseRect(data.statusBar),
     barRegionInsets: parseInsets(data.barRegionInsets),
-    occlusions: parseRegions(data.occlusions),
-    divisions: parseRegions(data.divisions),
+    occlusions: parseRegions(data.occlusions, parseRect, true),
+    divisions: parseRegions(data.divisions, parseFold, false),
     systemBars: Array.isArray(data.systemBars)
       ? data.systemBars.flatMap((r) => {
           const rect = parseRect(r);
