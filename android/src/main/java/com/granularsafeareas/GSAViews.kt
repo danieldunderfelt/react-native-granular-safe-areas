@@ -2,6 +2,7 @@ package com.granularsafeareas
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -33,41 +34,50 @@ internal object GSAViews {
   val mainHandler = Handler(Looper.getMainLooper())
 
   /**
+   * Maps `rect`, in `view`'s own coordinates, to `parent`'s (`view`'s parent, or `null` for the window's when `view` is
+   * the root): one step of [mapUp].
+   */
+  fun toParent(rect: RectF, view: View, parent: View?, laidOut: Boolean) {
+    if (!laidOut) {
+      val matrix = view.matrix
+      if (!matrix.isIdentity) matrix.mapRect(rect)
+    }
+    rect.offset(
+        view.left.toFloat() - (parent?.scrollX ?: 0),
+        view.top.toFloat() - (parent?.scrollY ?: 0),
+    )
+  }
+
+  /**
    * Maps `rect`, in `view`'s own coordinates, to `ancestor`'s. Returns false when `ancestor` isn't above `view` (or is
    * `null`): `rect` is then in the window's coordinates.
    */
   fun mapUp(rect: RectF, view: View, ancestor: View?, laidOut: Boolean): Boolean {
     var current = view
     while (current !== ancestor) {
-      if (!laidOut) {
-        val matrix = current.matrix
-        if (!matrix.isIdentity) matrix.mapRect(rect)
-      }
       val parent = current.parent as? View
-      rect.offset(
-          current.left.toFloat() - (parent?.scrollX ?: 0),
-          current.top.toFloat() - (parent?.scrollY ?: 0),
-      )
+      toParent(rect, current, parent, laidOut)
       current = parent ?: return false
     }
     return true
   }
 
   private val location = IntArray(2)
+  private val spaceOrigin = RectF()
 
   /**
-   * Maps `rect`, in `view`'s own coordinates, to `space`'s, across windows too: a Modal's content is in a window of its
-   * own. Returns false when either of them isn't in a window.
+   * How far a point moves from the coordinates of the window `root` is the root view of to `space`'s own, across
+   * windows too: a Modal's content is in a window of its own. Into `out`. False when either isn't in a window.
    */
-  fun mapTo(rect: RectF, view: View, space: View, laidOut: Boolean): Boolean {
-    if (mapUp(rect, view, space, laidOut)) return true
-    if (!view.isAttachedToWindow || !space.isAttachedToWindow) return false
-    view.rootView.getLocationOnScreen(location)
-    rect.offset(location[0].toFloat(), location[1].toFloat())
-    val origin = RectF()
-    mapUp(origin, space, null, laidOut)
+  fun windowToSpace(root: View, space: View, laidOut: Boolean, out: PointF): Boolean {
+    if (!root.isAttachedToWindow || !space.isAttachedToWindow) return false
+    root.getLocationOnScreen(location)
+    val x = location[0].toFloat()
+    val y = location[1].toFloat()
+    spaceOrigin.setEmpty()
+    mapUp(spaceOrigin, space, null, laidOut)
     space.rootView.getLocationOnScreen(location)
-    rect.offset(-origin.left - location[0], -origin.top - location[1])
+    out.set(x - spaceOrigin.left - location[0], y - spaceOrigin.top - location[1])
     return true
   }
 
@@ -191,33 +201,48 @@ internal object GSAViews {
   /**
    * Whether `view` is drawn on top of `other`: in a window above `other`'s (a Modal over the activity), or, in the same
    * window, after it where their branches meet: higher Z (elevation), then later among the children. Neither one may
-   * contain the other.
+   * contain the other. Allocates nothing.
    */
   fun isDrawnAbove(view: View, other: View): Boolean {
     if (!view.isAttachedToWindow || !other.isAttachedToWindow) return false
     val root = view.rootView
     val otherRoot = other.rootView
     if (root !== otherRoot) return windowType(root) > windowType(otherRoot)
-    if (areRelated(view, other)) return false
-    val otherChain = ArrayList<View>()
-    var walk: View? = other
-    while (walk != null) {
-      otherChain.add(walk)
-      walk = walk.parent as? View
-    }
+    // Up to the same depth, then up together until they share a parent: the branches that meet there.
     var below: View = view
-    var current = view.parent as? ViewGroup
-    while (current != null) {
-      val index = otherChain.indexOf(current)
-      if (index > 0) {
-        val otherBelow = otherChain[index - 1]
-        if (below.z != otherBelow.z) return below.z > otherBelow.z
-        return current.indexOfChild(below) > current.indexOfChild(otherBelow)
-      }
-      below = current
-      current = current.parent as? ViewGroup
+    var otherBelow: View = other
+    var depth = depthOf(view)
+    var otherDepth = depthOf(other)
+    while (depth > otherDepth) {
+      below = below.parent as? View ?: return false
+      depth--
     }
-    return false
+    while (otherDepth > depth) {
+      otherBelow = otherBelow.parent as? View ?: return false
+      otherDepth--
+    }
+    // One contains the other.
+    if (below === otherBelow) return false
+    while (true) {
+      val parent = below.parent
+      if (parent === otherBelow.parent) {
+        val group = parent as? ViewGroup ?: return false
+        if (below.z != otherBelow.z) return below.z > otherBelow.z
+        return group.indexOfChild(below) > group.indexOfChild(otherBelow)
+      }
+      below = parent as? View ?: return false
+      otherBelow = otherBelow.parent as? View ?: return false
+    }
+  }
+
+  private fun depthOf(view: View): Int {
+    var depth = 0
+    var parent = view.parent
+    while (parent is View) {
+      depth++
+      parent = parent.parent
+    }
+    return depth
   }
 }
 

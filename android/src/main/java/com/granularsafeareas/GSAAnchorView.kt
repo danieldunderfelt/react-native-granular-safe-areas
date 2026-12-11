@@ -1,8 +1,6 @@
 package com.granularsafeareas
 
 import android.graphics.RectF
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ReadableMap
@@ -22,6 +20,10 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var reportedInWindow = true
   private var checkScheduled = false
   private var observer: ViewTreeObserver? = null
+  /** Set once React Native has dropped the view: there's no one left to tell. */
+  internal var dropped = false
+  /** Scratch, so checking allocates nothing. */
+  private val bounds = RectF()
 
   /** Before every frame: an ancestor's visibility or alpha can change without the anchor moving. */
   private val preDraw =
@@ -29,6 +31,20 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
         if (isShowing() != reportedInWindow) scheduleCheck()
         true
       }
+
+  private val check = Runnable {
+    checkScheduled = false
+    if (dropped) return@Runnable
+    val inWindow = isShowing()
+    if (inWindow != reportedInWindow &&
+        GSAEvent.dispatch(this, GSAEvent.WINDOW_CHANGE) {
+          putBoolean("inWindow", inWindow)
+          putBoolean("slotOccupied", false)
+          putBoolean("canReleaseDisabled", true)
+        }) {
+      reportedInWindow = inWindow
+    }
+  }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
@@ -52,46 +68,34 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
   private fun isShowing(): Boolean {
     if (!isAttachedToWindow) return false
     val root = rootView
-    var current = parent as? View
-    while (current != null) {
-      if (current.visibility != View.VISIBLE || current.alpha < 0.01f) return false
-      current = current.parent as? View
+    var ancestor = parent as? View
+    while (ancestor != null) {
+      if (ancestor.visibility != View.VISIBLE || ancestor.alpha < 0.01f) return false
+      ancestor = ancestor.parent as? View
     }
-    if (width > 0 && height > 0 && root.width > 0 && root.height > 0) {
-      val inRoot = RectF(0f, 0f, width.toFloat(), height.toFloat())
-      if (!GSAViews.mapTo(inRoot, this, root, laidOut = false)) return false
-      val rootBounds = RectF(0f, 0f, root.width.toFloat(), root.height.toFloat())
-      if (!RectF.intersects(inRoot, rootBounds)) return false
-      var ancestor = parent as? View
-      while (ancestor != null && ancestor !== root) {
-        if (GSAViews.clips(ancestor)) {
-          val clip = RectF(0f, 0f, ancestor.width.toFloat(), ancestor.height.toFloat())
-          if (GSAViews.mapTo(clip, ancestor, root, laidOut = false) && !RectF.intersects(inRoot, clip)) {
-            return false
-          }
-        }
-        ancestor = ancestor.parent as? View
+    if (width <= 0 || height <= 0 || root.width <= 0 || root.height <= 0) return true
+    // One walk up to the window, where the anchor is drawn, checked against each clipping ancestor on the way.
+    val rect = bounds
+    rect.set(0f, 0f, width.toFloat(), height.toFloat())
+    var node: View = this
+    while (node !== root) {
+      val up = node.parent as? View ?: return false
+      GSAViews.toParent(rect, node, up, laidOut = false)
+      node = up
+      if (node !== root &&
+          GSAViews.clips(node) &&
+          !rect.intersects(0f, 0f, node.width.toFloat(), node.height.toFloat())) {
+        return false
       }
     }
-    return true
+    return rect.intersects(0f, 0f, root.width.toFloat(), root.height.toFloat())
   }
 
   /** After everything happening now: a screen detached and attached again in one go never left. */
   private fun scheduleCheck() {
-    if (checkScheduled) return
+    if (checkScheduled || dropped) return
     checkScheduled = true
-    Handler(Looper.getMainLooper()).post {
-      checkScheduled = false
-      val inWindow = isShowing()
-      if (inWindow != reportedInWindow &&
-          GSAEvent.dispatch(this, GSAEvent.WINDOW_CHANGE) {
-            putBoolean("inWindow", inWindow)
-            putBoolean("slotOccupied", false)
-            putBoolean("canReleaseDisabled", true)
-          }) {
-        reportedInWindow = inWindow
-      }
-    }
+    GSAViews.mainHandler.post(check)
   }
 }
 
@@ -109,6 +113,11 @@ class GSAAnchorViewManager : ReactViewManager() {
   @Suppress("UNUSED_PARAMETER")
   @ReactProp(name = "scopeId", defaultInt = 0)
   fun setScopeId(view: ReactViewGroup, value: Int) {}
+
+  override fun onDropViewInstance(view: ReactViewGroup) {
+    (view as? GSAAnchorView)?.dropped = true
+    super.onDropViewInstance(view)
+  }
 
   override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> =
       (super.getExportedCustomDirectEventTypeConstants() ?: mutableMapOf()).apply {
