@@ -379,8 +379,9 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 - `SystemBackButton` renders a pressable stand-in with `testID="SystemBackButton"` where the system would show its
   button, carrying `icon` and `systemImage` (the SF Symbol the system draws), and supports both element and
   `(shown) => ReactNode` children.
-- `getSystemHeaderItems()` tracks rendered screens synchronously, so it keeps working even after synchronous `act`
-  calls.
+- `SafeAreaScope` renders a `View` that fills its parent (`flex: 1`) with the other view props, like the real one.
+- `getSystemHeaderItems()` sees a screen once its render is committed. An item's `onPress` returns what the handler
+  returns, so an async one can be awaited: `await act(() => item.onPress())`; call a synchronous one in a block.
 
 `react-native-safe-area-context` comes through as is, so mock it too:
 
@@ -394,7 +395,7 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 | Test-helper export | |
 | --- | --- |
 | `fixtures` | Recorded device metrics (same as `/testing`) |
-| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach` |
+| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach`, which also forgets every screen's header items |
 | `getSystemHeaderItems()` | `{ headerRightItems, headerLeftItems, headerBackVisible } \| null`: what the system would show for the most recently mounted screen whose `useSystemHeaderItems` items are shown, with its latest handlers |
 
 Mirrors every value and type from `.`, `/reanimated`, and `/diagnostics`, plus `FixtureName`, `MockSystemHeaderItems`,

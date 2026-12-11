@@ -780,8 +780,14 @@ act(() => {
 expect(onShare).toHaveBeenCalled();
 ```
 
-The items are the ones the screen passed, with its latest handlers; menus are in them as you wrote them, and
-`getSystemHeaderItems()` tracks rendered screens synchronously so synchronous `act` calls don't break later tests.
+The items are the ones the screen passed, with its latest handlers; menus are in them as you wrote them. `onPress`
+returns what the handler returns, so an async one can be awaited: `await act(() => share.onPress!())`. Call a
+synchronous one in a block, as above: a promise handed to `act` and never awaited leaves it open for the rest of the
+file. A screen's items count once its render is committed, and `mockSafeAreaMetrics(null)` forgets the items of every
+screen, so a tree a test left mounted doesn't leak into later tests.
+
+Like the real one, the mock `SafeAreaScope` is a view that fills its parent (`flex: 1`) and takes `testID`, `style`,
+`onLayout` and the other view props.
 
 The geometry behind the components (`buildRegions`, `safeAreaViewInsets`, `getSystemBars`, `getDeviceInfo`,
 `parseMetrics`, `fixtures`, ...) is exported from `react-native-granular-safe-areas/testing`, for tests and tools.

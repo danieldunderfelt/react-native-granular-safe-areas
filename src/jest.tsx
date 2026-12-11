@@ -171,18 +171,11 @@ const KEPT_SPACE = { opacity: 0 };
 
 /**
  * Lays out every hook and component outside a `SafeAreaScope` for these metrics, such as one of `fixtures`,
- * until it's called again. `null` goes back to a device with nothing to avoid; call that in `afterEach`.
+ * until it's called again. `null` goes back to a device with nothing to avoid, and forgets the header items of every
+ * screen, in a scope or not, so a tree a test left mounted can't show its items in later tests; call it in `afterEach`.
  */
 export function mockSafeAreaMetrics(metrics: GranularSafeAreaMetrics | null) {
-  if (metrics === null) {
-    // Drop default-store header entries so an unmounted tree whose cleanup was skipped by a synchronous `act` cannot
-    // leak into later tests. Any component still mounted re-registers when `defaultStore` notifies it next.
-    for (let i = headerEntries.length - 1; i >= 0; i--) {
-      if (headerEntries[i]!.store === defaultStore) {
-        headerEntries.splice(i, 1);
-      }
-    }
-  }
+  if (metrics === null) headerEntries.length = 0;
   publish(defaultStore, metrics);
 }
 
@@ -676,17 +669,22 @@ export function SystemBackButton({
   );
 }
 
+const FILL: ViewStyle = { flex: 1 };
+
 /**
  * Lays out what's inside for `mock`, or else for the metrics around it, with `defaults` for the views inside. With
- * `mock`, react-native-safe-area-context's hooks inside follow it too. Its other props are ignored, as there's nothing
- * to measure.
+ * `mock`, react-native-safe-area-context's hooks inside follow it too. Like the real one, it's a `View` that fills its
+ * parent and takes the other view props (`testID`, `style`, `onLayout`, ...); `debug` draws nothing.
  */
 export function SafeAreaScope({
   children,
   mock,
   refine = true,
   active = true,
+  debug: _debug,
   defaults,
+  style,
+  ...rest
 }: SafeAreaScopeProps) {
   const outer = useStore();
   const inherited = useSyncExternalStore(
@@ -711,7 +709,9 @@ export function SafeAreaScope({
   );
   return (
     <StoreContext.Provider value={store}>
-      <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+      <View {...rest} style={[FILL, style]}>
+        <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+      </View>
     </StoreContext.Provider>
   );
 }
@@ -720,7 +720,8 @@ export function SafeAreaScope({
 export type MockSystemHeaderItem = {
   type?: string;
   label?: string;
-  onPress?: () => void;
+  /** Calls the screen's handler, and returns what it returns: a promise to await for an async one. */
+  onPress?: () => unknown;
   [key: string]: any;
 };
 
@@ -766,29 +767,23 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
   const shown =
     (options.enabled ?? true) && bar !== null && bar.acceptsControls;
-  // Register and update synchronously during render so `getSystemHeaderItems()` still works even when a prior
-  // synchronous `act` left layout effects unflushed in the same test file.
-  const entry = useRef<HeaderEntry | null>(null);
-  if (entry.current === null) {
-    entry.current = { options, shown, store };
-  } else {
-    entry.current.options = options;
-    entry.current.shown = shown;
-    entry.current.store = store;
-  }
-  if (!headerEntries.includes(entry.current)) {
-    headerEntries.push(entry.current);
-  }
+  // Registered once the render is committed, as on the device: a render that throws or suspends never shows its
+  // items, so it can't leave them behind for later tests.
+  const [entry] = useState<HeaderEntry>(() => ({ options, shown, store }));
   useLayoutEffect(() => {
-    const current = entry.current!;
-    if (!headerEntries.includes(current)) {
-      headerEntries.push(current);
-    }
-    return () => {
-      const index = headerEntries.indexOf(current);
+    entry.options = options;
+    entry.shown = shown;
+    entry.store = store;
+    // Again after `mockSafeAreaMetrics(null)` forgot it while still mounted.
+    if (!headerEntries.includes(entry)) headerEntries.push(entry);
+  });
+  useLayoutEffect(
+    () => () => {
+      const index = headerEntries.indexOf(entry);
       if (index !== -1) headerEntries.splice(index, 1);
-    };
-  }, []);
+    },
+    [entry]
+  );
   return { shown };
 }
 
@@ -806,11 +801,10 @@ function wrapHeaderItem<Item>(item: Item): Item {
   const copy: Record<string, unknown> = { ...record };
   if (typeof record.onPress === 'function') {
     const fn = record.onPress as (...args: unknown[]) => unknown;
-    // Match UIKit and `fireEvent.press` (void return) so `act(() => item.onPress())` never returns a Promise into
-    // React 19's synchronous `act`, which would otherwise leave `actScopeDepth` stuck and break later tests in the file.
-    copy.onPress = (...args: unknown[]): void => {
-      fn(...args);
-    };
+    // Returns what the handler returns, so a test can await an async one: `await act(() => item.onPress())`. Call a
+    // synchronous one in a block, `act(() => { item.onPress(); })`, as an un-awaited promise returned to `act` would
+    // leave it open for the rest of the file.
+    copy.onPress = (...args: unknown[]): unknown => fn(...args);
     changed = true;
   }
   if (record.menu && typeof record.menu === 'object') {
