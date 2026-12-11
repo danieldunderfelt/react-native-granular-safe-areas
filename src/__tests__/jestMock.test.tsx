@@ -192,6 +192,26 @@ describe('the Jest mock', () => {
     await expect(getDiagnostics()).resolves.toBeNull();
   });
 
+  it('says views avoid whole bands where the mocked OS only has them, as the real hook does', async () => {
+    mockSafeAreaMetrics({
+      ...fixtures.iPhone18ProPortrait,
+      systemVersion: '18.5',
+      reservedRegionsSupported: false,
+    });
+    let diag!: ReturnType<typeof useSafeAreaDiagnostics>;
+    function DiagProbe() {
+      diag = useSafeAreaDiagnostics();
+      return null;
+    }
+    render(<DiagProbe />);
+    expect(diag.fallbackActive).toBe(true);
+    let result!: Awaited<ReturnType<typeof diag.checkNow>>;
+    await act(async () => {
+      result = await diag.checkNow();
+    });
+    expect(result).toMatchObject({ ok: true, fallbackToBands: true });
+  });
+
   it('shows your own back button where the system has no place for one', () => {
     const tree = render(
       <SystemBackButton onPress={() => {}}>
@@ -743,6 +763,32 @@ describe('selectors in the Jest mock', () => {
 });
 
 describe('SafeAreaScope in the Jest mock', () => {
+  it('is a view that fills its parent and takes the view props, like the real one', () => {
+    const onLayout = jest.fn();
+    const tree = render(
+      <SafeAreaScope
+        mock={fixtures.iPhoneDuoOuterPortrait}
+        testID="scope"
+        style={{ backgroundColor: 'red' }}
+        onLayout={onLayout}
+        accessibilityLabel="Scope"
+      >
+        <mine-child right={0} />
+      </SafeAreaScope>
+    );
+    const scope = hostByTestId(tree, 'scope');
+    expect(scope.type).toBe('View');
+    expect(scope.props.style).toEqual([
+      { flex: 1 },
+      { backgroundColor: 'red' },
+    ]);
+    expect(scope.props.accessibilityLabel).toBe('Scope');
+    expect(scope.props).not.toHaveProperty('mock');
+    expect(scope.findByType('mine-child' as never)).toBeTruthy();
+    scope.props.onLayout({ nativeEvent: { layout: {} } });
+    expect(onLayout).toHaveBeenCalledTimes(1);
+  });
+
   it('gives react-native-safe-area-context the mocked frame and insets', () => {
     const seen = jest.fn();
     function ContextProbe() {
@@ -888,7 +934,7 @@ describe('SafeAreaScope in the Jest mock', () => {
         <SafeAreaDebugOverlay />
       </SafeAreaScope>
     );
-    expect(tree.toJSON()).toBeNull();
+    expect(tree.toJSON()).toMatchObject({ type: 'View', children: null });
   });
 });
 
@@ -938,6 +984,40 @@ function HeaderScreen({
 }
 
 describe('useSystemHeaderItems in the Jest mock', () => {
+  it("doesn't keep the items of a render that threw", () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    function Broken(): null {
+      useSystemHeaderItems(navigation, {
+        headerRightItems: [{ type: 'button', label: 'Share', onPress() {} }],
+      });
+      throw new Error('Broken screen');
+    }
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      act(() => {
+        create(<Broken />);
+      })
+    ).toThrow('Broken screen');
+    error.mockRestore();
+    expect(getSystemHeaderItems()).toBeNull();
+  });
+
+  it('forgets the items of every screen on mockSafeAreaMetrics(null), in a scope too', () => {
+    // A tree the test never unmounts, as when a test forgets to.
+    let leaked!: ReactTestRenderer;
+    act(() => {
+      leaked = create(
+        <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait}>
+          <HeaderScreen onShare={() => {}} />
+        </SafeAreaScope>
+      );
+    });
+    expect(getSystemHeaderItems()).not.toBeNull();
+    mockSafeAreaMetrics(null);
+    expect(getSystemHeaderItems()).toBeNull();
+    act(() => leaked.unmount());
+  });
+
   it('has no items where the system has no place for them', () => {
     render(<HeaderScreen onShare={() => {}} />);
     expect(getSystemHeaderItems()).toBeNull();
@@ -970,20 +1050,25 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     expect(navigation.setOptions).not.toHaveBeenCalled();
   });
 
-  it('keeps working in later renders after pressing an async handler in a synchronous act', async () => {
+  it('returns the promise of an async handler, so a test can await it', async () => {
     mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    let shared = false;
     const asyncShare = jest.fn(async () => {
       await Promise.resolve();
+      shared = true;
+      return 'shared';
     });
     const first = render(<HeaderScreen onShare={asyncShare} />);
     const items = getSystemHeaderItems();
     expect(items).not.toBeNull();
-    // Pressing an async handler in a synchronous `act` with an implicit return must not return a Promise to React 19's
-    // `act`, which would otherwise leave `actScopeDepth` stuck and prevent later tests from running layout effects.
-    act(() => items!.headerRightItems[0]!.onPress!());
+    let result: unknown;
+    await act(async () => {
+      result = await items!.headerRightItems[0]!.onPress!();
+    });
     expect(asyncShare).toHaveBeenCalledTimes(1);
+    expect(shared).toBe(true);
+    expect(result).toBe('shared');
 
-    await Promise.resolve();
     act(() => first.unmount());
     mockSafeAreaMetrics(null);
     expect(getSystemHeaderItems()).toBeNull();
@@ -1028,6 +1113,32 @@ describe('useSystemHeaderItems in the Jest mock', () => {
 });
 
 describe('the Jest entry', () => {
+  it("stands in for /testing, with hooks that read the mock's store", () => {
+    const seen = jest.fn();
+    function StoreProbe() {
+      const store = jestEntry.useGranularSafeAreaStore();
+      seen({
+        metrics: jestEntry.useGranularSafeAreaMetrics(),
+        regions: store.getSnapshot().regions,
+      });
+      return null;
+    }
+    render(<StoreProbe />);
+    expect(seen).toHaveBeenLastCalledWith({ metrics: null, regions: [] });
+
+    const duo = fixtures.iPhoneDuoOuterPortrait;
+    render(
+      <SafeAreaScope mock={duo}>
+        <StoreProbe />
+      </SafeAreaScope>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      metrics: duo,
+      regions: jestEntry.buildRegions(duo),
+    });
+    expect(jestEntry.parseMetrics(JSON.stringify(duo))).toEqual(duo);
+  });
+
   // No Node types in this project: just what the test needs.
   const { readFileSync } = jest.requireActual<{
     readFileSync(path: string, encoding: 'utf8'): string;
@@ -1057,11 +1168,12 @@ describe('the Jest entry', () => {
     return names;
   }
 
-  it('mirrors the runtime exports of the main, reanimated and diagnostics entries', () => {
+  it('mirrors the runtime exports of the main, reanimated, diagnostics and testing entries', () => {
     const expected = [
       ...runtimeExports('index.tsx'),
       'AnimatedSafeAreaView',
       ...runtimeExports('diagnostics.ts'),
+      ...runtimeExports('testing.ts'),
     ];
     expect(expected).toEqual(
       expect.arrayContaining([
@@ -1086,6 +1198,10 @@ describe('the Jest entry', () => {
         'useSafeAreaDiagnostics',
         'getDiagnostics',
         'checkDiagnostics',
+        'buildRegions',
+        'parseMetrics',
+        'useGranularSafeAreaStore',
+        'useGranularSafeAreaMetrics',
       ])
     );
     for (const name of expected) {

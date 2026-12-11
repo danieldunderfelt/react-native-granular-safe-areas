@@ -3,31 +3,38 @@
   "version": "0.7.3",
   "description": "Granular safe areas for React Native: avoid the actual OS UI regions (iPhone Duo status column, cameras, system bars), not whole inset bands",
   "main": "./lib/module/index.js",
-  "types": "./lib/typescript/src/index.d.ts",
+  "module": "./lib/module/index.js",
+  "types": "./lib/typescript/module/src/index.d.ts",
   "exports": {
     ".": {
       "react-native-granular-safe-areas-source": "./src/index.tsx",
-      "types": "./lib/typescript/src/index.d.ts",
+      "types": "./lib/typescript/module/src/index.d.ts",
       "default": "./lib/module/index.js"
     },
     "./reanimated": {
       "react-native-granular-safe-areas-source": "./src/reanimated.tsx",
-      "types": "./lib/typescript/src/reanimated.d.ts",
+      "types": "./lib/typescript/module/src/reanimated.d.ts",
       "default": "./lib/module/reanimated.js"
     },
     "./diagnostics": {
       "react-native-granular-safe-areas-source": "./src/diagnostics.ts",
-      "types": "./lib/typescript/src/diagnostics.d.ts",
+      "types": "./lib/typescript/module/src/diagnostics.d.ts",
       "default": "./lib/module/diagnostics.js"
     },
     "./jest": {
       "react-native-granular-safe-areas-source": "./src/jest.tsx",
-      "types": "./lib/typescript/src/jest.d.ts",
-      "default": "./lib/module/jest.js"
+      "import": {
+        "types": "./lib/typescript/module/src/jest.d.ts",
+        "default": "./lib/module/jest.js"
+      },
+      "require": {
+        "types": "./lib/typescript/commonjs/src/jest.d.ts",
+        "default": "./lib/commonjs/jest.js"
+      }
     },
     "./testing": {
       "react-native-granular-safe-areas-source": "./src/testing.ts",
-      "types": "./lib/typescript/src/testing.d.ts",
+      "types": "./lib/typescript/module/src/testing.d.ts",
       "default": "./lib/module/testing.js"
     },
     "./package.json": "./package.json"
@@ -38,9 +45,10 @@
     "ios",
     "android",
     "*.podspec",
-    "react-native.config.js",
     "!ios/build",
     "!android/build",
+    "!ios/generated",
+    "!android/generated",
     "!android/gradle",
     "!android/gradlew",
     "!android/gradlew.bat",
@@ -54,9 +62,10 @@
     "example": "pnpm --filter react-native-granular-safe-areas-example",
     "clean": "del-cli lib",
     "prepare": "bob build",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p tsconfig.ios.json && tsc -p tsconfig.android.json",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
-    "test": "jest"
+    "test": "jest",
+    "check:package": "node .github/scripts/check-package.mjs"
   },
   "keywords": [
     "react-native",
@@ -110,9 +119,9 @@
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
-    "react": "*",
+    "react": ">=19.0.0",
     "react-native": ">=0.82.0",
-    "react-native-reanimated": ">=4.0.0",
+    "react-native-reanimated": ">=4.1.0",
     "react-native-safe-area-context": ">=5.11.0",
     "react-native-worklets": ">=0.5.0"
   },
@@ -131,6 +140,12 @@
     "targets": [
       [
         "module",
+        {
+          "esm": true
+        }
+      ],
+      [
+        "commonjs",
         {
           "esm": true
         }

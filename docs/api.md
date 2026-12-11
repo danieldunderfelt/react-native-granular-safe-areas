@@ -5,9 +5,9 @@ Everything the package exports, by entry point. The [README](../README.md) expla
 | Entry point | For |
 | --- | --- |
 | `react-native-granular-safe-areas` | Apps: components, hooks, and drop-in re-exports from `react-native-safe-area-context` |
-| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4 and `react-native-worklets` |
+| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4.1+ and `react-native-worklets` 0.5+ |
 | `react-native-granular-safe-areas/diagnostics` | Runtime checks, native diagnostics, and `SafeAreaDebugOverlay` |
-| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests |
+| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Also ships as CommonJS |
 | `react-native-granular-safe-areas/testing` | The geometry, metrics, fixtures, and store behind the components, for tests, previews, and tools |
 
 ## Main entry
@@ -99,7 +99,8 @@ window's. Never needed at the app root or in native modals. Takes `ViewProps`, p
 | `debug` | `boolean` | `false` | Draw `SafeAreaDebugOverlay` over the scope |
 | `defaults` | `SafeAreaDefaultsOptions` | | `SafeAreaDefaults` for every view inside the scope |
 
-Views and hooks inside measure relative to the scope.
+Views and hooks inside it in React measure relative to the scope, even where a portal or a modal presented from inside
+it takes them. Views outside it, including other views in the same window, keep using the window.
 
 ### `useSafeAreaInsetsFor(placement?, options?): EdgeInsets`
 
@@ -183,7 +184,7 @@ type SystemBars = {
 
 type SystemTabBar = {
   edge: Edge; // where the system puts a tab bar here (visible tab bar edge, vertical bar edge on closed Duo / Split View, 'top' on regular-width iPad, 'bottom' elsewhere)
-  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible
+  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
 };
 
 type SharedTopBand = {
@@ -277,7 +278,9 @@ Returns `{ shown: boolean }`.
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
 `GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaGranularMode`, `GranularPlacement`, `SafeAreaRegion`,
-`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics`, `AndroidInsetSources`, `ReservedRegionFrame`,
+`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side always reports `tabBarFrame`: `null`
+without a tab bar, and always on Android; metrics without it have no tab bar), `AndroidInsetSources`,
+`ReservedRegionFrame`,
 `SystemBarFrame`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`,
 `SystemTabBar`, `SharedTopBand`, `SystemControls`, `ScrollEdgeBleedProps`, `SystemBackButtonProps`,
 `SystemBackButtonIcon`, `HeaderNavigation`, `HeaderItemOf`, `NavigationOptionsOf`, `OverflowMenuOptions`,
@@ -305,7 +308,12 @@ Types: `AnimatedSafeAreaViewProps`.
 Opt-in runtime check and external logging hook (e.g. for Datadog or Sentry). Verifies that the native module, metrics
 observer, and visible system bar controls registered properly after mount, structural metrics changes, and app
 foregrounding. When a check fails, it logs a warning in `__DEV__`, automatically switches the store to whole-band
-avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
+avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`. While falling back it checks again whenever
+the store's metrics change, and up to 5 more times at doubling intervals (capped at 30 s), restoring granular regions
+when a check passes. A check that fails only because the store hasn't caught up with the window yet (`metrics-sync`)
+is repeated twice, a second apart, before it falls back. Several hooks on one store don't undo each other: the store
+falls back while any of them fails, and a fallback something else forced is left alone. A callback that throws is
+logged with `console.error` and doesn't stop the check.
 
 | Option | Type | Default | |
 | --- | --- | --- | --- |
@@ -315,10 +323,12 @@ avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
 | `fallbackToBands` | `boolean` | `true` | Fall back to whole-band avoidance while failing, and restore granular regions on recovery |
 | `delayMs` | `number` | `1500` | Settle delay after mount, structural metrics changes, or foregrounding |
 | `checkOnForeground` | `boolean` | `true` | Re-check when `AppState` returns to `'active'` |
-| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature while mounted |
+| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature, until a check passes |
 | `includeDiagnostics` | `boolean` | `false` | Attach the full raw `getDiagnostics()` payload on `report.diagnostics` |
 
 Returns `{ report: SafeAreaDiagnosticReport | null; fallbackActive: boolean; checkNow: () => Promise<SafeAreaDiagnosticReport> }`.
+`fallbackActive` is `true` while views avoid whole bands: fallback is forced on the store, or the platform only has
+bands (the web, iOS before 27.1), as `report.fallbackToBands` says.
 
 ### `getDiagnostics(): Promise<Record<string, unknown> | null>`
 
@@ -328,9 +338,13 @@ UIKit/Android views, for bug reports. Resolves to `null` on platforms without a 
 ### `checkDiagnostics(diagnostics, options?): SafeAreaDiagnosticReport`
 
 Checks a diagnostics payload from `getDiagnostics()` (or a Probe dump `{ providerMetrics, regions, native }`) to verify
-that bands are refined, visible UIKit bar controls are covered, and the store matches the key window.
+that bands are refined, visible UIKit bar controls are covered, and the store matches the key window. It fails whatever
+`detectMetricsFallback` would fall back on. Where the platform only has bands (iOS before 27.1), it passes with a
+`granular-support` warning and `fallbackToBands: true`, and its summary says so instead of "verified".
 
 - `options?: CheckDiagnosticsOptions`: `{ metrics?: GranularSafeAreaMetrics | null; regions?: readonly SafeAreaRegion[] }`.
+  `metrics` is compared with the key window's. `regions` is compared with the key window's without `metrics`, and with
+  the regions `metrics` give (refined, or whole bands) with it.
 - Returns `SafeAreaDiagnosticReport`:
 
 ```ts
@@ -362,7 +376,9 @@ it last in the app's root view (and inside native sheets/modals if needed). Take
 
 ## `/jest`
 
-A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default there's nothing to avoid, so
+A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Unlike the other entry points, which
+are ES modules only, it also ships as CommonJS (the `require` condition), so Jest with React Native's preset loads it
+without transforming it. By default there's nothing to avoid, so
 `SafeAreaView` and `AnimatedSafeAreaView` render plain `View`s with no insets. With `<SafeAreaScope mock={...}>` or
 `mockSafeAreaMetrics(metrics | null)`:
 
@@ -375,12 +391,13 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemBars`, `useSafeAreaDevice`,
   `useSafeAreaInsetsFor`, and `useSystemHeaderItems`, which leaves `navigation` alone and applies `maxVerticalItems`
   overflow collapsing). `useSafeAreaDiagnostics` is a lightweight stand-in whose `checkNow()` resolves to a passing
-  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders `null`.
+  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders nothing.
 - `SystemBackButton` renders a pressable stand-in with `testID="SystemBackButton"` where the system would show its
   button, carrying `icon` and `systemImage` (the SF Symbol the system draws), and supports both element and
   `(shown) => ReactNode` children.
-- `getSystemHeaderItems()` tracks rendered screens synchronously, so it keeps working even after synchronous `act`
-  calls.
+- `SafeAreaScope` renders a `View` that fills its parent (`flex: 1`) with the other view props, like the real one.
+- `getSystemHeaderItems()` sees a screen once its render is committed. An item's `onPress` returns what the handler
+  returns, so an async one can be awaited: `await act(() => item.onPress())`; call a synchronous one in a block.
 
 `react-native-safe-area-context` comes through as is, so mock it too:
 
@@ -388,17 +405,19 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 ```
 
 | Test-helper export | |
 | --- | --- |
 | `fixtures` | Recorded device metrics (same as `/testing`) |
-| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach` |
+| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach`, which also forgets every screen's header items |
 | `getSystemHeaderItems()` | `{ headerRightItems, headerLeftItems, headerBackVisible } \| null`: what the system would show for the most recently mounted screen whose `useSystemHeaderItems` items are shown, with its latest handlers |
 
-Mirrors every value and type from `.`, `/reanimated`, and `/diagnostics`, plus `FixtureName`, `MockSystemHeaderItems`,
-and `MockSystemHeaderItem`.
+Mirrors every value and type from `.`, `/reanimated`, `/diagnostics`, and `/testing` (whose geometry, metrics, and
+fixtures it has as they are; `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the mock's store),
+plus `FixtureName`, `MockSystemHeaderItems`, and `MockSystemHeaderItem`.
 
 ## `/testing`
 

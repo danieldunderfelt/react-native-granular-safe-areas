@@ -3,6 +3,10 @@
 //   jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 //   jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 //   jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+//   jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
+//
+// This entry also ships as CommonJS (the others are ES modules only), so Jest can load it without transforming it.
+// It has `/testing`'s geometry, metrics and fixtures as they are, and its hooks read the mock's store.
 //
 // By default it's a device with nothing to avoid: views render as plain `View`s with no insets, hooks return no regions
 // and zero insets, and the system back button shows your own. Give it recorded metrics to test a layout such as the
@@ -57,7 +61,10 @@ import type {
   UseSafeAreaDiagnosticsOptions,
   UseSafeAreaDiagnosticsResult,
 } from './diagnosticsHook';
-import type { SafeAreaUnavailableReason } from './fallback';
+import {
+  detectMetricsFallback,
+  type SafeAreaUnavailableReason,
+} from './fallback';
 import { fixtures, type FixtureName } from './fixtures';
 import {
   activeEdges,
@@ -143,6 +150,21 @@ export {
   type SafeAreaProviderProps,
 } from 'react-native-safe-area-context';
 export { fixtures };
+// What `/testing` has, as it is: none of it touches the native side.
+export {
+  computeElementInsets,
+  getSystemBars,
+  getSystemControls,
+  metricsForSubrect,
+  metricsFromInsets,
+  type BuildRegionsOptions,
+  type ElementInsetsOptions,
+  type SafeAreaViewInsetsOptions,
+} from './geometry';
+export { getDeviceInfo, type GetDeviceInfoOptions } from './device';
+export { detectMetricsFallback, type SafeAreaFallbackInfo } from './fallback';
+export { parseMetrics } from './metrics';
+export type { GranularSafeAreaSnapshot } from './store';
 
 function createStore(metrics: GranularSafeAreaMetrics | null) {
   const store = new GranularSafeAreaStore(
@@ -171,18 +193,11 @@ const KEPT_SPACE = { opacity: 0 };
 
 /**
  * Lays out every hook and component outside a `SafeAreaScope` for these metrics, such as one of `fixtures`,
- * until it's called again. `null` goes back to a device with nothing to avoid; call that in `afterEach`.
+ * until it's called again. `null` goes back to a device with nothing to avoid, and forgets the header items of every
+ * screen, in a scope or not, so a tree a test left mounted can't show its items in later tests; call it in `afterEach`.
  */
 export function mockSafeAreaMetrics(metrics: GranularSafeAreaMetrics | null) {
-  if (metrics === null) {
-    // Drop default-store header entries so an unmounted tree whose cleanup was skipped by a synchronous `act` cannot
-    // leak into later tests. Any component still mounted re-registers when `defaultStore` notifies it next.
-    for (let i = headerEntries.length - 1; i >= 0; i--) {
-      if (headerEntries[i]!.store === defaultStore) {
-        headerEntries.splice(i, 1);
-      }
-    }
-  }
+  if (metrics === null) headerEntries.length = 0;
   publish(defaultStore, metrics);
 }
 
@@ -513,6 +528,20 @@ export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
   return useSnapshot().regions;
 }
 
+/** `/testing`'s: the store the mock's hooks read, the nearest `SafeAreaScope`'s or the one `mockSafeAreaMetrics` sets. */
+export function useGranularSafeAreaStore(): GranularSafeAreaStore {
+  return useStore();
+}
+
+/** `/testing`'s: the mocked metrics the hooks lay out for, or `null` without any. */
+export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
+  const store = useStore();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().metrics
+  );
+}
+
 function pickDevice(snapshot: { device: SafeAreaDeviceInfo }) {
   return snapshot.device;
 }
@@ -552,11 +581,23 @@ export function ScrollEdgeBleed({
   return <View {...props} />;
 }
 
+/** Whether views avoid whole bands, as the real hook's `fallbackActive` says: forced, or all the mocked OS has. */
+function avoidsBands(snapshot: {
+  fallbackToBands: boolean;
+  metrics: GranularSafeAreaMetrics | null;
+}): boolean {
+  return (
+    snapshot.fallbackToBands ||
+    (snapshot.metrics !== null &&
+      detectMetricsFallback(snapshot.metrics)?.isIssue === false)
+  );
+}
+
 export function useSafeAreaDiagnostics(
   options: UseSafeAreaDiagnosticsOptions = {}
 ): UseSafeAreaDiagnosticsResult {
   const store = useStore();
-  const { fallbackToBands } = useSnapshot();
+  const fallbackActive = avoidsBands(useSnapshot());
   const [report, setReport] = useState<SafeAreaDiagnosticReport | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -570,7 +611,7 @@ export function useSafeAreaDiagnostics(
       platform: current.device.platform,
       device: current.device,
       regions: [...current.regions],
-      fallbackToBands: current.fallbackToBands,
+      fallbackToBands: avoidsBands(current),
       checks: [],
       failedChecks: [],
       timestamp: new Date().toISOString(),
@@ -581,7 +622,7 @@ export function useSafeAreaDiagnostics(
     return Promise.resolve(next);
   }, [store]);
 
-  return { report, fallbackActive: fallbackToBands, checkNow };
+  return { report, fallbackActive, checkNow };
 }
 
 type MockBackButtonOptions = Pick<
@@ -676,17 +717,22 @@ export function SystemBackButton({
   );
 }
 
+const FILL: ViewStyle = { flex: 1 };
+
 /**
  * Lays out what's inside for `mock`, or else for the metrics around it, with `defaults` for the views inside. With
- * `mock`, react-native-safe-area-context's hooks inside follow it too. Its other props are ignored, as there's nothing
- * to measure.
+ * `mock`, react-native-safe-area-context's hooks inside follow it too. Like the real one, it's a `View` that fills its
+ * parent and takes the other view props (`testID`, `style`, `onLayout`, ...); `debug` draws nothing.
  */
 export function SafeAreaScope({
   children,
   mock,
   refine = true,
   active = true,
+  debug: _debug,
   defaults,
+  style,
+  ...rest
 }: SafeAreaScopeProps) {
   const outer = useStore();
   const inherited = useSyncExternalStore(
@@ -711,7 +757,9 @@ export function SafeAreaScope({
   );
   return (
     <StoreContext.Provider value={store}>
-      <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+      <View {...rest} style={[FILL, style]}>
+        <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+      </View>
     </StoreContext.Provider>
   );
 }
@@ -720,7 +768,8 @@ export function SafeAreaScope({
 export type MockSystemHeaderItem = {
   type?: string;
   label?: string;
-  onPress?: () => void;
+  /** Calls the screen's handler, and returns what it returns: a promise to await for an async one. */
+  onPress?: () => unknown;
   [key: string]: any;
 };
 
@@ -766,29 +815,23 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
   const shown =
     (options.enabled ?? true) && bar !== null && bar.acceptsControls;
-  // Register and update synchronously during render so `getSystemHeaderItems()` still works even when a prior
-  // synchronous `act` left layout effects unflushed in the same test file.
-  const entry = useRef<HeaderEntry | null>(null);
-  if (entry.current === null) {
-    entry.current = { options, shown, store };
-  } else {
-    entry.current.options = options;
-    entry.current.shown = shown;
-    entry.current.store = store;
-  }
-  if (!headerEntries.includes(entry.current)) {
-    headerEntries.push(entry.current);
-  }
+  // Registered once the render is committed, as on the device: a render that throws or suspends never shows its
+  // items, so it can't leave them behind for later tests.
+  const [entry] = useState<HeaderEntry>(() => ({ options, shown, store }));
   useLayoutEffect(() => {
-    const current = entry.current!;
-    if (!headerEntries.includes(current)) {
-      headerEntries.push(current);
-    }
-    return () => {
-      const index = headerEntries.indexOf(current);
+    entry.options = options;
+    entry.shown = shown;
+    entry.store = store;
+    // Again after `mockSafeAreaMetrics(null)` forgot it while still mounted.
+    if (!headerEntries.includes(entry)) headerEntries.push(entry);
+  });
+  useLayoutEffect(
+    () => () => {
+      const index = headerEntries.indexOf(entry);
       if (index !== -1) headerEntries.splice(index, 1);
-    };
-  }, []);
+    },
+    [entry]
+  );
   return { shown };
 }
 
@@ -806,11 +849,10 @@ function wrapHeaderItem<Item>(item: Item): Item {
   const copy: Record<string, unknown> = { ...record };
   if (typeof record.onPress === 'function') {
     const fn = record.onPress as (...args: unknown[]) => unknown;
-    // Match UIKit and `fireEvent.press` (void return) so `act(() => item.onPress())` never returns a Promise into
-    // React 19's synchronous `act`, which would otherwise leave `actScopeDepth` stuck and break later tests in the file.
-    copy.onPress = (...args: unknown[]): void => {
-      fn(...args);
-    };
+    // Returns what the handler returns, so a test can await an async one: `await act(() => item.onPress())`. Call a
+    // synchronous one in a block, `act(() => { item.onPress(); })`, as an un-awaited promise returned to `act` would
+    // leave it open for the rest of the file.
+    copy.onPress = (...args: unknown[]): unknown => fn(...args);
     changed = true;
   }
   if (record.menu && typeof record.menu === 'object') {
@@ -891,9 +933,9 @@ export function getSystemHeaderItems<
   return null;
 }
 
-/** `SafeAreaDebugOverlay` from `/diagnostics`: draws nothing. */
-export function SafeAreaDebugOverlay() {
-  return null;
+/** `SafeAreaDebugOverlay` from `/diagnostics`: draws nothing. An element, as the real one's type promises. */
+export function SafeAreaDebugOverlay(): ReactElement {
+  return <></>;
 }
 
 export function refreshSafeAreas() {}
@@ -903,7 +945,10 @@ export function getDiagnostics(): Promise<Record<string, unknown> | null> {
 }
 
 export {
+  buildRegions,
   checkDiagnostics,
+  placementToRect,
+  safeAreaViewInsets,
   type AndroidInsetSources,
   type AnimatedSafeAreaViewProps,
   type CheckDiagnosticsOptions,
@@ -917,6 +962,7 @@ export {
   type GranularInsetsOptions,
   type GranularPlacement,
   type GranularSafeAreaMetrics,
+  type GranularSafeAreaStore,
   type HeaderItemOf,
   type HeaderNavigation,
   type NavigationOptionsOf,
