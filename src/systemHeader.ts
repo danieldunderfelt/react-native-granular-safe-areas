@@ -1,7 +1,6 @@
 import {
   useLayoutEffect,
   useRef,
-  useState,
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
@@ -14,6 +13,7 @@ import {
   type OverflowMenuOptions,
 } from './headerOverflow';
 import { useGranularSafeAreaStore } from './hooks';
+import { useHeldShown } from './useHeldShown';
 
 export {
   collapseVerticalHeaderItems,
@@ -223,54 +223,18 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   // If the system header was already showing and `enabled` turns off while the route is blurred (for example,
   // `enabled: isFocused` during a push or modal open/close), keep the system header active until the route unmounts or
   // regains focus so buttons don't jump to their fallback locations while the user is still looking at the view.
-  const [heldWhileBlurred, setHeldWhileBlurred] = useState(false);
-  const [wasShown, setWasShown] = useState(false);
-  const [, setFocusTick] = useState(0);
-
-  let effectiveHeld = heldWhileBlurred;
-  if (enabled && hasVerticalBar) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldWhileBlurred(false);
-    }
-    if (!wasShown) {
-      setWasShown(true);
-    }
-  } else if (!hasVerticalBar) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldWhileBlurred(false);
-    }
-    if (wasShown) {
-      setWasShown(false);
-    }
-  } else if (!enabled) {
-    if (isFocused) {
-      if (effectiveHeld) {
-        effectiveHeld = false;
-        setHeldWhileBlurred(false);
-      }
-      if (wasShown) {
-        setWasShown(false);
-      }
-    } else if (wasShown) {
-      if (!effectiveHeld) {
-        effectiveHeld = true;
-        setHeldWhileBlurred(true);
-      }
-      setWasShown(false);
-    }
-  }
+  const { shown, held, release } = useHeldShown(
+    enabled,
+    hasVerticalBar,
+    isFocused
+  );
 
   useLayoutEffect(() => {
-    if (!effectiveHeld || typeof nav.addListener !== 'function') return;
-    const unsubscribe = nav.addListener('focus', () => {
-      setFocusTick((tick) => tick + 1);
-    });
+    if (!held || typeof nav.addListener !== 'function') return;
+    const unsubscribe = nav.addListener('focus', release);
     return typeof unsubscribe === 'function' ? unsubscribe : undefined;
-  }, [nav, effectiveHeld]);
+  }, [nav, held, release]);
 
-  const shown = (enabled || effectiveHeld) && hasVerticalBar;
   const getAutoBudget = () => {
     if (maxVerticalItems !== 'auto') return null;
     const { metrics, fallbackToBands } = store.getSnapshot();

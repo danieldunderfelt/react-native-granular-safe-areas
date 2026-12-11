@@ -1,3 +1,4 @@
+import { StrictMode, type ReactElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
@@ -212,85 +213,96 @@ describe('useSystemHeaderItems', () => {
     });
     expect(navigation.setOptions).toHaveBeenCalledTimes(2);
   });
-  it('holds the system header while blurred if enabled flips off on blur, and releases on focus or posture change', () => {
-    const store = storeFor(fixtures.iPhoneDuoOuterPortrait);
-    let focused = true;
-    const focusListeners = new Set<() => void>();
-    const navigation = {
-      setOptions: jest.fn(),
-      isFocused: () => focused,
-      addListener: (event: string, listener: () => void) => {
-        if (event === 'focus') focusListeners.add(listener);
-        return () => focusListeners.delete(listener);
-      },
-    };
-    const shown = jest.fn();
-    let renderer!: ReturnType<typeof create>;
-    const render = (
-      options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>
-    ) =>
-      act(() => {
-        const element = (
-          <GranularSafeAreaContext.Provider value={store}>
-            <Screen
-              navigation={navigation}
-              options={options}
-              onResult={shown}
-            />
-          </GranularSafeAreaContext.Provider>
-        );
-        if (renderer) renderer.update(element);
-        else renderer = create(element);
+  it.each([
+    ['', false],
+    [' under StrictMode', true],
+  ])(
+    'holds the system header while blurred if enabled flips off on blur, and releases on focus or posture change%s',
+    (_name, strict) => {
+      const store = storeFor(fixtures.iPhoneDuoOuterPortrait);
+      let focused = true;
+      const focusListeners = new Set<() => void>();
+      const navigation = {
+        setOptions: jest.fn(),
+        isFocused: () => focused,
+        addListener: (event: string, listener: () => void) => {
+          if (event === 'focus') focusListeners.add(listener);
+          return () => focusListeners.delete(listener);
+        },
+      };
+      const shown = jest.fn();
+      let renderer!: ReturnType<typeof create>;
+      const render = (
+        options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>
+      ) =>
+        act(() => {
+          const screen: ReactElement = (
+            <GranularSafeAreaContext.Provider value={store}>
+              <Screen
+                navigation={navigation}
+                options={options}
+                onResult={shown}
+              />
+            </GranularSafeAreaContext.Provider>
+          );
+          const element = strict ? <StrictMode>{screen}</StrictMode> : screen;
+          if (renderer) renderer.update(element);
+          else renderer = create(element);
+        });
+
+      const items: Item[] = [{ type: 'button', label: 'Share', onPress() {} }];
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      // StrictMode runs the layout effects twice on mount, so it sets the header more than once then.
+      const mountCalls = navigation.setOptions.mock.calls.length;
+      expect(lastOptions(navigation)).toMatchObject({
+        headerTransparent: true,
       });
 
-    const items: Item[] = [{ type: 'button', label: 'Share', onPress() {} }];
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Route blurs (e.g. pushing another route or opening a modal) and `enabled={isFocused}` flips to false.
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      expect(navigation.setOptions).toHaveBeenCalledTimes(mountCalls);
 
-    // Route blurs (e.g. pushing another route or opening a modal) and `enabled={isFocused}` flips to false.
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Route regains focus with `enabled={true}`: never flickered or re-set options.
+      focused = true;
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      expect(navigation.setOptions).toHaveBeenCalledTimes(mountCalls);
 
-    // Route regains focus with `enabled={true}`: never flickered or re-set options.
-    focused = true;
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Blur again, then regain focus while `enabled` stays false -> releases once focused.
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      focused = true;
+      act(() => {
+        for (const listener of focusListeners) listener();
+      });
+      expect(shown).toHaveBeenLastCalledWith(false);
+      expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
 
-    // Blur again, then regain focus while `enabled` stays false -> releases once focused.
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    focused = true;
-    act(() => {
-      for (const listener of focusListeners) listener();
-    });
-    expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
+      // Re-enable while focused, then explicitly disable while STILL focused -> releases immediately.
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(false);
 
-    // Re-enable while focused, then explicitly disable while STILL focused -> releases immediately.
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(false);
-
-    // Re-enable, blur, and unfold the Duo -> real device posture change still turns `shown` off immediately.
-    render({ enabled: true, headerRightItems: items });
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    act(() =>
-      store.publish(
-        buildRegions(fixtures.iPhoneDuoInnerPortrait),
-        fixtures.iPhoneDuoInnerPortrait,
-        buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
-      )
-    );
-    expect(shown).toHaveBeenLastCalledWith(false);
-  });
+      // Re-enable, blur, and unfold the Duo -> real device posture change still turns `shown` off immediately.
+      render({ enabled: true, headerRightItems: items });
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      act(() =>
+        store.publish(
+          buildRegions(fixtures.iPhoneDuoInnerPortrait),
+          fixtures.iPhoneDuoInnerPortrait,
+          buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
+        )
+      );
+      expect(shown).toHaveBeenLastCalledWith(false);
+    }
+  );
 });
 
 describe('useSystemHeaderItems going away', () => {

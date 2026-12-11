@@ -12,6 +12,7 @@ import { createBackButtonId } from './backButtonId';
 import { useGranularSafeAreaStore } from './hooks';
 import { AnchorView, nativeHostsBackButton } from './nativeBridge';
 import { backButtonSystemImage, type BackButtonIcon } from './store';
+import { useHeldShown } from './useHeldShown';
 
 export type SystemBackButtonIcon = BackButtonIcon;
 
@@ -69,8 +70,6 @@ function useSystemBackButton({
   });
 
   const [slotOccupied, setSlotOccupied] = useState(false);
-  const [heldDisabled, setHeldDisabled] = useState(false);
-  const [wasActive, setWasActive] = useState(false);
 
   // Registered in a layout effect, so the first frame already shows the system's button instead of the app's own.
   const initial = useRef({ enabled, icon, accessibilityLabel });
@@ -109,39 +108,14 @@ function useSystemBackButton({
   // screen's button below the status cluster until the user no longer sees it, instead of jumping back to its normal
   // location when another route or modal mounts or brings its own header.
   const canShowNative = nativeHostsBackButton && slot !== null && !slotOccupied;
-  const wantNativeShown = enabled && canShowNative;
 
   // If `enabled` turns off while the system button is already showing (for example, `enabled={isFocused}` on route
-  // blur or modal open/close), hold `shown` true until the native anchor confirms the screen is stationary and
-  // unobstructed so the fallback button doesn't jump into view mid-transition or behind a sheet.
-  let effectiveHeld = heldDisabled;
-  if (wantNativeShown) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldDisabled(false);
-    }
-    if (!wasActive) {
-      setWasActive(true);
-    }
-  } else if (!canShowNative) {
-    if (effectiveHeld) {
-      effectiveHeld = false;
-      setHeldDisabled(false);
-    }
-    if (wasActive) {
-      setWasActive(false);
-    }
-  } else if (!enabled && wasActive) {
-    if (!effectiveHeld) {
-      effectiveHeld = true;
-      setHeldDisabled(true);
-    }
-    setWasActive(false);
-  }
+  // blur or modal open/close), it stays shown until the native anchor confirms the screen is stationary and
+  // unobstructed, so the fallback button doesn't jump into view mid-transition or behind a sheet.
+  const native = useHeldShown(enabled, canShowNative, false);
+  const releaseHold = native.release;
 
-  const shown = nativeHostsBackButton
-    ? wantNativeShown || (effectiveHeld && canShowNative)
-    : primaryButton !== null;
+  const shown = nativeHostsBackButton ? native.shown : primaryButton !== null;
 
   const buttonFrame = nativeHostsBackButton
     ? slot
@@ -169,7 +143,7 @@ function useSystemBackButton({
           if (nativeHostsBackButton) {
             setSlotOccupied(occupied);
             if (canReleaseDisabled) {
-              setHeldDisabled(false);
+              releaseHold();
             }
           }
           store.updateBackButton(id, {
@@ -201,6 +175,7 @@ function useSystemBackButton({
       buttonIcon,
       buttonLabel,
       buttonOwnerId,
+      releaseHold,
     ]
   );
 
