@@ -1,3 +1,4 @@
+import { createBackButtonId } from '../backButtonId';
 import { fixtures } from '../fixtures';
 import { buildRegions, safeAreaViewInsets } from '../geometry';
 import {
@@ -5,6 +6,7 @@ import {
   MOUNT_REFRESH_INTERVAL,
   type BackButtonRegistration,
 } from '../store';
+import type { SafeAreaRegionKind } from '../types';
 
 const duo = fixtures.iPhoneDuoOuterPortraitWithTabBar;
 
@@ -212,6 +214,16 @@ describe('GranularSafeAreaStore', () => {
       return { id, onPress };
     };
 
+    it('hands out ids no other store or SystemBackButton has', () => {
+      // A button whose store changes keeps its id, so an id taken from one store must be free in every other one.
+      const ids = [
+        makeStore().store.createBackButtonId(),
+        makeStore().store.createBackButtonId(),
+        createBackButtonId(),
+      ];
+      expect(new Set(ids).size).toBe(ids.length);
+    });
+
     it('shows the button below the status cluster, and adds it as a region', () => {
       const { store } = makeStore();
       store.publish(buildRegions(plainDuo), plainDuo);
@@ -348,6 +360,7 @@ describe('GranularSafeAreaStore', () => {
         kind: 'inset',
         edge: 'left',
         frame: { x: 0, y: 0, width: 84, height: 669 },
+        kinds: ['controls'],
       });
 
       // Non-granular views anywhere in the screen align to the 84 pt column, while a sheet above the back button gets 0.
@@ -375,6 +388,22 @@ describe('GranularSafeAreaStore', () => {
           }
         ).left
       ).toBe(0);
+
+      // The column holds only the button: like the one buildRegions adds for UIKit's bars, `avoid` matches it as
+      // controls, not as an inset.
+      const avoiding = (avoid: SafeAreaRegionKind[]) =>
+        safeAreaViewInsets(
+          { x: 0, y: 200, width: 469, height: 100 },
+          {
+            regions: snapshot.regions,
+            bands: snapshot.bands,
+            bounds: splitBounds,
+            edges: ['left'],
+            avoid,
+          }
+        ).left;
+      expect(avoiding(['controls'])).toBe(84);
+      expect(avoiding(['inset'])).toBe(0);
     });
   });
 

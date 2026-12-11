@@ -83,6 +83,7 @@ import {
   type SystemTabBar,
 } from './geometry';
 import type { SafeAreaInsetsForOptions } from './hooks';
+import { createBackButtonId } from './backButtonId';
 import { MockSafeAreaContext } from './mockContext';
 import type { AnimatedSafeAreaViewProps } from './reanimated';
 import {
@@ -641,7 +642,8 @@ function useSystemBackButton({
   accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
 }: MockBackButtonOptions): { shown: boolean; button: ReactElement } {
   const store = useStore();
-  const [id] = useState(() => store.createBackButtonId());
+  // From the same counter as the real button's, so a store change can't hand it another button's id.
+  const [id] = useState(createBackButtonId);
   const onPressRef = useRef(onPress);
   useLayoutEffect(() => {
     onPressRef.current = onPress;

@@ -20,6 +20,8 @@ import {
   type VerticalBar,
 } from './geometry';
 import type { HostInstance } from 'react-native';
+import { createBackButtonId } from './backButtonId';
+import { wholeBand } from './bands';
 import { createOwnerId } from './owners';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from './types';
 
@@ -130,7 +132,6 @@ export class GranularSafeAreaStore {
   private lastRefresh = -Infinity;
   private readonly backButtons = new Map<number, Registration>();
   private backButtonSlot: Rect | null = null;
-  private nextId = 1;
   private nextOrder = 1;
   private derived: Derived | null = null;
 
@@ -277,9 +278,12 @@ export class GranularSafeAreaStore {
     return this.accessoryNodes.get(owner);
   }
 
-  /** A new id for {@link registerBackButton}. Taken up front so a component knows its id while it first renders. */
+  /**
+   * A new id for {@link registerBackButton}. Taken up front so a component knows its id while it first renders. It
+   * comes from the same counter as `SystemBackButton`'s, so an id taken here can't collide with one of theirs.
+   */
   createBackButtonId(): number {
-    return this.nextId++;
+    return createBackButtonId();
   }
 
   /** Offers a back button for the vertical bar. The most recently registered one that is enabled and showing wins. */
@@ -412,19 +416,15 @@ export class GranularSafeAreaStore {
     // Accessories float over the content anywhere, never inside a band, so they're in both lists. When a vertical bar
     // has no window inset band on its edge (iPhone Duo left Split View), add a full-height column band to `bands` so
     // non-granular views align with the column while sheets covering the back button still ignore it via `covers`.
+    // The column holds only the button, so like the one buildRegions adds for UIKit's bars, `avoid` matches it as
+    // `controls` rather than as an inset.
     const bandBackButtons: SafeAreaRegion[] =
       backButton &&
       verticalBar &&
       !this.baseBands.some(
         (band) => band.kind === 'inset' && band.edge === verticalBar.edge
       )
-        ? [
-            {
-              kind: 'inset',
-              edge: verticalBar.edge,
-              frame: verticalBar.column,
-            },
-          ]
+        ? [wholeBand(verticalBar.edge, verticalBar.column, ['controls'])]
         : [];
     const accessories = [...this.accessories.values()];
     const bands =
