@@ -62,7 +62,7 @@
     "example": "pnpm --filter react-native-granular-safe-areas-example",
     "clean": "del-cli lib",
     "prepare": "bob build",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p tsconfig.ios.json && tsc -p tsconfig.android.json",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
     "test": "jest",
     "check:package": "node .github/scripts/check-package.mjs"
