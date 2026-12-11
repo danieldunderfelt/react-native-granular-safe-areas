@@ -1,0 +1,548 @@
+// The real components and hooks on the path iOS and Android take: the native views are host components here, so their
+// props can be read and their events fired. Host views are measured through `createNodeMock`, the way React Native's
+// layout answers `getBoundingClientRect`.
+jest.mock('react-native', () => {
+  const { createElement } = jest.requireActual('react');
+  const host =
+    (name: string) =>
+    (props: Record<string, unknown>): unknown =>
+      createElement(name, props);
+  const flatten = (style: unknown): unknown =>
+    Array.isArray(style)
+      ? Object.assign({}, ...style.map(flatten))
+      : (style ?? undefined);
+  return {
+    View: host('View'),
+    Pressable: host('Pressable'),
+    Text: host('Text'),
+    StyleSheet: {
+      create: <T,>(styles: T) => styles,
+      flatten,
+      hairlineWidth: 1,
+      absoluteFill: { position: 'absolute', top: 0, right: 0, bottom: 0 },
+    },
+    Platform: { OS: 'ios' },
+    Dimensions: {
+      get: () => ({ width: 0, height: 0 }),
+      addEventListener: () => ({ remove() {} }),
+    },
+    I18nManager: { isRTL: false, doLeftAndRightSwapInRTL: true },
+    ScrollView: {},
+  };
+});
+
+jest.mock('react-native-safe-area-context', () => {
+  const { createContext, useContext } = jest.requireActual('react');
+  const SafeAreaInsetsContext = createContext(null);
+  const SafeAreaFrameContext = createContext(null);
+  return {
+    initialWindowMetrics: null,
+    SafeAreaInsetsContext,
+    SafeAreaFrameContext,
+    useSafeAreaInsets: () => useContext(SafeAreaInsetsContext),
+    useSafeAreaFrame: () => useContext(SafeAreaFrameContext),
+  };
+});
+
+/** What the mocked native side was asked to do, and the window metrics it reports. */
+const native = {
+  windowMetrics: null as string | null,
+  windowListener: null as ((metrics: GranularSafeAreaMetrics) => void) | null,
+  windowRefreshes: 0,
+  providerRefreshes: 0,
+};
+
+jest.mock('../nativeBridge', () => {
+  const { createElement } = jest.requireActual('react');
+  const host = (name: string) => (props: Record<string, unknown>) =>
+    createElement(name, props);
+  return {
+    isNativeModuleAvailable: true,
+    NativeProviderView: host('NativeProvider'),
+    NativeSafeAreaView: host('NativeSafeArea'),
+    AnchorView: host('NativeAnchor'),
+    nativeHostsBackButton: true,
+    NativeScrollEdgeBleedView: host('View'),
+    BackButtonStandIn: () => null,
+    canTrackScrollFromJS: false,
+    subscribeToScroll: () => () => {},
+    scrollAxesOf: () => null,
+    refreshNativeProvider: () => {
+      native.providerRefreshes++;
+    },
+    getInitialWindowMetricsJSON: () => native.windowMetrics,
+    observeWindowMetrics: (
+      listener: (metrics: GranularSafeAreaMetrics) => void
+    ) => {
+      native.windowListener = listener;
+      return () => {
+        native.windowListener = null;
+      };
+    },
+    refreshWindowMetrics: () => {
+      native.windowRefreshes++;
+    },
+    getDiagnosticsJSON: () => Promise.resolve(null),
+  };
+});
+
+import { StrictMode, useState, type ReactElement } from 'react';
+import {
+  act,
+  create,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+} from 'react-test-renderer';
+import { GranularSafeAreaContext } from '../context';
+import { fixtures } from '../fixtures';
+import { buildRegions } from '../geometry';
+import { useSafeAreaInsetsFor, useSafeAreaRegions } from '../hooks';
+import { SafeAreaScope } from '../SafeAreaScope';
+import { SafeAreaView, useSafeAreaStyle } from '../SafeAreaView';
+import { GranularSafeAreaStore } from '../store';
+import type { EdgeInsets, GranularSafeAreaMetrics, Rect } from '../types';
+
+const consoleError = console.error;
+beforeAll(() => {
+  jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    if (String(args[0]).includes('react-test-renderer is deprecated')) return;
+    consoleError(...args);
+  });
+});
+
+const globals = globalThis as {
+  IS_REACT_ACT_ENVIRONMENT?: boolean;
+  __DEV__?: boolean;
+};
+globals.IS_REACT_ACT_ENVIRONMENT = true;
+globals.__DEV__ = true;
+
+const duo = fixtures.iPhoneDuoOuterPortrait;
+const SCREEN: Rect = { x: 0, y: 0, width: duo.width, height: duo.height };
+const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** The window the default store starts from. Set before anything reads it. */
+native.windowMetrics = JSON.stringify(duo);
+
+/** Where each host view is on screen, by test ID: a rectangle, or a function of its current props. */
+let rects: Record<string, Rect | ((props: Record<string, unknown>) => Rect)> =
+  {};
+const mounted: ReactTestRenderer[] = [];
+
+function render(element: ReactElement) {
+  let renderer!: ReactTestRenderer;
+  act(() => {
+    renderer = create(element, {
+      createNodeMock: (node) => {
+        const testID = (node.props as { testID?: string }).testID;
+        return {
+          getBoundingClientRect: () => {
+            const rect = testID ? rects[testID] : undefined;
+            if (typeof rect === 'function') {
+              return rect(hostProps(renderer, testID!));
+            }
+            return rect ?? SCREEN;
+          },
+        };
+      },
+    });
+  });
+  mounted.push(renderer);
+  return renderer;
+}
+
+afterEach(() => {
+  act(() => mounted.splice(0).forEach((renderer) => renderer.unmount()));
+  rects = {};
+});
+
+const isHost = (node: ReactTestInstance, name: string) =>
+  (node.type as unknown) === name;
+
+/** The native view of the `SafeAreaView` with `testID`. */
+function nativeView(tree: ReactTestRenderer, testID: string) {
+  return tree.root.find(
+    (node) => isHost(node, 'NativeSafeArea') && node.props.testID === testID
+  );
+}
+
+/** The current props of the host view with `testID`. */
+function hostProps(tree: ReactTestRenderer, testID: string) {
+  return tree.root.find(
+    (node) => typeof node.type === 'string' && node.props.testID === testID
+  ).props as Record<string, unknown>;
+}
+
+/** Sends `insets` from the native side of the view with `testID`, the way it reports them. */
+function reportFromNative(
+  tree: ReactTestRenderer,
+  testID: string,
+  insets: EdgeInsets
+) {
+  act(() => {
+    (
+      nativeView(tree, testID).props.onInsetsChange as (event: {
+        nativeEvent: EdgeInsets;
+      }) => void
+    )({ nativeEvent: insets });
+  });
+}
+
+/** The padding (or margin) JS applied on top of the view's own style, if any. */
+function applied(tree: ReactTestRenderer, testID: string) {
+  const style = nativeView(tree, testID).props.style;
+  return Array.isArray(style) ? style[style.length - 1] : undefined;
+}
+
+function storeWith(metrics: GranularSafeAreaMetrics) {
+  const store = new GranularSafeAreaStore(
+    () => SCREEN,
+    () => {}
+  );
+  store.publish(buildRegions(metrics), metrics);
+  return store;
+}
+
+describe('SafeAreaView on iOS and Android', () => {
+  it('measures itself from JS before the first frame, and hands the result to the native side', () => {
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <SafeAreaView
+        testID="view"
+        edges={['right', 'bottom']}
+        style={{ paddingBottom: 8 }}
+        onInsetsChange={onInsetsChange}
+      />
+    );
+    const insets = { top: 0, right: 84, bottom: 34, left: 0 };
+    const props = nativeView(tree, 'view').props;
+    expect(props.initialInsets).toEqual(insets);
+    expect(onInsetsChange).toHaveBeenCalledWith(insets);
+    expect(props.style).toEqual([
+      { paddingBottom: 8 },
+      { paddingRight: 84, paddingBottom: 42 },
+    ]);
+    // Padding is applied by JS, so the native side reports; the view isn't translated.
+    expect(props).toEqual(
+      expect.objectContaining({
+        reportInsets: true,
+        applyOffset: false,
+        margins: ZERO,
+        paddings: { top: 0, right: 0, bottom: 8, left: 0 },
+        edges: 2 + 4,
+        granular: false,
+        dynamic: false,
+        underlying: false,
+        ownerId: 0,
+        scopeId: 0,
+      })
+    );
+  });
+
+  it('applies what the native side reports from then on', () => {
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <SafeAreaView
+        testID="view"
+        edges={['right']}
+        onInsetsChange={onInsetsChange}
+      />
+    );
+    reportFromNative(tree, 'view', { top: 0, right: 40, bottom: 0, left: 0 });
+    expect(applied(tree, 'view')).toEqual({ paddingRight: 40 });
+    expect(onInsetsChange).toHaveBeenLastCalledWith({
+      top: 0,
+      right: 40,
+      bottom: 0,
+      left: 0,
+    });
+  });
+
+  it('applies margins from JS and tells the native side, so it measures without them', () => {
+    const tree = render(
+      <SafeAreaView testID="view" edges={['right']} mode="margin" />
+    );
+    const props = nativeView(tree, 'view').props;
+    expect(props.margins).toEqual({ top: 0, right: 84, bottom: 0, left: 0 });
+    expect(props.style).toEqual([undefined, { marginRight: 84 }]);
+    expect(props.paddings).toEqual(ZERO);
+    expect(props.reportInsets).toBe(true);
+  });
+
+  it('lets the native side translate the view in offset mode, and only asks it to report for onInsetsChange', () => {
+    const tree = render(
+      <SafeAreaView testID="view" edges={['right']} mode="offset" />
+    );
+    const props = nativeView(tree, 'view').props;
+    expect(props.applyOffset).toBe(true);
+    expect(props.reportInsets).toBe(false);
+    expect(props.style).toBeUndefined();
+    expect(props.initialInsets).toEqual({
+      top: 0,
+      right: 84,
+      bottom: 0,
+      left: 0,
+    });
+    const reporting = render(
+      <SafeAreaView
+        testID="reporting"
+        edges={['right']}
+        mode="offset"
+        onInsetsChange={() => {}}
+      />
+    );
+    expect(nativeView(reporting, 'reporting').props.reportInsets).toBe(true);
+  });
+
+  it("hands the regions over with avoid and spacing applied, and the probe of useSafeAreaStyle the root's correction", () => {
+    let style!: ReturnType<typeof useSafeAreaStyle>;
+    function Button() {
+      style = useSafeAreaStyle({ edges: ['right'], mode: 'margin' });
+      return style.probe;
+    }
+    rects = { pill: { x: 380, y: 40, width: 60, height: 30 } };
+    const tree = render(
+      <>
+        <SafeAreaView
+          testID="pill"
+          granular
+          edges={['right']}
+          avoid={['status']}
+          spacing={4}
+        />
+        <Button />
+      </>
+    );
+    const regions = nativeView(tree, 'pill').props.regions as {
+      x: number;
+      width: number;
+    }[];
+    expect(regions).toEqual([
+      expect.objectContaining({ x: 378, width: 92, edge: 2, owner: 0 }),
+    ]);
+    const probe = tree.root.find(
+      (node) =>
+        isHost(node, 'NativeSafeArea') && node.props.testID === undefined
+    );
+    expect(probe.props.margins).toEqual({
+      top: 0,
+      right: 84,
+      bottom: 0,
+      left: 0,
+    });
+    expect(style.style).toEqual({ marginRight: 84 });
+  });
+
+  it('takes a region other views avoid when the native side says where an accessory is drawn, and gives it back', () => {
+    const kinds = jest.fn();
+    function Regions() {
+      kinds(
+        useSafeAreaRegions().filter((region) => region.kind === 'accessory')
+      );
+      return null;
+    }
+    const scope = (show: boolean) => (
+      <SafeAreaScope mock={duo}>
+        <Regions />
+        {show ? (
+          <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
+        ) : null}
+      </SafeAreaScope>
+    );
+    const tree = render(scope(true));
+    const props = nativeView(tree, 'bar').props;
+    expect(props.ownerId).toBeLessThan(0);
+    const frame = { x: 12, y: 600, width: 442, height: 78 };
+    act(() =>
+      (props.onAccessoryChange as (event: unknown) => void)({
+        nativeEvent: { visible: true, ...frame },
+      })
+    );
+    expect(kinds).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        kind: 'accessory',
+        edge: 'bottom',
+        frame,
+        owner: props.ownerId,
+      }),
+    ]);
+    act(() =>
+      (nativeView(tree, 'bar').props.onAccessoryChange as (e: unknown) => void)(
+        { nativeEvent: { visible: false, x: 0, y: 0, width: 0, height: 0 } }
+      )
+    );
+    expect(kinds).toHaveBeenLastCalledWith([]);
+    act(() =>
+      (nativeView(tree, 'bar').props.onAccessoryChange as (e: unknown) => void)(
+        { nativeEvent: { visible: true, ...frame } }
+      )
+    );
+    expect(kinds.mock.lastCall![0]).toHaveLength(1);
+    // Unmounting it takes the region away too.
+    act(() => tree.update(scope(false)));
+    expect(kinds).toHaveBeenLastCalledWith([]);
+  });
+
+  it('measures and cleans up the same way under StrictMode', () => {
+    const onInsetsChange = jest.fn();
+    const tree = render(
+      <StrictMode>
+        <SafeAreaView
+          testID="view"
+          edges={['right']}
+          onInsetsChange={onInsetsChange}
+        />
+      </StrictMode>
+    );
+    expect(applied(tree, 'view')).toEqual({ paddingRight: 84 });
+    expect(onInsetsChange).toHaveBeenLastCalledWith({
+      top: 0,
+      right: 84,
+      bottom: 0,
+      left: 0,
+    });
+  });
+});
+
+describe('useSafeAreaInsetsFor', () => {
+  it('gives the insets at a placement, and updates only when they change', () => {
+    const store = storeWith(duo);
+    const seen = jest.fn();
+    let setTop!: (top: number) => void;
+    function Header() {
+      const [top, set] = useState(0);
+      setTop = set;
+      seen(useSafeAreaInsetsFor({ top, height: 56 }, { granular: true }));
+      return null;
+    }
+    render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <Header />
+      </GranularSafeAreaContext.Provider>
+    );
+    // A header across the top overlaps the status cluster in the column.
+    expect(seen).toHaveBeenLastCalledWith({
+      top: 0,
+      right: 84,
+      bottom: 0,
+      left: 0,
+    });
+    const first = seen.mock.lastCall![0];
+    // Below the cluster, in the free stretch of the column: nothing to avoid.
+    act(() => setTop(300));
+    expect(seen).toHaveBeenLastCalledWith(ZERO);
+    const clear = seen.mock.lastCall![0];
+    act(() => setTop(310));
+    // The same insets keep the same object.
+    expect(seen.mock.lastCall![0]).toBe(clear);
+    act(() => setTop(0));
+    expect(seen.mock.lastCall![0]).toEqual(first);
+    // New metrics are picked up.
+    const calls = seen.mock.calls.length;
+    act(() =>
+      store.publish(
+        buildRegions(fixtures.iPhone18ProPortrait),
+        fixtures.iPhone18ProPortrait
+      )
+    );
+    expect(seen.mock.calls.length).toBeGreaterThan(calls);
+    expect(seen.mock.lastCall![0]).toEqual(
+      expect.objectContaining({ right: 0, left: 0 })
+    );
+  });
+
+  it('avoids whole bands by default, leaves scrolling edges to the scroll view, and gives zeros without metrics', () => {
+    const store = storeWith(duo);
+    const seen = jest.fn();
+    function Probe() {
+      seen({
+        bands: useSafeAreaInsetsFor({ top: 300, height: 56 }),
+        scrolling: useSafeAreaInsetsFor(
+          { top: 0, height: 56 },
+          { granular: true, scrollable: 'horizontal', edges: ['right'] }
+        ),
+      });
+      return null;
+    }
+    render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <Probe />
+      </GranularSafeAreaContext.Provider>
+    );
+    expect(seen).toHaveBeenLastCalledWith({
+      bands: { top: 0, right: 84, bottom: 0, left: 0 },
+      scrolling: ZERO,
+    });
+
+    const empty = new GranularSafeAreaStore(
+      () => null,
+      () => {}
+    );
+    const none = jest.fn();
+    function Empty() {
+      none(useSafeAreaInsetsFor());
+      return null;
+    }
+    render(
+      <GranularSafeAreaContext.Provider value={empty}>
+        <Empty />
+      </GranularSafeAreaContext.Provider>
+    );
+    expect(none).toHaveBeenLastCalledWith(ZERO);
+  });
+});
+
+describe('SafeAreaScope on iOS and Android', () => {
+  /** Sends `metrics` from the native provider of the scope with `testID`. */
+  function reportMetrics(
+    tree: ReactTestRenderer,
+    testID: string,
+    metrics: GranularSafeAreaMetrics
+  ) {
+    const provider = tree.root.find(
+      (node) => isHost(node, 'NativeProvider') && node.props.testID === testID
+    );
+    act(() =>
+      (provider.props.onMetricsChange as (event: unknown) => void)({
+        nativeEvent: { payload: JSON.stringify(metrics) },
+      })
+    );
+  }
+
+  function Regions({ seen }: { seen: jest.Mock }) {
+    seen(useSafeAreaRegions());
+    return null;
+  }
+
+  it('starts from the window and follows what its native view reports', () => {
+    const seen = jest.fn();
+    const tree = render(
+      <SafeAreaScope testID="scope">
+        <Regions seen={seen} />
+      </SafeAreaScope>
+    );
+    // Before its own view reports: the window's.
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(duo));
+    const pro = fixtures.iPhone18ProPortrait;
+    reportMetrics(tree, 'scope', pro);
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
+  });
+
+  it('pauses while inactive, and refreshes when active again', () => {
+    const seen = jest.fn();
+    const scope = (active: boolean) => (
+      <SafeAreaScope testID="scope" active={active}>
+        <Regions seen={seen} />
+      </SafeAreaScope>
+    );
+    const tree = render(scope(true));
+    const pro = fixtures.iPhone18ProPortrait;
+    reportMetrics(tree, 'scope', pro);
+    act(() => tree.update(scope(false)));
+    const refreshes = native.providerRefreshes;
+    reportMetrics(tree, 'scope', duo);
+    expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
+    act(() => tree.update(scope(true)));
+    expect(native.providerRefreshes).toBe(refreshes + 1);
+  });
+});
