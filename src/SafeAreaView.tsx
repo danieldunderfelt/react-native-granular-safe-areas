@@ -37,6 +37,7 @@ import { measureRect } from './measure';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
 import { useGranularSafeAreaStore } from './hooks';
+import { useContentSizeGuard } from './contentSize';
 import { useInsetsCallback } from './insetsCallback';
 import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
@@ -60,6 +61,7 @@ import type {
   EdgeMode,
   Edges,
   GranularInsetsOptions,
+  Rect,
   SafeAreaGranularMode,
   SafeAreaMode,
   SafeAreaRegion,
@@ -413,6 +415,11 @@ export type NativeSafeAreaOptions = Pick<
    * don't re-render it. Defaults to `true`.
    */
   keepInsets?: boolean;
+  /**
+   * Whether the view applies the insets as its own padding, which grows a view sized by its content: such a view is
+   * kept from chasing its own padding (see `useContentSizeGuard`). Defaults to `false`.
+   */
+  holdContentSize?: boolean;
 };
 
 export type NativeSafeArea = {
@@ -464,6 +471,7 @@ export function useNativeSafeArea({
   padding = ZERO_INSETS,
   ref: forwardedRef,
   keepInsets = true,
+  holdContentSize = false,
 }: NativeSafeAreaOptions): NativeSafeArea {
   const { granular, dynamic } = granularFlags(granularMode);
   const store = useGranularSafeAreaStore();
@@ -509,14 +517,35 @@ export function useNativeSafeArea({
     },
     [keepInsets, notify]
   );
+  const ref = useRef<HostInstance | null>(null);
+  const guardContentSize = useContentSizeGuard();
+  /** Where the view is in the provider, for the content-size guard. */
+  const locate = useCallback((): Rect | null => {
+    const element = measureRect(ref.current);
+    const provider = store.getProviderRect();
+    if (!element || !provider) return null;
+    return { ...element, x: element.x - provider.x, y: element.y - provider.y };
+  }, [store]);
+
   // Once the native side has reported, it's the one source of truth.
   const nativeReported = useRef(false);
   const report = useCallback(
     (next: EdgeInsets) => {
       nativeReported.current = true;
-      apply(next);
+      // The native side measures the view as laid out with the padding it has: a view sized by its content has grown.
+      const rect = holdContentSize ? locate() : null;
+      apply(
+        rect
+          ? guardContentSize(
+              rect,
+              store.getSnapshot().version,
+              latest.current,
+              next
+            )
+          : next
+      );
     },
-    [apply]
+    [apply, holdContentSize, locate, guardContentSize, store]
   );
   // A view that starts reading its insets (out of `offset` mode) catches up with the latest.
   useLayoutEffect(() => {
@@ -541,7 +570,6 @@ export function useNativeSafeArea({
     [store, accessory]
   );
 
-  const ref = useRef<HostInstance | null>(null);
   const setRef = useMergedRef(ref, forwardedRef);
   const scroll = useScrollViewAxes();
   const [initialInsets, setInitialInsets] = useState<EdgeInsets>(ZERO_INSETS);
@@ -582,23 +610,32 @@ export function useNativeSafeArea({
       if (!other) return true;
       return underlying ? !areRelated(other, node) : isDrawnAbove(other, node);
     };
-    const initial = safeAreaViewInsets(
-      { ...element, x: element.x - provider.x, y: element.y - provider.y },
-      {
-        regions: snapshot.regions,
-        bands: snapshot.bands,
-        granular,
-        dynamic,
-        avoidScrollingEdges,
-        covers,
-        scroll: scroll ?? NO_SCROLL,
-        edges: activeEdges(modes),
-        avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-        spacing,
-        padding,
-        bounds: snapshot.metrics,
-      }
+    const rect = {
+      ...element,
+      x: element.x - provider.x,
+      y: element.y - provider.y,
+    };
+    const computed = safeAreaViewInsets(rect, {
+      regions: snapshot.regions,
+      bands: snapshot.bands,
+      granular,
+      dynamic,
+      avoidScrollingEdges,
+      covers,
+      scroll: scroll ?? NO_SCROLL,
+      edges: activeEdges(modes),
+      avoid: avoidKey.split(',') as SafeAreaRegionKind[],
+      spacing,
+      padding,
+      bounds: snapshot.metrics,
+    });
+    const checked = guardContentSize(
+      rect,
+      snapshot.version,
+      latest.current,
+      computed
     );
+    const initial = holdContentSize ? checked : computed;
     setInitialInsets((previous) =>
       insetsEqual(previous, initial) ? previous : initial
     );
@@ -615,6 +652,8 @@ export function useNativeSafeArea({
     spacing,
     padding,
     apply,
+    guardContentSize,
+    holdContentSize,
   ]);
   const measureRef = useRef(measure);
   useLayoutEffect(() => {
@@ -713,6 +752,7 @@ function NativeBackedSafeAreaView({
     ref,
     // The native side translates the view itself: JS only passes the insets on.
     keepInsets: mode !== 'offset',
+    holdContentSize: mode === 'padding',
   });
   const { report } = native;
   const handleInsetsChange = useCallback(

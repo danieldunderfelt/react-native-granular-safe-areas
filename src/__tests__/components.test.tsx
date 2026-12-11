@@ -541,6 +541,42 @@ describe('SafeAreaView', () => {
     expect(object.current).toBeNull();
   });
 
+  it('keeps the padding of a view sized by its content instead of chasing it, and warns', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let renderer: ReactTestRenderer | undefined;
+    const paddingRight = () => {
+      const style = renderer?.root.find(
+        (node) => node.props.testID === 'pill' && typeof node.type === 'string'
+      ).props.style;
+      const last = Array.isArray(style) ? style[style.length - 1] : undefined;
+      return (last as { paddingRight?: number } | undefined)?.paddingRight ?? 0;
+    };
+    act(() => {
+      renderer = create(
+        <SafeAreaScope mock={duo}>
+          <SafeAreaView testID="pill" granular edges={['right']} />
+        </SafeAreaScope>,
+        {
+          createNodeMock: (node) => ({
+            getBoundingClientRect: () =>
+              (node.props as { testID?: string }).testID === 'pill'
+                ? { x: 330, y: 40, width: 60 + paddingRight(), height: 30 }
+                : SCREEN,
+          }),
+        }
+      );
+    });
+    mounted.push(renderer!);
+    expect(paddingRight()).toBe(8);
+    // Grown by its padding, it overlaps the cluster by 16 now.
+    const pill = hostByTestId(renderer!, 'pill');
+    act(() => pill.props.onLayout({ nativeEvent: { layout: {} } }));
+    expect(paddingRight()).toBe(8);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('sized by its content');
+    warn.mockRestore();
+  });
+
   it('measures useSafeAreaStyle with granular dynamic like a SafeAreaView', () => {
     rects = {};
     let result!: ReturnType<typeof useSafeAreaStyle>;

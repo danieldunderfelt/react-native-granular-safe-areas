@@ -16,7 +16,6 @@ import type {
 import {
   activeEdges,
   DEFAULT_AVOID,
-  followsOwnPadding,
   insetsEqual,
   NO_SCROLL,
   removeOffset,
@@ -26,6 +25,7 @@ import {
 } from './geometry';
 import { measureRect } from './measure';
 import { useGranularSafeAreaStore } from './hooks';
+import { useContentSizeGuard } from './contentSize';
 import { useInsetsCallback } from './insetsCallback';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
 import { areRelated, isDrawnAbove } from './drawOrder';
@@ -113,13 +113,8 @@ export function useMeasuredSafeArea({
   useLayoutEffect(() => {
     applied.current = { insets, margins, correction };
   });
-  const lastMeasure = useRef<{
-    rect: Rect;
-    applied: EdgeInsets;
-    version: number;
-  } | null>(null);
   const notify = useInsetsCallback(onInsetsChange);
-  const warnedContentSized = useRef(false);
+  const guardContentSize = useContentSizeGuard();
 
   // A string, so callers can pass an inline list without measuring again on every render.
   const avoidKey = (avoid ?? DEFAULT_AVOID).join(',');
@@ -138,11 +133,6 @@ export function useMeasuredSafeArea({
       width: element.width,
       height: element.height,
     };
-    // Only compare with a measurement against the same regions and provider layout. Across a change (unfolding,
-    // rotating) the element moves and resizes for reasons that have nothing to do with its own padding.
-    const previous =
-      lastMeasure.current?.version === version ? lastMeasure.current : null;
-    lastMeasure.current = { rect: measured, applied: current.insets, version };
     let rect = measured;
     if (mode === 'offset') rect = removeOffset(rect, current.insets);
     if (mode === 'margin') rect = withoutMargins(rect, current.margins);
@@ -160,7 +150,7 @@ export function useMeasuredSafeArea({
         ? !areRelated(other, node)
         : isDrawnAbove(other, node);
     };
-    const next = safeAreaViewInsets(rect, {
+    const computed = safeAreaViewInsets(rect, {
       regions,
       bands,
       granular: granular || dynamic,
@@ -175,37 +165,13 @@ export function useMeasuredSafeArea({
       bounds: metrics,
     });
 
-    // A content-sized element grows by the padding it gets. Keep its current padding on that axis instead of
-    // measuring the grown box, which would never settle. Growing is fine when the box grew away from the region (a
-    // bar pinned to the bottom grows upwards): the padding still moves its content, and the result doesn't change.
-    if (mode === 'padding' && previous) {
-      const before = current.insets;
-      const settled = (a: Edge, b: Edge) =>
-        Math.abs(next[a] - before[a]) < 0.25 &&
-        Math.abs(next[b] - before[b]) < 0.25;
-      const follows = (edge: Edge) =>
-        followsOwnPadding(previous, measured, before, edge);
-      const horizontal =
-        (follows('left') || follows('right')) && !settled('left', 'right');
-      const vertical =
-        (follows('top') || follows('bottom')) && !settled('top', 'bottom');
-      if (horizontal) {
-        next.left = before.left;
-        next.right = before.right;
-      }
-      if (vertical) {
-        next.top = before.top;
-        next.bottom = before.bottom;
-      }
-      if ((horizontal || vertical) && __DEV__ && !warnedContentSized.current) {
-        warnedContentSized.current = true;
-        console.warn(
-          `react-native-granular-safe-areas: a SafeAreaView in mode="padding" is sized by its content ${
-            horizontal ? 'horizontally' : 'vertically'
-          }, so padding can't move its content. Use mode="offset" for it. Element: ${JSON.stringify(measured)}.`
-        );
-      }
-    }
+    const checked = guardContentSize(
+      measured,
+      version,
+      current.insets,
+      computed
+    );
+    const next = mode === 'padding' ? checked : computed;
 
     notify(next);
     setInsets((prev) => (insetsEqual(prev, next) ? prev : next));
@@ -233,6 +199,7 @@ export function useMeasuredSafeArea({
     accessory,
     padding,
     notify,
+    guardContentSize,
   ]);
 
   // Measure before the first paint, then whenever the regions or the provider change: the store's version says so.

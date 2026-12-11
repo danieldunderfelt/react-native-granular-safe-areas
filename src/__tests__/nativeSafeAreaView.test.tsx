@@ -635,6 +635,46 @@ describe('onInsetsChange and re-renders on iOS and Android', () => {
   });
 });
 
+describe('content-sized views on iOS and Android', () => {
+  /** The right padding JS applied to the view with `testID`, as it was last rendered. */
+  const paddingRightOf = (testID: string) => {
+    const style = mockRendered[testID]?.style;
+    const last = Array.isArray(style) ? style[style.length - 1] : undefined;
+    return (last as { paddingRight?: number } | undefined)?.paddingRight ?? 0;
+  };
+
+  it('keeps the padding of a view sized by its content instead of chasing it, and warns', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // A pill as wide as its content plus its padding, starting left of the status cluster (x 382).
+    rects = {
+      pill: () => ({
+        x: 330,
+        y: 40,
+        width: 60 + paddingRightOf('pill'),
+        height: 30,
+      }),
+      fixed: { x: 330, y: 100, width: 60, height: 30 },
+    };
+    const tree = render(
+      <>
+        <SafeAreaView testID="pill" granular edges={['right']} />
+        <SafeAreaView testID="fixed" granular edges={['right']} />
+      </>
+    );
+    expect(applied(tree, 'pill')).toEqual({ paddingRight: 8 });
+    // Grown by its padding, it overlaps the cluster by 16 now, and the native side says so.
+    reportFromNative(tree, 'pill', { top: 0, right: 16, bottom: 0, left: 0 });
+    expect(applied(tree, 'pill')).toEqual({ paddingRight: 8 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('sized by its content');
+    // A view that doesn't grow with its padding takes what the native side reports.
+    reportFromNative(tree, 'fixed', { top: 0, right: 16, bottom: 0, left: 0 });
+    expect(applied(tree, 'fixed')).toEqual({ paddingRight: 16 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+});
+
 describe('refreshing on iOS and Android', () => {
   const ScrollViewContext = (
     ScrollView as unknown as {
