@@ -2,6 +2,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Helpers the native views share: which views draw app UI and in what order, screens and their transitions, following
+// ancestors as they move, and updating once per frame.
+
 /// The views that draw app UI other views may have to avoid: UIKit bars, the vertical bar back button, accessories.
 /// A region names its view by id, because regions travel through JS as plain numbers. UIKit bars get positive ids here;
 /// views created from JS bring their own negative ids. 0 means no owner: system UI, which covers everything.
@@ -25,5 +28,49 @@ FOUNDATION_EXTERN UIView *_Nullable GSAScreenView(UIView *view);
 /// The transition the screen `view` is in is part of, if one is running. A view controller transition moves screens
 /// around, and React Native lays the incoming one out as it goes, so positions are only settled once it's done.
 FOUNDATION_EXTERN id<UIViewControllerTransitionCoordinator> _Nullable GSATransitionCoordinator(UIView *view);
+
+/// Whether `transition` is a window size, rotation or fold transition rather than a navigation push, pop or
+/// presentation: size transitions have no view controllers coming or going.
+FOUNDATION_EXTERN BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition);
+
+/// Observes the views between a view and one of its ancestors with key-value observing, so the view can follow them as
+/// they move: their layers' position, bounds and transform, and a scroll view's content offset instead of its layer's
+/// bounds. With `appearance`, also their layers' hidden and opacity. It holds the views until it stops, so they can
+/// always be unobserved; stop it when the view leaves the window, which it does whenever they do.
+@interface GSAAncestorObserver : NSObject
+
+/// `onChange` is called from inside the setter, with whether a scroll view scrolled rather than a layer changed.
+- (instancetype)initWithAppearance:(BOOL)appearance onChange:(void (^)(BOOL scrolled))onChange NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
+/// Observes `views` instead of what it observed before. Nothing happens when they're the same views.
+- (void)observe:(NSArray<UIView *> *)views;
+- (void)stop;
+
+@end
+
+/// Starts following the main run loop around Core Animation's commit, which `GSAUpdateBeforeCommit`,
+/// `GSAIsCommitting` and `GSARunLoopTurn` go by. Each of them starts it too, but only knows where the run loop is from
+/// its next turn on, so a view that uses them starts it when it's created, before it can need them.
+FOUNDATION_EXTERN void GSAObserveRunLoop(void);
+
+/// Something that updates at most once per frame, however often it's told to.
+@protocol GSABeforeCommitUpdating <NSObject>
+- (void)updateBeforeCommit;
+@end
+
+/// Has `target` update once, just before Core Animation next commits the main thread's changes, however many times it's
+/// called until then: in the same frame as whatever called it (a scroll, a display link, a gesture, a dispatched block),
+/// with every change made so far in place. Updates that move views others follow have those update in the same frame
+/// too. Holds `target` weakly.
+FOUNDATION_EXTERN void GSAUpdateBeforeCommit(id<GSABeforeCommitUpdating> target);
+
+/// Whether Core Animation is committing the main thread's changes right now, which is when UIKit lays views out. A
+/// change made then is only in this frame if it's made straight away.
+FOUNDATION_EXTERN BOOL GSAIsCommitting(void);
+
+/// Counts the turns of the main run loop (each ends when it's about to sleep), for work done at most once per turn.
+FOUNDATION_EXTERN NSUInteger GSARunLoopTurn(void);
 
 NS_ASSUME_NONNULL_END

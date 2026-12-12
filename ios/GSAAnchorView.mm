@@ -7,16 +7,17 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <React/RCTConversions.h>
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
 #import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/EventEmitters.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
 #import <react/renderer/components/GranularSafeAreasSpec/RCTComponentViewHelpers.h>
 
 using namespace facebook::react;
-
-static void *GSAAnchorLayerContext = &GSAAnchorLayerContext;
-static void *GSAAnchorScrollContext = &GSAAnchorScrollContext;
 
 static NSHashTable<GSAAnchorView *> *GSAAllAnchors(void)
 {
@@ -36,14 +37,9 @@ static __weak UIWindow *GSARemovedButtonWindow;
 static CGRect GSARemovedButtonFrame;
 static CFTimeInterval GSARemovedButtonTime;
 
-/// Layer properties that can move, transform, clip, or hide an ancestor of the anchor.
-static NSArray<NSString *> *GSAAnchorObservedLayerKeys(BOOL scrollView)
-{
-  return scrollView ? @[ @"position", @"transform", @"hidden", @"opacity" ]
-                    : @[ @"position", @"bounds", @"transform", @"hidden", @"opacity" ];
-}
-
-@interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol, RCTMountingTransactionObserving>
+@interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol,
+                             RCTMountingTransactionObserving,
+                             GSABeforeCommitUpdating>
 @end
 
 static UIViewController *_Nullable GSAViewControllerForView(UIView *view)
@@ -74,12 +70,6 @@ static BOOL GSAHasPresentedModalOver(UIView *anchor)
     }
   }
   return NO;
-}
-
-static BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
-{
-  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
-      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
 }
 
 /// Whether the screen `anchor` is in is showing: in a window, neither hidden nor fully transparent through any of its
@@ -148,9 +138,9 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   BOOL _pendingFadeCheckScheduled;
   CFTimeInterval _lastAncestorAnimationTime;
   NSUInteger _anchorOrder;
-  /// Ancestor views between this anchor and its window whose transform, bounds, opacity, or visibility are observed so
-  /// UI-thread animations (Reanimated, Animated native driver, scrolling) update ownership without a React render.
-  NSArray<UIView *> *_observed;
+  /// Observes the views between this anchor and its window, so UI-thread animations (Reanimated, Animated's native
+  /// driver, scrolling) that move, clip, hide or fade them update ownership without a React render.
+  GSAAncestorObserver *_Nullable _ancestors;
 
   /// The screen's system back button, shown in the screen's root view so it moves and leaves with the screen.
   UIButton *_Nullable _button;
@@ -163,14 +153,10 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   NSString *_systemImage;
   NSString *_Nullable _label;
   NSInteger _ownerId;
+  /// The scope `_buttonFrame` is in, which JS took it from: 0 for the window.
+  NSInteger _scopeId;
   /// The transition the button waits for to be placed exactly.
   __weak id<UIViewControllerTransitionCoordinator> _awaitedTransition;
-}
-
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -195,6 +181,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
     _systemImage = @"chevron.backward";
     self.userInteractionEnabled = NO;
     [GSAAllAnchors() addObject:self];
+    // Knows where the run loop is by the time an ancestor first changes.
+    GSAObserveRunLoop();
   }
   return self;
 }
@@ -210,7 +198,9 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
-  const auto &button = std::static_pointer_cast<const GranularSafeAreaAnchorProps>(props)->button;
+  const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaAnchorProps>(props);
+  const auto &button = newProps.button;
+  _scopeId = newProps.scopeId;
   _buttonShown = button.shown;
   const BOOL interactive = button.interactive;
   if (interactive != _buttonInteractive) {
@@ -290,30 +280,30 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context
+/// An ancestor moved, scrolled, hid or faded. Checked once, just before Core Animation commits, however many of them
+/// changed and however often.
+- (void)ancestorChanged:(BOOL)scrolled
 {
-  if (context == GSAAnchorLayerContext || context == GSAAnchorScrollContext) {
-    if (context == GSAAnchorLayerContext) {
-      _lastAncestorAnimationTime = CACurrentMediaTime();
+  if (!scrolled) {
+    _lastAncestorAnimationTime = CACurrentMediaTime();
+  }
+  GSAUpdateBeforeCommit(self);
+}
+
+- (void)updateBeforeCommit
+{
+  CFTimeInterval pendingFade = 0;
+  BOOL showing = GSAIsShowing(self, &pendingFade);
+  if (pendingFade > 0) {
+    [self scheduleFadeRecheck:pendingFade];
+  }
+  if (showing != _reportedInWindow) {
+    [self scheduleCheck];
+    if (_button != nil) {
+      [GSAAnchorView updateSharedHostVisibility];
     }
-    CFTimeInterval pendingFade = 0;
-    BOOL showing = GSAIsShowing(self, &pendingFade);
-    if (pendingFade > 0) {
-      [self scheduleFadeRecheck:pendingFade];
-    }
-    if (showing != _reportedInWindow) {
-      [self scheduleCheck];
-      if (_button != nil) {
-        [GSAAnchorView updateSharedHostVisibility];
-      }
-    } else if (_buttonShown && !_buttonInteractive && !_reportedCanReleaseDisabled) {
-      [self scheduleDisableReleaseCheckWithDelay:0];
-    }
-  } else {
-    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  } else if (_buttonShown && !_buttonInteractive && !_reportedCanReleaseDisabled) {
+    [self scheduleDisableReleaseCheckWithDelay:0];
   }
 }
 
@@ -328,34 +318,19 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   for (UIView *view = self.superview; view != nil && view != window; view = view.superview) {
     [chain addObject:view];
   }
-  if ([chain isEqualToArray:_observed ?: @[]]) {
-    return;
+  if (_ancestors == nil) {
+    __weak __typeof(self) weakSelf = self;
+    _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:YES
+                                                        onChange:^(BOOL scrolled) {
+                                                          [weakSelf ancestorChanged:scrolled];
+                                                        }];
   }
-  [self stopObserving];
-  for (UIView *view in chain) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAAnchorObservedLayerKeys(scrollView)) {
-      [view.layer addObserver:self forKeyPath:key options:0 context:GSAAnchorLayerContext];
-    }
-    if (scrollView) {
-      [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAAnchorScrollContext];
-    }
-  }
-  _observed = [chain copy];
+  [_ancestors observe:chain];
 }
 
 - (void)stopObserving
 {
-  for (UIView *view in _observed) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAAnchorObservedLayerKeys(scrollView)) {
-      [view.layer removeObserver:self forKeyPath:key context:GSAAnchorLayerContext];
-    }
-    if (scrollView) {
-      [view removeObserver:self forKeyPath:@"contentOffset" context:GSAAnchorScrollContext];
-    }
-  }
-  _observed = nil;
+  [_ancestors stop];
 }
 
 - (void)scheduleCheck
@@ -465,10 +440,33 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
       return _reportedSlotOccupied;
     }
   }
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  UIView *space = provider.window == window ? provider : window;
-  const CGRect slotInWindow = [space convertRect:_buttonFrame toView:window];
+  CGRect slotInWindow;
+  if (![self getButtonFrameInWindow:&slotInWindow]) {
+    return _reportedSlotOccupied;
+  }
   return GSANavigationControllerOccupiesSlot(nav, slotInWindow);
+}
+
+/// Where `_buttonFrame`, which is in its scope's space, is in this anchor's window. `NO` while that scope can't be
+/// placed: its provider isn't mounted, or is in another window.
+- (BOOL)getButtonFrameInWindow:(CGRect *)frame
+{
+  UIWindow *window = self.window;
+  if (window == nil) {
+    return NO;
+  }
+  CGPoint offset;
+  CGRect bounds;
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId
+                                         surfaceId:[GSAProviderView surfaceIdForEventEmitter:_eventEmitter]
+                                            window:window
+                                            offset:&offset
+                                            bounds:&bounds];
+  if (space == nil) {
+    return NO;
+  }
+  *frame = [space convertRect:CGRectOffset(_buttonFrame, offset.x, offset.y) toView:window];
+  return YES;
 }
 
 - (BOOL)computeCanReleaseDisabled
@@ -485,7 +483,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   if (GSAHasPresentedModalOver(self)) {
     return NO;
   }
-  if ([self isCoveredBySiblingAnchor]) {
+  if ([self isCoveredBySiblingAnchorAmong:nil]) {
     return NO;
   }
   if (_lastAncestorAnimationTime > 0 && CACurrentMediaTime() - _lastAncestorAnimationTime < 0.1) {
@@ -537,8 +535,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 /// Whether another actively shown anchor's button sits in the same host (e.g. JS stack / JS modal) or overlaps this
 /// anchor's button from above (e.g. a JS overlay at the root, a settled sheet covering the slot, or an ancestor-hosted
 /// button). During a UIKit screen/modal transition between two screen-hosted buttons, both stay visible so each slides
-/// smoothly with its own screen.
-- (BOOL)isCoveredBySiblingAnchor
+/// smoothly with its own screen. `shown` is every anchor whose button is actively shown, when the caller already knows.
+- (BOOL)isCoveredBySiblingAnchorAmong:(NSHashTable<GSAAnchorView *> *_Nullable)shown
 {
   UIWindow *window = self.window;
   if (window == nil || _button == nil || _button.superview == nil) {
@@ -546,8 +544,8 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
   const BOOL myTransitioning = GSATransitionCoordinator(self) != nil;
   CGRect myFrameInWindow = CGRectNull;
-  for (GSAAnchorView *other in [GSAAllAnchors() allObjects]) {
-    if (other == self || other.window != window || ![other isButtonActivelyShown]) {
+  for (GSAAnchorView *other in shown != nil ? shown.allObjects : [GSAAllAnchors() allObjects]) {
+    if (other == self || other.window != window || (shown == nil && ![other isButtonActivelyShown])) {
       continue;
     }
     if (other->_button.superview == _button.superview) {
@@ -578,6 +576,14 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 + (void)updateSharedHostVisibility
 {
   NSArray<GSAAnchorView *> *anchors = [GSAAllAnchors() allObjects];
+  // Worked out once for each anchor, rather than once for each pair: every anchor checks every other one.
+  NSHashTable<GSAAnchorView *> *shown =
+      [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+  for (GSAAnchorView *anchor in anchors) {
+    if ([anchor isButtonActivelyShown]) {
+      [shown addObject:anchor];
+    }
+  }
   for (GSAAnchorView *anchor in anchors) {
     UIButton *button = anchor->_button;
     if (button == nil || button.superview == nil) {
@@ -588,11 +594,11 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
       button.hidden = NO;
       continue;
     }
-    if (![anchor isButtonActivelyShown]) {
+    if (![shown containsObject:anchor]) {
       button.hidden = YES;
       continue;
     }
-    button.hidden = [anchor isCoveredBySiblingAnchor];
+    button.hidden = [anchor isCoveredBySiblingAnchorAmong:shown];
   }
 }
 
@@ -618,6 +624,31 @@ static BOOL GSAHostContainsRect(UIView *candidate, UIWindow *window, CGRect rect
   return YES;
 }
 
+/// Where `screen`, in `controller`'s presented modal, rests in `container` while the modal's own presentation (or
+/// dismissal) runs in it: from the frame its presentation controller gives the presented view, which can be anywhere
+/// (a full screen, a sheet at the bottom or floating above it, a form sheet in the middle of an iPad, a popover).
+/// `CGRectNull` for any other transition.
+static CGRect GSARestingFrameInPresentation(UIViewController *controller, UIView *screen, UIView *container)
+{
+  UIPresentationController *presentation = controller.presentationController;
+  UIView *presented = presentation.presentedView;
+  if (presentation == nil || presentation.containerView != container || presented == nil ||
+      ![screen isDescendantOfView:presented]) {
+    return CGRectNull;
+  }
+  const CGRect resting = presentation.frameOfPresentedViewInContainerView;
+  if (CGRectIsEmpty(resting)) {
+    return CGRectNull;
+  }
+  // The screen moves along with the presented view, wherever it is in it.
+  const CGRect inPresented = [screen convertRect:screen.bounds toView:presented];
+  return CGRectMake(
+      CGRectGetMinX(resting) + CGRectGetMinX(inPresented) - presented.bounds.origin.x,
+      CGRectGetMinY(resting) + CGRectGetMinY(inPresented) - presented.bounds.origin.y,
+      CGRectGetWidth(screen.bounds),
+      CGRectGetHeight(screen.bounds));
+}
+
 /// The direct child of `ancestor` that contains `descendant`, or `nil`.
 static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *descendant)
 {
@@ -629,7 +660,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   return nil;
 }
 
-/// Puts the button in the screen's root view at its slot, or takes it out. Its frame is in the provider's coordinates
+/// Puts the button in the screen's root view at its slot, or takes it out. Its frame is in its scope's coordinates
 /// (the window's without one); in the screen, it's where the screen is at rest. If the screen (or its transition
 /// container) is inset away from the column (for example when a root wrapper pads the navigator), it falls back to
 /// the lowest ancestor containing the slot so the button stays visible, tappable, and still beneath presented modals.
@@ -657,13 +688,20 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     // lives inside that detached screen and this anchor is still mounted in it, keep the button attached so it is
     // already in place on Frame 0 when the screen slides back in, without re-playing an appear animation.
     GSAUnregisterOwner(_ownerId, _button);
-    if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost) {
+    if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost ||
+        ![self isDescendantOfView:_screenHost]) {
       [self removeButtonFromHost];
       _screenHost = nil;
       _hostedInScreen = NO;
       _placedButtonFrame = CGRectZero;
     }
     [GSAAnchorView updateSharedHostVisibility];
+    return;
+  }
+
+  CGRect inWindow;
+  if (![self getButtonFrameInWindow:&inWindow]) {
+    // The scope the frame is in can't be placed right now, so neither can the button: it stays where it is.
     return;
   }
 
@@ -676,9 +714,6 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   }
   _button.userInteractionEnabled = _buttonInteractive;
 
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  UIView *space = provider.window == window ? provider : window;
-  const CGRect inWindow = [space convertRect:_buttonFrame toView:nil];
   id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
   UIViewController *vc = GSAViewControllerForView(self);
   const BOOL isSizeTransition = transition != nil && GSAIsSizeTransition(transition);
@@ -688,10 +723,15 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   if (transition != nil && !isSizeTransition && transition.containerView != nil) {
     UIView *container = transition.containerView;
     if (vc != nil && vc.presentingViewController != nil && !CGRectIsEmpty(screen.bounds)) {
-      const CGFloat originX = (CGRectGetWidth(container.bounds) - CGRectGetWidth(screen.bounds)) / 2;
-      const CGFloat originY = CGRectGetHeight(container.bounds) - CGRectGetHeight(screen.bounds);
-      modalRestingInContainer =
-          CGRectMake(originX, originY, CGRectGetWidth(screen.bounds), CGRectGetHeight(screen.bounds));
+      modalRestingInContainer = GSARestingFrameInPresentation(vc, screen, container);
+      if (CGRectIsNull(modalRestingInContainer)) {
+        // Another transition in the modal, or its presentation controller doesn't say: a sheet resting at the bottom,
+        // centred.
+        const CGFloat originX = (CGRectGetWidth(container.bounds) - CGRectGetWidth(screen.bounds)) / 2;
+        const CGFloat originY = CGRectGetHeight(container.bounds) - CGRectGetHeight(screen.bounds);
+        modalRestingInContainer =
+            CGRectMake(originX, originY, CGRectGetWidth(screen.bounds), CGRectGetHeight(screen.bounds));
+      }
       const CGRect restingInWindow = [container convertRect:modalRestingInContainer toView:window];
       const BOOL fits = CGRectContainsRect(CGRectInset(restingInWindow, -1, -1), inWindow) &&
           GSAHostContainsRect(container, window, inWindow);
@@ -800,8 +840,12 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     return NO;
   }
   const CGRect frame = [_button convertRect:_button.bounds toView:nil];
-  return fabs(CGRectGetMidX(frame) - CGRectGetMidX(GSARemovedButtonFrame)) < 1 &&
+  const BOOL matches = fabs(CGRectGetMidX(frame) - CGRectGetMidX(GSARemovedButtonFrame)) < 1 &&
       fabs(CGRectGetMidY(frame) - CGRectGetMidY(GSARemovedButtonFrame)) < 1;
+  if (matches) {
+    GSARemovedButtonWindow = nil;
+  }
+  return matches;
 }
 
 - (void)placeAfterTransition:(id<UIViewControllerTransitionCoordinator>)transition

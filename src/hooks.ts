@@ -42,10 +42,9 @@ export function useGranularSafeAreaStore(): GranularSafeAreaStore {
 /** The regions the OS draws over, in the nearest provider's coordinates. Re-renders whenever they change. */
 export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().regions
-  );
+  const getRegions = () => store.getSnapshot().regions;
+  // The same snapshot when rendering on a server (a static web export): what the store has, as on the first frame.
+  return useSyncExternalStore(store.subscribe, getRegions, getRegions);
 }
 
 function pickDevice(snapshot: GranularSafeAreaSnapshot) {
@@ -114,10 +113,8 @@ export function useSystemBars<T>(
 /** The raw platform metrics of the nearest provider. Re-renders whenever they change. */
 export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
   const store = useGranularSafeAreaStore();
-  return useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().metrics
-  );
+  const getMetrics = () => store.getSnapshot().metrics;
+  return useSyncExternalStore(store.subscribe, getMetrics, getMetrics);
 }
 
 const WHOLE_PROVIDER: GranularPlacement = {};

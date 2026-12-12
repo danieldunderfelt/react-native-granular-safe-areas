@@ -32,7 +32,6 @@ import {
 import { parseMetrics } from './metrics';
 import {
   BackButtonStandIn,
-  getInitialWindowMetricsJSON,
   isNativeModuleAvailable,
   nativeHostsBackButton,
   NativeProviderView,
@@ -40,10 +39,12 @@ import {
 } from './nativeBridge';
 import { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 import { GranularSafeAreaContext } from './context';
+import { getWindowMetrics } from './defaultStore';
 import { measureRect } from './measure';
 import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
 import type { SafeAreaDefaultsOptions } from './resolveProps';
+import { createScopeId } from './scopeId';
 import { SafeAreaDefaults } from './SafeAreaView';
 import type { MetricsChangeEvent } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import { GranularSafeAreaStore } from './store';
@@ -66,7 +67,7 @@ export type SafeAreaScopeProps = ViewProps & {
   /**
    * When `false`, pauses incoming native metric updates (keeping the last active metrics) so hidden screens or
    * background tabs don't recompute layouts from detached or obscured view hierarchies. When `active` becomes `true`
-   * again, refreshes metrics from the native view. Defaults to `true`.
+   * again, takes what the native view reported meanwhile and refreshes. Defaults to `true`.
    */
   active?: boolean;
   /** Draw the regions over the scope, to see what views avoid. Defaults to `false`. */
@@ -75,14 +76,6 @@ export type SafeAreaScopeProps = ViewProps & {
   defaults?: SafeAreaDefaultsOptions;
 };
 
-let initialWindowMetrics: GranularSafeAreaMetrics | null | undefined;
-function getInitialWindowMetrics() {
-  if (initialWindowMetrics === undefined) {
-    initialWindowMetrics = parseMetrics(getInitialWindowMetricsJSON());
-  }
-  return initialWindowMetrics;
-}
-
 /**
  * Optional: measures where the OS draws over this view and shares it with the granular safe-area views and hooks
  * inside it, instead of the window's. It is never needed at the root of the app or in native modals: views and hooks
@@ -90,6 +83,8 @@ function getInitialWindowMetrics() {
  *
  * - `mock` lays out for a recorded device, for previews and tests.
  * - A custom overlay that doesn't fill the window, such as a sheet drawn in JS, gets regions in its own coordinates.
+ *   Only views and hooks inside the scope in React measure relative to it, also where a portal or a modal presented
+ *   from inside it takes them; views outside it, other views in the same window included, keep using the window.
  * - `refine={false}` compares with regular safe areas, `debug` draws the regions, `active={false}` pauses a hidden
  *   screen, and `defaults` sets `SafeAreaDefaults` for the views inside.
  */
@@ -105,19 +100,23 @@ export function SafeAreaScope({
   ...rest
 }: SafeAreaScopeProps) {
   const providerRef = useRef<HostInstance | null>(null);
+  // Kept in step in a layout effect rather than while rendering, so a render React throws away can't leave them wrong.
   const activeRef = useRef(active);
-  activeRef.current = active;
+  const followingRef = useRef(active && !mock);
   const wasActiveRef = useRef(active);
   const [store] = useState(
     () =>
       new GranularSafeAreaStore(
         () => measureRect(providerRef.current),
         () => refreshNativeProvider(providerRef.current),
-        () => providerRef.current
+        () => providerRef.current,
+        createScopeId()
       )
   );
   const [nativeMetrics, setNativeMetrics] =
     useState<GranularSafeAreaMetrics | null>(null);
+  // What the native view reported last, also while paused or mocked: it only reports changes, so this is where it is.
+  const reportedRef = useRef<GranularSafeAreaMetrics | null>(null);
   const [layout, setLayout] = useState<Rect | null>(null);
   const safeAreaInsets = useContext(SafeAreaInsetsContext);
   const safeAreaFrame = useContext(SafeAreaFrameContext);
@@ -125,6 +124,17 @@ export function SafeAreaScope({
   // frame.
   const isNested = useContext(GranularSafeAreaContext) !== null;
   useEffect(() => registerStore(store), [store]);
+
+  // Native metrics are followed while active and not mocked. Following again picks up what the native view reported
+  // meanwhile, which a refresh doesn't send again unless something changed since.
+  useLayoutEffect(() => {
+    activeRef.current = active;
+    const following = active && !mock;
+    if (following && !followingRef.current && reportedRef.current) {
+      setNativeMetrics(reportedRef.current);
+    }
+    followingRef.current = following;
+  }, [active, mock]);
 
   const measureSelf = useCallback(() => {
     const rect = measureRect(providerRef.current);
@@ -155,9 +165,11 @@ export function SafeAreaScope({
 
   const handleMetricsChange = useCallback(
     (event: NativeSyntheticEvent<MetricsChangeEvent>) => {
-      if (!activeRef.current) return;
       const next = parseMetrics(event.nativeEvent.payload);
-      if (next) setNativeMetrics(next);
+      if (!next) return;
+      reportedRef.current = next;
+      // Paused (a hidden screen) or mocked: nothing to lay out again for, so nothing re-renders.
+      if (followingRef.current) setNativeMetrics(next);
     },
     []
   );
@@ -167,9 +179,11 @@ export function SafeAreaScope({
     // Reported by the provider's own native view, already in its coordinates.
     if (nativeMetrics) return nativeMetrics;
     if (!layout) return null;
-    // Until the native view reports, use the key window's metrics so the first frame is already right. This assumes
-    // the root view sits at the window's origin, which holds for the main app view.
-    const windowMetrics = isNested ? null : getInitialWindowMetrics();
+    // Until the native view reports, use the window's metrics as they are now (after rotating or folding too), so the
+    // first frame is already right. Reading them doesn't start following the window. This assumes the root view sits
+    // at the window's origin, which holds for the main app view.
+    const windowMetrics =
+      isNested || !isNativeModuleAvailable ? null : getWindowMetrics();
     if (windowMetrics) return metricsForSubrect(windowMetrics, layout);
     // Platforms without granular metrics: plain bands from react-native-safe-area-context.
     const fallbackPlatform: GranularSafeAreaMetrics['platform'] =
@@ -206,15 +220,16 @@ export function SafeAreaScope({
     [metrics]
   );
 
-  // Children's layout effects run before this one, so on mount they measure, then measure again here. Both happen
-  // before the first frame is painted.
+  // Children's layout effects run before this one, so on mount they find no regions yet, and measure again when they
+  // are published here. Both happen before the first frame is painted.
   useLayoutEffect(() => {
     store.setMocked(Boolean(mock));
     store.publish(regions, metrics, bands);
   }, [store, mock, regions, metrics, bands]);
 
+  // Warnings, which only development builds show.
   useEffect(() => {
-    if (mock) return;
+    if (typeof __DEV__ === 'undefined' || !__DEV__ || mock) return;
     if (
       !isNativeModuleAvailable &&
       (Platform.OS === 'ios' || Platform.OS === 'android')
@@ -241,6 +256,9 @@ export function SafeAreaScope({
       <NativeProviderView
         {...rest}
         ref={providerRef}
+        // Views inside are measured in this view because they're given this id, not because they're inside it: a
+        // portal or a modal can take them anywhere.
+        scopeId={store.scopeId}
         style={[styles.fill, style]}
         onLayout={handleLayout}
         onMetricsChange={handleMetricsChange}
@@ -258,10 +276,8 @@ export function SafeAreaScope({
  * offers with `SystemBackButton`, over everything else.
  */
 function BackButtonStandInHost({ store }: { store: GranularSafeAreaStore }) {
-  const button = useSyncExternalStore(
-    store.subscribe,
-    () => store.getSnapshot().backButton
-  );
+  const getButton = () => store.getSnapshot().backButton;
+  const button = useSyncExternalStore(store.subscribe, getButton, getButton);
   if (!button) return null;
   return (
     <BackButtonStandIn

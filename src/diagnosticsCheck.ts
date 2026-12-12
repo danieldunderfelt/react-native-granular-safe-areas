@@ -1,9 +1,11 @@
+import { cutoutOnlyEdges } from './android';
 import {
   getDeviceInfo,
   UNKNOWN_DEVICE,
   type SafeAreaDeviceInfo,
 } from './device';
 import {
+  detectMetricsFallback,
   isVersionAtLeast,
   parseOSVersion,
   type SafeAreaUnavailableReason,
@@ -73,6 +75,11 @@ type CheckOutcome = {
   device: SafeAreaDeviceInfo;
   regions: SafeAreaRegion[];
   checks: DiagnosticCheck[];
+  /**
+   * Why this platform or OS only has whole bands (web, iOS before 27.1), when it does. Not a failure: the check
+   * passes, but nothing was verified to be granular, and views avoid whole bands.
+   */
+  bandsOnly?: string;
 };
 
 export type CheckDiagnosticsOptions = {
@@ -82,8 +89,9 @@ export type CheckDiagnosticsOptions = {
    */
   metrics?: GranularSafeAreaMetrics | null;
   /**
-   * The live regions currently held by the store (for example from `useSafeAreaRegions()`). Used when `metrics` isn't
-   * passed to check that the store matches the native window.
+   * The live regions currently held by the store (for example from `useSafeAreaRegions()`). Without `metrics`, they're
+   * checked against the native window's regions. With `metrics`, they're checked against the regions those metrics
+   * give (granular, or whole bands while falling back), so the store's regions are known to follow its metrics.
    */
   regions?: readonly SafeAreaRegion[];
 };
@@ -104,14 +112,17 @@ function toReport(outcome: CheckOutcome): SafeAreaDiagnosticReport {
   const failedChecks = outcome.checks.filter(
     (check) => check.status === 'fail'
   );
-  const summary = outcome.ok
-    ? `Granular safe areas verified on ${platformName(outcome.platform)}.`
-    : failedChecks.map((check) => check.message).join(' ') ||
-      'Granular safe-area diagnostics failed.';
+  const { bandsOnly, ...rest } = outcome;
+  const summary = !outcome.ok
+    ? failedChecks.map((check) => check.message).join(' ') ||
+      'Granular safe-area diagnostics failed.'
+    : bandsOnly
+      ? `${bandsOnly} Views avoid whole safe-area bands on ${platformName(outcome.platform)}.`
+      : `Granular safe areas verified on ${platformName(outcome.platform)}.`;
   return {
-    ...outcome,
+    ...rest,
     summary,
-    fallbackToBands: !outcome.ok,
+    fallbackToBands: !outcome.ok || bandsOnly !== undefined,
     failedChecks,
     timestamp: new Date().toISOString(),
   };
@@ -268,6 +279,7 @@ function checkIOSDiagnostics(
     checkIOSVerticalBar(primary, metrics, barEdge, regions, checks);
   }
 
+  const bandsOnly = checkMetricsFallback(metrics, checks);
   checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks);
 
   const ok = checks.every((c) => c.status !== 'fail');
@@ -283,6 +295,7 @@ function checkIOSDiagnostics(
     }),
     regions,
     checks,
+    ...(bandsOnly !== undefined && { bandsOnly }),
   };
 }
 
@@ -545,16 +558,12 @@ function checkAndroidDiagnostics(
       message: 'Android inset sources reported.',
     });
 
-    const cutoutOnlyEdges = (
-      ['top', 'right', 'bottom', 'left'] as const
-    ).filter(
-      (edge) =>
-        sources.cutout[edge] > 0 &&
-        sources.bars[edge] === 0 &&
-        sources.caption[edge] === 0
-    );
-    if (cutoutOnlyEdges.length > 0 && metrics.occlusions.length > 0) {
-      const unrefined = cutoutOnlyEdges.filter((edge) =>
+    // The bands buildRegions breaks down, by the same rule, so a band it keeps whole by design (on a curved edge, or
+    // with more than the cutout in it) isn't reported as unrefined. Checked with or without camera rects: a cutout
+    // band that reported none can't be refined, which `detectMetricsFallback` (run below) flags too.
+    const cutoutEdges = cutoutOnlyEdges(metrics);
+    if (cutoutEdges.length > 0) {
+      const unrefined = cutoutEdges.filter((edge) =>
         regions.some((r) => r.kind === 'inset' && r.edge === edge)
       );
       if (unrefined.length > 0) {
@@ -567,7 +576,7 @@ function checkAndroidDiagnostics(
         checks.push({
           id: 'cutout-refinement',
           status: 'pass',
-          message: `Cutout-only band on ${cutoutOnlyEdges.join(', ')} edge refined.`,
+          message: `Cutout-only band on ${cutoutEdges.join(', ')} edge refined.`,
         });
       }
     }
@@ -591,6 +600,7 @@ function checkAndroidDiagnostics(
     }
   }
 
+  const bandsOnly = checkMetricsFallback(metrics, checks);
   checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks);
 
   const ok = checks.every((c) => c.status !== 'fail');
@@ -606,7 +616,53 @@ function checkAndroidDiagnostics(
     }),
     regions,
     checks,
+    ...(bandsOnly !== undefined && { bandsOnly }),
   };
+}
+
+/** The check each issue `detectMetricsFallback` finds belongs to. */
+const FALLBACK_CHECK_IDS: Partial<Record<SafeAreaUnavailableReason, string>> = {
+  'ios-sdk-too-old': 'ios-sdk',
+  'status-cluster-unknown': 'vertical-bar-status',
+  'floating-bar-unrecognized': 'floating-bar-container',
+  'android-sources-missing': 'android-sources',
+  'android-cutout-unrefined': 'cutout-refinement',
+  'android-caption-unrefined': 'caption-controls',
+};
+
+/**
+ * Runs `detectMetricsFallback`, which decides whether the stores fall back to bands (and warns when they do), on the
+ * window's metrics, so the report never verifies what the stores give up on. An issue it finds fails its check, even
+ * one that passed above with looser thresholds. An expected platform limit (iOS before 27.1) is a warning: returns why
+ * there are only bands.
+ */
+function checkMetricsFallback(
+  metrics: GranularSafeAreaMetrics,
+  checks: DiagnosticCheck[]
+): string | undefined {
+  const fallback = detectMetricsFallback(metrics);
+  if (!fallback) return undefined;
+  if (!fallback.isIssue) {
+    checks.push({
+      id: 'granular-support',
+      status: 'warn',
+      message: fallback.message,
+    });
+    return fallback.message;
+  }
+  const id = FALLBACK_CHECK_IDS[fallback.reason] ?? 'metrics-fallback';
+  const failed: DiagnosticCheck = {
+    id,
+    status: 'fail',
+    message: fallback.message,
+  };
+  const index = checks.findIndex((check) => check.id === id);
+  if (index === -1) {
+    checks.push(failed);
+  } else if (checks[index]!.status !== 'fail') {
+    checks[index] = failed;
+  }
+  return undefined;
 }
 
 function checkMetricsSync(
@@ -646,21 +702,36 @@ function checkMetricsSync(
         status: 'fail',
         message: `Store reports ${built.length} region${plural(built.length)}, while the key window has ${windowRegions.length}; the observer may be stale or attached to another window.`,
       });
-    } else {
-      checks.push({
-        id: 'metrics-sync',
-        status: 'pass',
-        message: `Store metrics match the key window (${windowRegions.length} region${plural(windowRegions.length)}).`,
-      });
+      return;
     }
+    // The regions views avoid must follow the metrics: refined, or whole bands (`refine={false}`, or falling back).
+    if (liveRegions) {
+      const systemOnly = systemRegions(liveRegions);
+      if (
+        !sameStructuralRegions(systemOnly, built) &&
+        !sameStructuralRegions(
+          systemOnly,
+          buildRegions(liveMetrics, { granular: false })
+        )
+      ) {
+        checks.push({
+          id: 'metrics-sync',
+          status: 'fail',
+          message: `Store reports ${systemOnly.length} system region${plural(systemOnly.length)}, which its own metrics don't give.`,
+        });
+        return;
+      }
+    }
+    checks.push({
+      id: 'metrics-sync',
+      status: 'pass',
+      message: `Store metrics match the key window (${windowRegions.length} region${plural(windowRegions.length)}).`,
+    });
     return;
   }
 
   if (liveRegions) {
-    // Exclude JS-owned regions (accessories, SystemBackButton), which aren't in raw window metrics.
-    const systemOnly = liveRegions.filter(
-      (r) => r.kind !== 'accessory' && (r.owner === undefined || r.owner >= 0)
-    );
+    const systemOnly = systemRegions(liveRegions);
     if (!sameStructuralRegions(systemOnly, windowRegions)) {
       checks.push({
         id: 'metrics-sync',
@@ -675,6 +746,13 @@ function checkMetricsSync(
       });
     }
   }
+}
+
+/** `regions` without JS-owned ones (accessories, `SystemBackButton`), which aren't in the raw window metrics. */
+function systemRegions(regions: readonly SafeAreaRegion[]): SafeAreaRegion[] {
+  return regions.filter(
+    (r) => r.kind !== 'accessory' && (r.owner === undefined || r.owner >= 0)
+  );
 }
 
 function pickPrimaryIOSWindow(windows: unknown[]): Json | null {

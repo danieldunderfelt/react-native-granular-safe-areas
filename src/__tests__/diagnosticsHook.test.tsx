@@ -32,6 +32,10 @@ jest.mock('../nativeBridge', () => ({
     return mockNativeAvailable;
   },
   getDiagnosticsJSON: () => mockGetDiagnosticsJSON(),
+  // What the default store needs, for a hook outside any scope.
+  getInitialWindowMetricsJSON: () => null,
+  observeWindowMetrics: () => () => {},
+  refreshWindowMetrics: () => {},
 }));
 
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -45,7 +49,9 @@ import { checkDiagnostics } from '../diagnosticsCheck';
 import { resetDevWarnings } from '../fallback';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
+import { registerStore } from '../refresh';
 import { GranularSafeAreaStore } from '../store';
+import type { GranularSafeAreaMetrics } from '../types';
 
 const consoleError = console.error;
 
@@ -112,21 +118,30 @@ function brokenDuoDiagnostics() {
   return diag;
 }
 
-function makeStore(metrics = healthyDuoDiagnostics().windows[0]!.metrics) {
-  const store = new GranularSafeAreaStore(
-    () => ({ x: 0, y: 0, width: 466, height: 678 }),
-    () => {}
-  );
+function publish(
+  store: GranularSafeAreaStore,
+  metrics: GranularSafeAreaMetrics
+) {
   store.publish(
     buildRegions(metrics),
     metrics,
     buildRegions(metrics, { granular: false })
   );
+}
+
+function makeStore(
+  metrics: GranularSafeAreaMetrics = healthyDuoDiagnostics().windows[0]!.metrics
+) {
+  const store = new GranularSafeAreaStore(
+    () => ({ x: 0, y: 0, width: 466, height: 678 }),
+    () => {}
+  );
+  publish(store, metrics);
   return store;
 }
 
 function renderHook(
-  store: GranularSafeAreaStore,
+  store: GranularSafeAreaStore | null,
   options?: UseSafeAreaDiagnosticsOptions
 ) {
   let latest!: UseSafeAreaDiagnosticsResult;
@@ -134,13 +149,17 @@ function renderHook(
     latest = useSafeAreaDiagnostics(opts);
     return null;
   }
+  const element = (opts?: UseSafeAreaDiagnosticsOptions) =>
+    store ? (
+      <GranularSafeAreaContext.Provider value={store}>
+        <Harness opts={opts} />
+      </GranularSafeAreaContext.Provider>
+    ) : (
+      <Harness opts={opts} />
+    );
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(
-      <GranularSafeAreaContext.Provider value={store}>
-        <Harness opts={options} />
-      </GranularSafeAreaContext.Provider>
-    );
+    renderer = create(element(options));
   });
   mounted.push(renderer);
   return {
@@ -149,11 +168,7 @@ function renderHook(
     },
     update(nextOptions?: UseSafeAreaDiagnosticsOptions) {
       act(() => {
-        renderer.update(
-          <GranularSafeAreaContext.Provider value={store}>
-            <Harness opts={nextOptions} />
-          </GranularSafeAreaContext.Provider>
-        );
+        renderer.update(element(nextOptions));
       });
     },
     unmount() {
@@ -162,6 +177,34 @@ function renderHook(
       });
     },
   };
+}
+
+/** Runs the timers due in the next `ms`, and lets every promise they start settle, all in `act`. */
+async function advance(ms: number) {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** The app goes to the background and comes back, and the check it schedules runs after `ms`. */
+async function foreground(ms: number) {
+  await act(async () => {
+    mockAppState = 'background';
+    mockAppStateListeners.forEach((l) => l('background'));
+    mockAppState = 'active';
+    mockAppStateListeners.forEach((l) => l('active'));
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** Serves `diagnostics()` from the native side, counting the calls. */
+function serve(diagnostics: () => unknown) {
+  const calls = jest.fn();
+  mockGetDiagnosticsJSON = () => {
+    calls();
+    return Promise.resolve(JSON.stringify(diagnostics()));
+  };
+  return calls;
 }
 
 beforeEach(() => {
@@ -196,10 +239,7 @@ describe('useSafeAreaDiagnostics', () => {
     const onCheck = jest.fn();
 
     const hook = renderHook(store, { onIssue, onCheck, delayMs: 200 });
-    await act(async () => {
-      jest.advanceTimersByTime(200);
-      await Promise.resolve();
-    });
+    await advance(200);
 
     expect(hook.current.report?.ok).toBe(true);
     expect(hook.current.report?.reason).toBeNull();
@@ -237,10 +277,7 @@ describe('useSafeAreaDiagnostics', () => {
     ]);
 
     const hook = renderHook(store, { onIssue, delayMs: 100 });
-    await act(async () => {
-      jest.advanceTimersByTime(100);
-      await Promise.resolve();
-    });
+    await advance(100);
 
     // Store switched to whole-band avoidance so content clears the entire right column.
     expect(hook.current.fallbackActive).toBe(true);
@@ -286,33 +323,17 @@ describe('useSafeAreaDiagnostics', () => {
     const onIssue = jest.fn();
 
     const hook = renderHook(store, { onIssue, delayMs: 50 });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
     expect(onIssue).toHaveBeenCalledTimes(1);
     expect(hook.current.fallbackActive).toBe(true);
 
     // Foreground again with the same failure -> deduplicated.
-    await act(async () => {
-      mockAppState = 'background';
-      mockAppStateListeners.forEach((l) => l('background'));
-      mockAppState = 'active';
-      mockAppStateListeners.forEach((l) => l('active'));
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await foreground(50);
     expect(onIssue).toHaveBeenCalledTimes(1);
 
     // Device recovers -> store publishes updated metrics and diagnostics pass -> granular restored.
     current = healthy;
-    act(() => {
-      store.publish(
-        buildRegions(healthy.windows[0]!.metrics),
-        healthy.windows[0]!.metrics,
-        buildRegions(healthy.windows[0]!.metrics, { granular: false })
-      );
-    });
+    act(() => publish(store, healthy.windows[0]!.metrics));
     await act(async () => {
       await hook.current.checkNow();
     });
@@ -339,10 +360,7 @@ describe('useSafeAreaDiagnostics', () => {
       includeDiagnostics: true,
       delayMs: 50,
     });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
     await act(async () => {
       await hook.current.checkNow();
     });
@@ -359,10 +377,7 @@ describe('useSafeAreaDiagnostics', () => {
     const onIssue = jest.fn();
 
     const hook = renderHook(store, { onIssue, delayMs: 50 });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
 
     expect(hook.current.report?.ok).toBe(false);
     expect(hook.current.report?.reason).toBe('native-unavailable');
@@ -373,6 +388,20 @@ describe('useSafeAreaDiagnostics', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('warns about a missing native module once, in the default store’s words', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockNativeAvailable = false;
+
+    // No scope: the hook reads the default store, created here, which warns as it's created.
+    const hook = renderHook(null, { delayMs: 50 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    await advance(50);
+
+    expect(hook.current.report?.reason).toBe('native-unavailable');
+    expect(hook.current.report?.summary).toContain('on iOS');
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('does not fire onIssue on web or for mocked providers', async () => {
     const onIssue = jest.fn();
     mockPlatformOS = 'web';
@@ -380,10 +409,7 @@ describe('useSafeAreaDiagnostics', () => {
     const store = makeStore();
 
     const webHook = renderHook(store, { onIssue, delayMs: 50 });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
     expect(webHook.current.report?.ok).toBe(true);
     expect(webHook.current.report?.regions).toEqual([
       ...store.getSnapshot().regions,
@@ -396,11 +422,44 @@ describe('useSafeAreaDiagnostics', () => {
     const mockedStore = makeStore();
     mockedStore.setMocked(true);
     const mockedHook = renderHook(mockedStore, { onIssue, delayMs: 50 });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
     expect(mockedHook.current.report?.ok).toBe(true);
+    expect(onIssue).not.toHaveBeenCalled();
+  });
+
+  it('agrees with its report about bands on the web and before iOS 27.1', async () => {
+    mockPlatformOS = 'web';
+    mockNativeAvailable = false;
+    const webMetrics = {
+      ...fixtures.iPhone18ProPortrait,
+      platform: 'web' as const,
+    };
+    const web = renderHook(makeStore(webMetrics), { delayMs: 50 });
+    await advance(50);
+    expect(web.current.report?.fallbackToBands).toBe(true);
+    expect(web.current.fallbackActive).toBe(true);
+
+    mockPlatformOS = 'ios';
+    mockNativeAvailable = true;
+    const ios18 = {
+      ...fixtures.iPhone18ProPortrait,
+      systemVersion: '18.5',
+      reservedRegionsSupported: false,
+    };
+    serve(() => ({
+      device: { machine: 'iPhone17,1', systemVersion: '18.5' },
+      sdk: { hasIOS27_1SDK: 0 },
+      windows: [{ class: 'UIWindow', isKey: true, metrics: ios18 }],
+    }));
+    const onIssue = jest.fn();
+    const old = renderHook(makeStore(ios18), { onIssue, delayMs: 50 });
+    await advance(50);
+    expect(old.current.report).toMatchObject({
+      ok: true,
+      fallbackToBands: true,
+    });
+    expect(old.current.fallbackActive).toBe(true);
+    // An expected limit: nothing forced on the store, and nothing to report.
     expect(onIssue).not.toHaveBeenCalled();
   });
 
@@ -411,13 +470,324 @@ describe('useSafeAreaDiagnostics', () => {
     const store = makeStore(broken.windows[0]!.metrics);
 
     const hook = renderHook(store, { delayMs: 50 });
-    await act(async () => {
-      jest.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
+    await advance(50);
     expect(store.getSnapshot().fallbackToBands).toBe(true);
 
     hook.unmount();
     expect(store.getSnapshot().fallbackToBands).toBe(false);
+  });
+});
+
+describe('useSafeAreaDiagnostics while falling back', () => {
+  it('checks again on its own when the metrics change, though not structurally', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const healthy = healthyDuoDiagnostics();
+    let current = broken;
+    serve(() => current);
+    const store = makeStore(broken.windows[0]!.metrics);
+
+    const hook = renderHook(store, { delayMs: 50 });
+    await advance(50);
+    expect(hook.current.fallbackActive).toBe(true);
+
+    // The tab bar shows up: only `systemBars` changes, which the structural signature ignores.
+    current = healthy;
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await advance(50);
+
+    expect(hook.current.report?.ok).toBe(true);
+    expect(hook.current.fallbackActive).toBe(false);
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+  });
+
+  it('checks again a few times at growing intervals, then stops', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const calls = serve(() => broken);
+    renderHook(makeStore(broken.windows[0]!.metrics), { delayMs: 50 });
+
+    await advance(50);
+    expect(calls).toHaveBeenCalledTimes(1);
+    // 100, 200, 400, 800 and 1600 ms after each failed check.
+    for (const [delay, total] of [
+      [99, 1],
+      [1, 2],
+      [200, 3],
+      [400, 4],
+      [800, 5],
+      [1600, 6],
+    ] as const) {
+      await advance(delay);
+      expect(calls).toHaveBeenCalledTimes(total);
+    }
+    await advance(60000);
+    expect(calls).toHaveBeenCalledTimes(6);
+  });
+
+  it('recovers through a later check when the native side heals without a metrics change', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const healthy = healthyDuoDiagnostics();
+    let failing = true;
+    mockGetDiagnosticsJSON = () =>
+      failing
+        ? Promise.reject(new Error('No key window yet'))
+        : Promise.resolve(JSON.stringify(healthy));
+    const store = makeStore(healthy.windows[0]!.metrics);
+    const onIssue = jest.fn();
+    const hook = renderHook(store, { onIssue, delayMs: 50 });
+
+    await advance(50);
+    expect(hook.current.report).toMatchObject({
+      ok: false,
+      reason: 'check-failed',
+      fallbackToBands: true,
+      failedChecks: [
+        {
+          id: 'diagnostics',
+          message:
+            'Failed to collect native safe-area diagnostics: No key window yet',
+        },
+      ],
+    });
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    expect(onIssue).toHaveBeenCalledTimes(1);
+
+    failing = false;
+    await advance(100);
+    expect(hook.current.report?.ok).toBe(true);
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+  });
+});
+
+describe('useSafeAreaDiagnostics and metrics-sync', () => {
+  it('looks again before falling back when the store trails the window', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const healthy = healthyDuoDiagnostics();
+    const calls = serve(() => healthy);
+    // The store still has the metrics from before the tab bar showed up.
+    const store = makeStore(fixtures.iPhoneDuoOuterPortrait);
+    const onIssue = jest.fn();
+    const onCheck = jest.fn();
+    const hook = renderHook(store, { onIssue, onCheck, delayMs: 50 });
+
+    await advance(50);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+    expect(onIssue).not.toHaveBeenCalled();
+    expect(onCheck).not.toHaveBeenCalled();
+
+    // The store catches up before the next look.
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await advance(50);
+    expect(hook.current.report?.ok).toBe(true);
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+    expect(onIssue).not.toHaveBeenCalled();
+  });
+
+  it('falls back when the store still trails after a few looks', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const calls = serve(() => healthyDuoDiagnostics());
+    const store = makeStore(fixtures.iPhoneDuoOuterPortrait);
+    const onIssue = jest.fn();
+    const hook = renderHook(store, { onIssue, delayMs: 50 });
+
+    await advance(50);
+    await advance(50);
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+    await advance(50);
+    expect(calls).toHaveBeenCalledTimes(3);
+    expect(hook.current.report?.reason).toBe('metrics-out-of-sync');
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    expect(onIssue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useSafeAreaDiagnostics with other fallbacks around', () => {
+  it('keeps the store falling back while any hook still fails', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    serve(() => broken);
+    const store = makeStore(broken.windows[0]!.metrics);
+
+    const first = renderHook(store, { delayMs: 50 });
+    const second = renderHook(store, { delayMs: 50 });
+    await advance(50);
+    expect(first.current.fallbackActive).toBe(true);
+    expect(second.current.fallbackActive).toBe(true);
+
+    first.unmount();
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    second.unmount();
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+  });
+
+  it('falls back in every SafeAreaScope of the window, also ones that mount while it fails, but not in mocked ones', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const healthy = healthyDuoDiagnostics();
+    let current = broken;
+    serve(() => current);
+    const metrics = broken.windows[0]!.metrics;
+    const store = makeStore(metrics);
+    const scope = makeStore(metrics);
+    const mocked = makeStore(metrics);
+    mocked.setMocked(true);
+    const stops = [registerStore(scope), registerStore(mocked)];
+
+    const hook = renderHook(store, { delayMs: 50 });
+    await advance(50);
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    expect(scope.getSnapshot().fallbackToBands).toBe(true);
+    expect(mocked.getSnapshot().fallbackToBands).toBe(false);
+
+    const sheet = makeStore(metrics);
+    stops.push(registerStore(sheet));
+    expect(sheet.getSnapshot().fallbackToBands).toBe(true);
+
+    // A later check passes: every store it turned fallback on in goes back to granular regions.
+    current = healthy;
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await act(async () => {
+      await hook.current.checkNow();
+    });
+    for (const each of [store, scope, sheet]) {
+      expect(each.getSnapshot().fallbackToBands).toBe(false);
+    }
+    stops.forEach((stop) => stop());
+  });
+
+  it('leaves a fallback it did not turn on alone', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const healthy = healthyDuoDiagnostics();
+    let current = broken;
+    serve(() => current);
+    const store = makeStore(broken.windows[0]!.metrics);
+    store.setFallbackToBands(true);
+
+    const hook = renderHook(store, { delayMs: 50 });
+    await advance(50);
+    expect(hook.current.report?.ok).toBe(false);
+
+    current = healthy;
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await act(async () => {
+      await hook.current.checkNow();
+    });
+    expect(hook.current.report?.ok).toBe(true);
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+    hook.unmount();
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+  });
+});
+
+describe('useSafeAreaDiagnostics callbacks', () => {
+  it('keeps going when onIssue throws during a timed check', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    serve(() => broken);
+    const onIssue = jest.fn(() => {
+      throw new Error('Telemetry is down');
+    });
+    const onCheck = jest.fn();
+    const error = console.error as jest.Mock;
+    error.mockImplementation(() => {});
+    const hook = renderHook(makeStore(broken.windows[0]!.metrics), {
+      onIssue,
+      onCheck,
+      delayMs: 50,
+    });
+
+    await advance(50);
+    expect(onIssue).toHaveBeenCalledTimes(1);
+    expect(onCheck).toHaveBeenCalledTimes(1);
+    expect(hook.current.report?.ok).toBe(false);
+    expect(hook.current.fallbackActive).toBe(true);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('onIssue threw'),
+      expect.objectContaining({ message: 'Telemetry is down' })
+    );
+  });
+
+  it('reports a failure again after a check passed in between', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const healthy = healthyDuoDiagnostics();
+    let current = broken;
+    serve(() => current);
+    const store = makeStore(broken.windows[0]!.metrics);
+    const onIssue = jest.fn();
+    const hook = renderHook(store, { onIssue, delayMs: 50 });
+
+    await advance(50);
+    expect(onIssue).toHaveBeenCalledTimes(1);
+
+    current = healthy;
+    act(() => publish(store, healthy.windows[0]!.metrics));
+    await advance(50);
+    expect(hook.current.report?.ok).toBe(true);
+
+    current = broken;
+    act(() => publish(store, broken.windows[0]!.metrics));
+    await foreground(50);
+    expect(hook.current.report?.ok).toBe(false);
+    expect(onIssue).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('useSafeAreaDiagnostics options', () => {
+  it('checks nothing while disabled, and lets go of its fallback when disabled', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = brokenDuoDiagnostics();
+    const calls = serve(() => broken);
+    const store = makeStore(broken.windows[0]!.metrics);
+
+    const hook = renderHook(store, { enabled: false, delayMs: 50 });
+    await advance(5000);
+    expect(calls).not.toHaveBeenCalled();
+    expect(hook.current.report).toBeNull();
+    expect(mockAppStateListeners.size).toBe(0);
+
+    hook.update({ enabled: true, delayMs: 50 });
+    await advance(50);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().fallbackToBands).toBe(true);
+
+    hook.update({ enabled: false, delayMs: 50 });
+    expect(store.getSnapshot().fallbackToBands).toBe(false);
+    await advance(60000);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores foregrounding with checkOnForeground: false', async () => {
+    const healthy = healthyDuoDiagnostics();
+    const calls = serve(() => healthy);
+    renderHook(makeStore(healthy.windows[0]!.metrics), {
+      checkOnForeground: false,
+      delayMs: 50,
+    });
+    await advance(50);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(mockAppStateListeners.size).toBe(0);
+
+    await foreground(50);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks on foregrounding, and stops listening once unmounted', async () => {
+    const healthy = healthyDuoDiagnostics();
+    const calls = serve(() => healthy);
+    const hook = renderHook(makeStore(healthy.windows[0]!.metrics), {
+      delayMs: 50,
+    });
+    await advance(50);
+    expect(mockAppStateListeners.size).toBe(1);
+
+    await foreground(50);
+    expect(calls).toHaveBeenCalledTimes(2);
+
+    hook.unmount();
+    expect(mockAppStateListeners.size).toBe(0);
   });
 });

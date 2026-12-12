@@ -46,7 +46,7 @@ jest.mock('../nativeBridge', () => {
   };
 });
 
-import type { ReactElement } from 'react';
+import { StrictMode, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
@@ -238,94 +238,140 @@ describe('SystemBackButton (native iOS host)', () => {
     expect(anchor.props.button).toMatchObject({ shown: true });
   });
 
-  it('holds the system button when enabled flips off on blur until native confirms the view is settled and unobstructed', () => {
-    const store = storeWith(duo);
-    const onPress = jest.fn();
-    const renderButton = (enabled: boolean) => (
-      <GranularSafeAreaContext.Provider value={store}>
-        <SystemBackButton onPress={onPress} enabled={enabled}>
-          <View testID="fallback" />
-        </SystemBackButton>
-      </GranularSafeAreaContext.Provider>
+  it.each([
+    ['', false],
+    [' under StrictMode', true],
+  ])(
+    'holds the system button when enabled flips off on blur until native confirms the view is settled and unobstructed%s',
+    (_name, strict) => {
+      const store = storeWith(duo);
+      const onPress = jest.fn();
+      const renderButton = (enabled: boolean) => {
+        const button = (
+          <GranularSafeAreaContext.Provider value={store}>
+            <SystemBackButton onPress={onPress} enabled={enabled}>
+              <View testID="fallback" />
+            </SystemBackButton>
+          </GranularSafeAreaContext.Provider>
+        );
+        return strict ? <StrictMode>{button}</StrictMode> : button;
+      };
+
+      // Starting with enabled=false never shows the system button.
+      const initiallyDisabled = render(renderButton(false));
+      expect(hostNodes(initiallyDisabled, 'fallback')).toHaveLength(1);
+      expect(
+        initiallyDisabled.root.findByType('NativeAnchor' as never).props.button
+      ).toMatchObject({ shown: false, interactive: false });
+
+      // Starting enabled=true shows the system button.
+      const tree = render(renderButton(true));
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      const anchor = tree.root.findByType('NativeAnchor' as never);
+      expect(anchor.props.button).toMatchObject({
+        shown: true,
+        interactive: true,
+      });
+
+      // Route blurs (`enabled={isFocused}` flips to false): button stays in place (no jump!) and becomes non-interactive.
+      act(() => tree.update(renderButton(false)));
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      expect(anchor.props.button).toMatchObject({
+        shown: true,
+        interactive: false,
+      });
+      // Presses are ignored while disabled.
+      act(() => anchor.props.onButtonPress());
+      expect(onPress).not.toHaveBeenCalled();
+
+      // Route leaves the window (under pushed screen / fullScreenModal): still held so swipe-back has zero jump!
+      act(() =>
+        anchor.props.onWindowChange({
+          nativeEvent: {
+            inWindow: false,
+            slotOccupied: false,
+            canReleaseDisabled: false,
+          },
+        })
+      );
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      expect(store.getSnapshot().backButton).toBeNull();
+
+      // Route regains focus (`enabled` flips back to true): stays shown with zero flicker.
+      act(() => tree.update(renderButton(true)));
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      expect(anchor.props.button).toMatchObject({
+        shown: true,
+        interactive: true,
+      });
+
+      // Stationary screen toggles enabled off and native confirms `canReleaseDisabled: true`: releases cleanly.
+      act(() => tree.update(renderButton(false)));
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      act(() =>
+        anchor.props.onWindowChange({
+          nativeEvent: {
+            inWindow: true,
+            slotOccupied: false,
+            canReleaseDisabled: true,
+          },
+        })
+      );
+      expect(hostNodes(tree, 'fallback')).toHaveLength(1);
+      expect(anchor.props.button).toMatchObject({
+        shown: false,
+        interactive: false,
+      });
+
+      // Real device posture change (unfolding the Duo) releases immediately even while held.
+      act(() => tree.update(renderButton(true)));
+      act(() => tree.update(renderButton(false)));
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      act(() =>
+        store.publish(
+          buildRegions(fixtures.iPhoneDuoInnerPortrait),
+          fixtures.iPhoneDuoInnerPortrait,
+          buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
+        )
+      );
+      expect(hostNodes(tree, 'fallback')).toHaveLength(1);
+    }
+  );
+
+  it("keeps another button's registration when a mounted button moves to its store", () => {
+    // A scope inserted above a mounted button, or taken away, gives it another store while it stays mounted.
+    const outer = storeWith(duo);
+    const scope = storeWith(duo);
+    const onMoved = jest.fn();
+    const onStaying = jest.fn();
+    const screens = (movedStore: GranularSafeAreaStore | null) => (
+      <>
+        {movedStore ? (
+          <GranularSafeAreaContext.Provider key="moved" value={movedStore}>
+            <SystemBackButton onPress={onMoved} />
+          </GranularSafeAreaContext.Provider>
+        ) : null}
+        <GranularSafeAreaContext.Provider key="staying" value={scope}>
+          <SystemBackButton onPress={onStaying} icon="close" />
+        </GranularSafeAreaContext.Provider>
+      </>
     );
+    const pressStaying = () => {
+      const anchor = tree.root
+        .findAllByType('NativeAnchor' as never)
+        .find((node) => node.props.button?.systemImage === 'xmark')!;
+      act(() => anchor.props.onButtonPress());
+    };
 
-    // Starting with enabled=false never shows the system button.
-    const initiallyDisabled = render(renderButton(false));
-    expect(hostNodes(initiallyDisabled, 'fallback')).toHaveLength(1);
-    expect(
-      initiallyDisabled.root.findByType('NativeAnchor' as never).props.button
-    ).toMatchObject({ shown: false, interactive: false });
+    const tree = render(screens(outer));
+    act(() => tree.update(screens(scope)));
+    pressStaying();
+    expect(onStaying).toHaveBeenCalledTimes(1);
+    expect(onMoved).not.toHaveBeenCalled();
 
-    // Starting enabled=true shows the system button.
-    const tree = render(renderButton(true));
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    const anchor = tree.root.findByType('NativeAnchor' as never);
-    expect(anchor.props.button).toMatchObject({
-      shown: true,
-      interactive: true,
-    });
-
-    // Route blurs (`enabled={isFocused}` flips to false): button stays in place (no jump!) and becomes non-interactive.
-    act(() => tree.update(renderButton(false)));
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    expect(anchor.props.button).toMatchObject({
-      shown: true,
-      interactive: false,
-    });
-    // Presses are ignored while disabled.
-    act(() => anchor.props.onButtonPress());
-    expect(onPress).not.toHaveBeenCalled();
-
-    // Route leaves the window (under pushed screen / fullScreenModal): still held so swipe-back has zero jump!
-    act(() =>
-      anchor.props.onWindowChange({
-        nativeEvent: {
-          inWindow: false,
-          slotOccupied: false,
-          canReleaseDisabled: false,
-        },
-      })
-    );
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    expect(store.getSnapshot().backButton).toBeNull();
-
-    // Route regains focus (`enabled` flips back to true): stays shown with zero flicker.
-    act(() => tree.update(renderButton(true)));
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    expect(anchor.props.button).toMatchObject({
-      shown: true,
-      interactive: true,
-    });
-
-    // Stationary screen toggles enabled off and native confirms `canReleaseDisabled: true`: releases cleanly.
-    act(() => tree.update(renderButton(false)));
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    act(() =>
-      anchor.props.onWindowChange({
-        nativeEvent: {
-          inWindow: true,
-          slotOccupied: false,
-          canReleaseDisabled: true,
-        },
-      })
-    );
-    expect(hostNodes(tree, 'fallback')).toHaveLength(1);
-    expect(anchor.props.button).toMatchObject({
-      shown: false,
-      interactive: false,
-    });
-
-    // Real device posture change (unfolding the Duo) releases immediately even while held.
-    act(() => tree.update(renderButton(true)));
-    act(() => tree.update(renderButton(false)));
-    expect(hostNodes(tree, 'fallback')).toHaveLength(0);
-    act(() =>
-      store.publish(
-        buildRegions(fixtures.iPhoneDuoInnerPortrait),
-        fixtures.iPhoneDuoInnerPortrait,
-        buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
-      )
-    );
-    expect(hostNodes(tree, 'fallback')).toHaveLength(1);
+    // Unmounting the button that moved leaves the other one registered.
+    act(() => tree.update(screens(null)));
+    pressStaying();
+    expect(onStaying).toHaveBeenCalledTimes(2);
   });
 });

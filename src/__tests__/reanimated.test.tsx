@@ -222,6 +222,28 @@ describe('AnimatedSafeAreaView (JS-measured path)', () => {
     });
   });
 
+  it('leaves nothing for the content to apply in padding mode, where it applies the insets itself', () => {
+    const seen = jest.fn();
+    function Content() {
+      seen(useParentSafeArea({ paddingRight: 8 }));
+      return null;
+    }
+    renderWithRect(
+      <SafeAreaScope mock={duo}>
+        <AnimatedSafeAreaView testID="badge" edges={['right']}>
+          <Content />
+        </AnimatedSafeAreaView>
+        <AnimatedSafeAreaView testID="none" mode="none" edges={['right']}>
+          <Content />
+        </AnimatedSafeAreaView>
+      </SafeAreaScope>,
+      SCREEN
+    );
+    const insets = { top: 0, right: 84, bottom: 0, left: 0 };
+    expect(seen).toHaveBeenCalledWith({ insets, style: null });
+    expect(seen).toHaveBeenCalledWith({ insets, style: { paddingRight: 92 } });
+  });
+
   it('skips the sideways corner exit in padding mode when own top padding clears the top band', () => {
     const inner = fixtures.iPhoneDuoInnerPortrait;
     const onInsetsChange = jest.fn();

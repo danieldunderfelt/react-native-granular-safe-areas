@@ -21,7 +21,7 @@ export type { Edge, EdgeInsets, EdgeMode, EdgeRecord, Edges, Rect };
  *   player, a tab bar drawn in JS.
  * - `fold`: an active fold or hinge of a foldable display.
  * - `inset`: a whole safe-area inset band the platform didn't break down further, avoided as a whole, like a regular
- *   safe area.
+ *   safe area. Its `kinds` say what's known to be in it.
  */
 export type SafeAreaRegionKind =
   'inset' | 'status' | 'cutout' | 'controls' | 'accessory' | 'fold';
@@ -41,6 +41,21 @@ export type SafeAreaRegion = {
    */
   side?: Edge;
   frame: Rect;
+  /**
+   * For a fold: which way it runs, `'vertical'` for a book hinge and `'horizontal'` for a tabletop one, taken from the
+   * whole fold rather than `frame`, the part of it inside the provider (a provider only a few points tall sees a piece
+   * of a vertical hinge that is wider than it is tall). An element moves across it: sideways off a vertical fold, up or
+   * down off a horizontal one. Without it, the longer side of `frame` says.
+   */
+  orientation?: 'vertical' | 'horizontal';
+  /**
+   * For an `inset` band: the kinds of what's known to be in it, such as `['inset', 'status', 'cutout']` for the top band
+   * of an iPhone with the status bar and the Dynamic Island in it. `'inset'` is among them when the band is the
+   * platform's own safe-area inset; a band the library adds for UIKit's bars in a column without one (the iPhone Duo's
+   * inner display in left Split View) is only `['controls']`. `avoid` avoids the whole band when it includes any of
+   * them. Absent, the band is only `'inset'`.
+   */
+  kinds?: readonly SafeAreaRegionKind[];
   /**
    * The view that draws it, for app UI: bars, accessories, the vertical bar back button. Such a region only covers
    * what's drawn beneath it, so a sheet or modal on top of it ignores it. System UI (the status bar, cameras, the
@@ -106,7 +121,8 @@ export type GranularSafeAreaMetrics = {
   tabBarEdge?: Edge;
   /**
    * iOS: the frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the provider's
-   * coordinates, when one is present. Absent or `null` when no UIKit tab bar is visible or on other platforms.
+   * coordinates, or `null` when no UIKit tab bar is visible. The native side always reports it (`null` on Android);
+   * metrics without it have no tab bar.
    */
   tabBarFrame?: Rect | null;
   /** Device idiom (`'phone'` or `'pad'`). Reported on iOS and Android (`smallestScreenWidthDp >= 600`). */
@@ -154,6 +170,12 @@ export type AndroidInsetSources = {
   captionTransparent: boolean;
   /** The display's rounded corners inside the provider: a square the size of each corner's radius. */
   corners: Rect[];
+  /**
+   * The curved edges of a waterfall display (`DisplayCutout.getWaterfallInsets()`), part of the display cutout. A band
+   * on an edge with any is kept whole: the display curves away along all of it, not only at a camera. Absent counts as
+   * none.
+   */
+  waterfall?: EdgeInsets;
 };
 
 /**
@@ -181,9 +203,17 @@ export type SafeAreaGranularMode = boolean | 'dynamic';
 
 /** Options shared by `SafeAreaView` and `useSafeAreaInsetsFor`. */
 export type GranularInsetsOptions = {
-  /** Region kinds to avoid. Defaults to everything except `fold`. Pass `[]` to avoid nothing. */
+  /**
+   * Region kinds to avoid. Defaults to everything except `fold`. Pass `[]` to avoid nothing. A whole band is avoided
+   * when this includes any of the kinds known to be in it (its `kinds`): with `['status', 'cutout']`, the top band of an
+   * iPhone, which holds the status bar and the Dynamic Island, is avoided as a whole, and its bottom band, which only
+   * holds the home indicator, isn't. Where the platform breaks a band down, each region inside it goes by its own kind.
+   */
   avoid?: readonly SafeAreaRegionKind[];
-  /** Extra clearance between the element and a region, in points. Defaults to 0. */
+  /**
+   * Extra clearance between the element and a region, in points. Defaults to 0. Negative, `NaN` and infinite values
+   * count as 0.
+   */
   spacing?: number;
   /**
    * Keep avoiding regions on a scroll view's scrolling edges (`left`/`right` in a horizontal scroll view,
@@ -191,6 +221,12 @@ export type GranularInsetsOptions = {
    * cards in a horizontal carousel that should avoid a side column. For `granular="dynamic"` views whose active `edges` all lie
    * on the scrolling axis (e.g. `edges={['right']}` in a horizontal carousel), scrolling edges are avoided
    * automatically. Defaults to `false`.
+   *
+   * A view that isn't `granular="dynamic"` doesn't move with the scroll view's content as far as its insets go, so it
+   * is measured over the whole part of the scroll view it can be seen in, and clears the regions on both scrolling
+   * edges wherever it scrolls to: each card in a carousel clears the side column, and each row in a vertical list on
+   * an iPhone gets both the top and the bottom inset. Restrict `edges` to the ones that matter, or use
+   * `granular="dynamic"` for content that should only move in while it passes a region.
    */
   avoidScrollingEdges?: boolean;
 };

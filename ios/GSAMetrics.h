@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSArray<UIView *> *tabBarViews;
 @property (nonatomic, readonly) BOOL containersVisible;
 @property (nonatomic, readonly) BOOL barItemsKnown;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
 /// Scans the window `view` is in, every presentation: the main app and any sheets or modals on top of it. Which of
 /// them cover a given view is up to that view, from the order they're drawn in.
 + (instancetype)scanForView:(UIView *)view;
@@ -40,6 +42,9 @@ FOUNDATION_EXTERN void GSARecordHingeState(UIWindow *window, BOOL hasHinge, NSSt
 FOUNDATION_EXTERN BOOL GSANavigationControllerOccupiesSlot(
     UINavigationController *navController,
     CGRect slotInWindow);
+
+/// The window `view` is in, or `view` itself when it's a window.
+FOUNDATION_EXTERN UIWindow *_Nullable GSAWindowOf(UIView *view);
 
 /// Everything the native side can see, for every window of the app. For bug reports and for working out new devices.
 FOUNDATION_EXTERN NSDictionary *GSADiagnostics(void);

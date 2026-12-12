@@ -1,3 +1,5 @@
+import { StrictMode, type ReactElement, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
@@ -71,9 +73,11 @@ function Screen({
   return null;
 }
 
-function setup(metrics: GranularSafeAreaMetrics) {
+function setup(
+  metrics: GranularSafeAreaMetrics,
+  navigation: { setOptions: jest.Mock } = { setOptions: jest.fn() }
+) {
   const store = storeFor(metrics);
-  const navigation = { setOptions: jest.fn() };
   const shown = jest.fn();
   let renderer!: ReturnType<typeof create>;
   const render = (
@@ -99,6 +103,39 @@ function setup(metrics: GranularSafeAreaMetrics) {
 
 const lastOptions = (navigation: { setOptions: jest.Mock }) =>
   navigation.setOptions.mock.calls.at(-1)![0] as Record<string, unknown>;
+
+/**
+ * A screen in a navigator, with its options worked out as React Navigation 7 does (core's useDescriptors and
+ * useNavigationCache): the navigator's `screenOptions`, then the screen's `options`, then everything given to
+ * `setOptions`, merged key by key and kept. Each is laid over the last with Object.assign, so `undefined` overrides too.
+ */
+function navigatorScreen(
+  screenOptions: Record<string, unknown>,
+  screen: Record<string, unknown>
+) {
+  let overrides: Record<string, unknown> = {};
+  const navigation = {
+    setOptions: jest.fn((options: Record<string, unknown>) => {
+      overrides = { ...overrides, ...options };
+    }),
+  };
+  const options = (): Record<string, unknown> =>
+    Object.assign({}, screenOptions, screen, overrides);
+  return { navigation, options };
+}
+
+function publish(
+  store: GranularSafeAreaStore,
+  metrics: GranularSafeAreaMetrics
+) {
+  act(() =>
+    store.publish(
+      buildRegions(metrics),
+      metrics,
+      buildRegions(metrics, { granular: false })
+    )
+  );
+}
 
 describe('useSystemHeaderItems', () => {
   it('gives the screen a transparent, empty native header with the items on the iPhone Duo', () => {
@@ -130,15 +167,9 @@ describe('useSystemHeaderItems', () => {
       headerRightItems: [{ type: 'button', label: 'Share', onPress() {} }],
     });
     expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
-    expect(lastOptions(navigation)).toHaveProperty(
-      'headerTransparent',
-      undefined
-    );
-    expect(lastOptions(navigation)).toHaveProperty(
-      'unstable_headerRightItems',
-      undefined
-    );
+    // Only the fallback: no other key, not even an undefined one, which would override the screen's own options.
+    expect(Object.keys(lastOptions(navigation))).toEqual(['headerShown']);
+    expect(lastOptions(navigation)).toEqual({ headerShown: false });
   });
 
   it('applies a fallback of your own, and turns off with enabled', () => {
@@ -147,10 +178,13 @@ describe('useSystemHeaderItems', () => {
     );
     render({ enabled: false, fallback: { headerShown: true, title: 'Trip' } });
     expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({
+    expect(Object.keys(lastOptions(navigation))).toEqual([
+      'headerShown',
+      'title',
+    ]);
+    expect(lastOptions(navigation)).toEqual({
       headerShown: true,
       title: 'Trip',
-      headerTransparent: undefined,
     });
   });
 
@@ -212,84 +246,240 @@ describe('useSystemHeaderItems', () => {
     });
     expect(navigation.setOptions).toHaveBeenCalledTimes(2);
   });
-  it('holds the system header while blurred if enabled flips off on blur, and releases on focus or posture change', () => {
-    const store = storeFor(fixtures.iPhoneDuoOuterPortrait);
-    let focused = true;
-    const focusListeners = new Set<() => void>();
-    const navigation = {
-      setOptions: jest.fn(),
-      isFocused: () => focused,
-      addListener: (event: string, listener: () => void) => {
-        if (event === 'focus') focusListeners.add(listener);
-        return () => focusListeners.delete(listener);
-      },
-    };
-    const shown = jest.fn();
-    let renderer!: ReturnType<typeof create>;
-    const render = (
-      options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>
-    ) =>
-      act(() => {
-        const element = (
-          <GranularSafeAreaContext.Provider value={store}>
-            <Screen
-              navigation={navigation}
-              options={options}
-              onResult={shown}
-            />
-          </GranularSafeAreaContext.Provider>
-        );
-        if (renderer) renderer.update(element);
-        else renderer = create(element);
+  it('sets the header again when a custom element gets new props', () => {
+    function Badge(_props: { count: number }) {
+      return null;
+    }
+    const custom = (count: number) =>
+      ({
+        type: 'custom',
+        element: <Badge count={count} />,
+      }) as unknown as Item;
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    render({ headerRightItems: [custom(3)] });
+    // A new inline element with the same props.
+    render({ headerRightItems: [custom(3)] });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+
+    render({ headerRightItems: [custom(4)] });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(2);
+    const [item] = (
+      lastOptions(navigation).unstable_headerRightItems as () => {
+        element: ReactElement<{ count: number }>;
+      }[]
+    )();
+    expect(item!.element.props.count).toBe(4);
+  });
+
+  it.each([
+    ['', false],
+    [' under StrictMode', true],
+  ])(
+    'holds the system header while blurred if enabled flips off on blur, and releases on focus or posture change%s',
+    (_name, strict) => {
+      const store = storeFor(fixtures.iPhoneDuoOuterPortrait);
+      let focused = true;
+      const focusListeners = new Set<() => void>();
+      const navigation = {
+        setOptions: jest.fn(),
+        isFocused: () => focused,
+        addListener: (event: string, listener: () => void) => {
+          if (event === 'focus') focusListeners.add(listener);
+          return () => focusListeners.delete(listener);
+        },
+      };
+      const shown = jest.fn();
+      let renderer!: ReturnType<typeof create>;
+      const render = (
+        options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>
+      ) =>
+        act(() => {
+          const screen: ReactElement = (
+            <GranularSafeAreaContext.Provider value={store}>
+              <Screen
+                navigation={navigation}
+                options={options}
+                onResult={shown}
+              />
+            </GranularSafeAreaContext.Provider>
+          );
+          const element = strict ? <StrictMode>{screen}</StrictMode> : screen;
+          if (renderer) renderer.update(element);
+          else renderer = create(element);
+        });
+
+      const items: Item[] = [{ type: 'button', label: 'Share', onPress() {} }];
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      // StrictMode runs the layout effects twice on mount, so it sets the header more than once then.
+      const mountCalls = navigation.setOptions.mock.calls.length;
+      expect(lastOptions(navigation)).toMatchObject({
+        headerTransparent: true,
       });
 
-    const items: Item[] = [{ type: 'button', label: 'Share', onPress() {} }];
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Route blurs (e.g. pushing another route or opening a modal) and `enabled={isFocused}` flips to false.
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      expect(navigation.setOptions).toHaveBeenCalledTimes(mountCalls);
 
-    // Route blurs (e.g. pushing another route or opening a modal) and `enabled={isFocused}` flips to false.
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Route regains focus with `enabled={true}`: never flickered or re-set options.
+      focused = true;
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      expect(navigation.setOptions).toHaveBeenCalledTimes(mountCalls);
 
-    // Route regains focus with `enabled={true}`: never flickered or re-set options.
-    focused = true;
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+      // Blur again, then regain focus while `enabled` stays false -> releases once focused.
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      focused = true;
+      act(() => {
+        for (const listener of focusListeners) listener();
+      });
+      expect(shown).toHaveBeenLastCalledWith(false);
+      expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
 
-    // Blur again, then regain focus while `enabled` stays false -> releases once focused.
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    focused = true;
-    act(() => {
-      for (const listener of focusListeners) listener();
-    });
-    expect(shown).toHaveBeenLastCalledWith(false);
-    expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
+      // Re-enable while focused, then explicitly disable while STILL focused -> releases immediately.
+      render({ enabled: true, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(false);
 
-    // Re-enable while focused, then explicitly disable while STILL focused -> releases immediately.
-    render({ enabled: true, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(false);
+      // Re-enable, blur, and unfold the Duo -> real device posture change still turns `shown` off immediately.
+      render({ enabled: true, headerRightItems: items });
+      focused = false;
+      render({ enabled: false, headerRightItems: items });
+      expect(shown).toHaveBeenLastCalledWith(true);
+      act(() =>
+        store.publish(
+          buildRegions(fixtures.iPhoneDuoInnerPortrait),
+          fixtures.iPhoneDuoInnerPortrait,
+          buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
+        )
+      );
+      expect(shown).toHaveBeenLastCalledWith(false);
+    }
+  );
+});
 
-    // Re-enable, blur, and unfold the Duo -> real device posture change still turns `shown` off immediately.
-    render({ enabled: true, headerRightItems: items });
-    focused = false;
-    render({ enabled: false, headerRightItems: items });
-    expect(shown).toHaveBeenLastCalledWith(true);
-    act(() =>
-      store.publish(
-        buildRegions(fixtures.iPhoneDuoInnerPortrait),
-        fixtures.iPhoneDuoInnerPortrait,
-        buildRegions(fixtures.iPhoneDuoInnerPortrait, { granular: false })
-      )
+describe("useSystemHeaderItems and the screen's own options", () => {
+  const share: Item = { type: 'button', label: 'Share', onPress() {} };
+
+  it("leaves the screen's own options alone where it never had the system header", () => {
+    const screen = navigatorScreen(
+      { headerShown: false },
+      {
+        title: 'Trip',
+        headerStyle: { backgroundColor: 'red' },
+        headerBackVisible: false,
+      }
     );
-    expect(shown).toHaveBeenLastCalledWith(false);
+    const { render } = setup(fixtures.iPhone18ProPortrait, screen.navigation);
+    render({ headerRightItems: [share] });
+    expect(screen.options()).toEqual({
+      headerShown: false,
+      title: 'Trip',
+      headerStyle: { backgroundColor: 'red' },
+      headerBackVisible: false,
+    });
+  });
+
+  it("keeps the navigator's headerShown under a fallback of your own without one", () => {
+    const screen = navigatorScreen({ headerShown: false }, {});
+    const { render } = setup(fixtures.iPhone18ProPortrait, screen.navigation);
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    expect(screen.options()).toEqual({ headerShown: false, title: 'Trip' });
+  });
+
+  it('resets only what the system header set, going from it to the fallback and back', () => {
+    const screen = navigatorScreen(
+      { headerShown: false, animation: 'fade' },
+      { headerTintColor: 'red' }
+    );
+    const { store, render } = setup(
+      fixtures.iPhoneDuoOuterPortrait,
+      screen.navigation
+    );
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    expect(screen.options()).toMatchObject({
+      headerShown: true,
+      headerTransparent: true,
+      title: '',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+
+    // Opened: no place for the system's controls.
+    publish(store, fixtures.iPhoneDuoInnerPortrait);
+    const fallback = screen.options();
+    expect(fallback).toMatchObject({
+      // Not given by the fallback, so back to the default fallback's rather than native-stack's default (shown).
+      headerShown: false,
+      title: 'Trip',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+    expect(fallback.headerTransparent).toBeUndefined();
+    expect(fallback.headerStyle).toBeUndefined();
+    expect(fallback.headerBackButtonDisplayMode).toBeUndefined();
+    expect(fallback.unstable_headerRightItems).toBeUndefined();
+
+    // Closed again.
+    publish(store, fixtures.iPhoneDuoOuterPortrait);
+    expect(screen.options()).toMatchObject({
+      headerShown: true,
+      headerTransparent: true,
+      title: '',
+      animation: 'fade',
+      headerTintColor: 'red',
+    });
+    expect(
+      (screen.options().unstable_headerRightItems as () => Item[])()
+    ).toHaveLength(1);
+  });
+
+  it('takes the system header off when it unmounts, keeping your own options', () => {
+    const screen = navigatorScreen(
+      { headerShown: false },
+      { headerTintColor: 'red' }
+    );
+    const { render } = setup(
+      fixtures.iPhoneDuoOuterPortrait,
+      screen.navigation
+    );
+    render({ headerRightItems: [share], fallback: { title: 'Trip' } });
+    render(null);
+    const options = screen.options();
+    expect(options).toMatchObject({
+      headerShown: false,
+      title: 'Trip',
+      headerTintColor: 'red',
+    });
+    expect(options.headerTransparent).toBeUndefined();
+    expect(options.unstable_headerRightItems).toBeUndefined();
+  });
+
+  it('sets the fallback again only when it changes, resetting what an earlier one set', () => {
+    const { navigation, render } = setup(fixtures.iPhone18ProPortrait);
+    render({
+      headerRightItems: [share],
+      fallback: { headerShown: true, title: 'Trip' },
+    });
+    // The items don't show in the fallback.
+    render({
+      headerRightItems: [{ ...share, label: 'Send' }],
+      fallback: { headerShown: true, title: 'Trip' },
+    });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+
+    render({ headerRightItems: [share], fallback: { headerShown: true } });
+    expect(navigation.setOptions).toHaveBeenCalledTimes(2);
+    expect(Object.keys(lastOptions(navigation)).sort()).toEqual([
+      'headerShown',
+      'title',
+    ]);
+    expect(lastOptions(navigation)).toEqual({ headerShown: true });
   });
 });
 
@@ -342,6 +532,58 @@ describe('shapeKey', () => {
     circular.self = circular;
     (element as Record<string, unknown>)._owner = circular;
     expect(shapeKey([{ element }])).toContain('[element View x]');
+  });
+
+  it("sees an element's props, but not its handlers or ref", () => {
+    function Badge(_props: {
+      count: number;
+      style?: object;
+      onPress?: () => void;
+      children?: ReactNode;
+    }) {
+      return null;
+    }
+    const key = (element: ReactElement) =>
+      shapeKey([{ type: 'custom', element }]);
+    const three = key(<Badge count={3} style={{ opacity: 1 }} />);
+    expect(key(<Badge count={3} style={{ opacity: 1 }} />)).toBe(three);
+    expect(key(<Badge count={4} style={{ opacity: 1 }} />)).not.toBe(three);
+    expect(key(<Badge count={3} style={{ opacity: 0.5 }} />)).not.toBe(three);
+    expect(
+      key(<Badge count={3} style={{ opacity: 1 }} onPress={() => {}} />)
+    ).toBe(key(<Badge count={3} style={{ opacity: 1 }} onPress={() => {}} />));
+
+    // Children are elements too.
+    const label = (text: string) =>
+      key(
+        <Badge count={3}>
+          <Badge count={1}>{text}</Badge>
+        </Badge>
+      );
+    expect(label('New')).toBe(label('New'));
+    expect(label('New')).not.toBe(label('Old'));
+
+    // A ref's `current` changes once mounted, without changing what shows.
+    const ref = { current: null as unknown };
+    const withRef = key(<View ref={ref as never} />);
+    ref.current = { self: ref };
+    expect(key(<View ref={ref as never} />)).toBe(withRef);
+  });
+
+  it("doesn't throw on props it can't copy", () => {
+    class Animated {
+      self = this;
+    }
+    const circular: Record<string, unknown> = { size: 1 };
+    circular.self = circular;
+    function Icon(_props: Record<string, unknown>) {
+      return null;
+    }
+    const element = (
+      <Icon value={new Animated()} data={circular} big={BigInt(1)} />
+    );
+    expect(shapeKey([{ element }])).toContain('[object Animated]');
+    expect(shapeKey([{ element }])).toContain('[circular]');
   });
 });
 
@@ -488,6 +730,47 @@ describe('vertical overflow support', () => {
     )();
     expect(landscapeItems).toHaveLength(1);
     expect(landscapeItems[0]).toMatchObject({ type: 'menu', label: 'More' });
+  });
+
+  it("gives the right side no overflow menu under 'auto' when the left side took the column's only slot", () => {
+    const fn = jest.fn();
+    // One slot below the back button, above a tall vertical tab bar.
+    const compactLandscapeWithTabs: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'left',
+      tabBarFrame: { x: 24, y: 232, width: 48, height: 200 },
+      systemBars: [{ x: 24, y: 232, width: 48, height: 200 }],
+    };
+    const items = (navigation: ReturnType<typeof setup>['navigation']) =>
+      (['unstable_headerLeftItems', 'unstable_headerRightItems'] as const).map(
+        (key) =>
+          (lastOptions(navigation)[key] as () => Record<string, unknown>[])()
+      );
+    function Badge() {
+      return null;
+    }
+    const badge = { type: 'custom', element: <Badge /> } as unknown as Item;
+    const options = {
+      headerLeftItems: [badge],
+      headerRightItems: [
+        { type: 'button' as const, label: 'R1', onPress: fn },
+        { type: 'button' as const, label: 'R2', onPress: fn },
+      ],
+    };
+
+    // An overflow button would land on the tab bar: the column has no room left for it.
+    const auto = setup(compactLandscapeWithTabs);
+    auto.render({ maxVerticalItems: 'auto', ...options });
+    const [autoLeft, autoRight] = items(auto.navigation);
+    expect(autoLeft).toEqual([badge]);
+    expect(autoRight).toEqual([]);
+
+    // A number you pass still keeps an overflow menu on each side.
+    const capped = setup(compactLandscapeWithTabs);
+    capped.render({ maxVerticalItems: 1, ...options });
+    const [, cappedRight] = items(capped.navigation);
+    expect(cappedRight).toHaveLength(1);
+    expect(cappedRight![0]).toMatchObject({ type: 'menu', label: 'More' });
   });
 
   it('respects maxVerticalItems across combined left and right items when budget >= 2', () => {

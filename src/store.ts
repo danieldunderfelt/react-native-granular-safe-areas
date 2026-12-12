@@ -17,8 +17,11 @@ import {
   verticalBarBackButtonFrame,
   verticalBarBackButtonSlot,
   type SystemBars,
+  type VerticalBar,
 } from './geometry';
 import type { HostInstance } from 'react-native';
+import { createBackButtonId } from './backButtonId';
+import { wholeBand } from './bands';
 import { createOwnerId } from './owners';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from './types';
 
@@ -83,6 +86,19 @@ export type BackButtonRegistration = {
 
 type Registration = BackButtonRegistration & { order: number };
 
+/** How often safe-area views mounting can make the native side re-read the system UI, in milliseconds. */
+export const MOUNT_REFRESH_INTERVAL = 300;
+
+/** What the store works out from one metrics object. */
+type Derived = {
+  metrics: GranularSafeAreaMetrics | null;
+  fallingBack: boolean;
+  verticalBar: VerticalBar | null;
+  device: SafeAreaDeviceInfo;
+  /** The system bars, for the back button frame they were worked out with. */
+  systemBars: { backButton: Rect | null; value: SystemBars } | null;
+};
+
 /**
  * A provider's regions, kept outside React state. Consumers subscribe and recompute their own insets, so an element
  * re-renders only when its insets actually change, and a provider update never re-renders the tree below it.
@@ -108,17 +124,27 @@ export class GranularSafeAreaStore {
   readonly backButtonOwnerId = createOwnerId();
   private readonly listeners = new Set<() => unknown>();
   private providerRect: { version: number; rect: Rect | null } | null = null;
-  private refreshScheduled = false;
+  /** The refresh that's coming, if any, and when. */
+  private pendingRefresh: {
+    at: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  private lastRefresh = -Infinity;
   private readonly backButtons = new Map<number, Registration>();
   private backButtonSlot: Rect | null = null;
-  private nextId = 1;
   private nextOrder = 1;
+  private derived: Derived | null = null;
 
   constructor(
     private readonly measureProvider: () => Rect | null,
     private readonly refreshNative: () => unknown,
     /** The provider's host view. */
-    readonly getProviderNode: () => HostInstance | null = () => null
+    readonly getProviderNode: () => HostInstance | null = () => null,
+    /**
+     * The `SafeAreaScope` the regions are in, which native views are told so they measure in the same space: the id
+     * its native provider view registers under, or 0 for the window, as the default store's regions are.
+     */
+    readonly scopeId: number = 0
   ) {}
 
   getSnapshot = (): GranularSafeAreaSnapshot => this.snapshot;
@@ -190,13 +216,38 @@ export class GranularSafeAreaStore {
 
   /** Asks the native side to re-read the system UI. Calls in the same tick are coalesced into one. */
   requestRefresh = () => {
-    if (this.refreshScheduled) return;
-    this.refreshScheduled = true;
-    setTimeout(() => {
-      this.refreshScheduled = false;
-      this.refreshNative();
-    }, 0);
+    this.scheduleRefresh(Date.now());
   };
+
+  /**
+   * A safe-area view mounted, which usually means navigation, and that can change the system bars. Each refresh is a
+   * walk of the native view hierarchy, so these are throttled: the first in a while refreshes in the next tick, and
+   * any more within {@link MOUNT_REFRESH_INTERVAL} of the last refresh share one at its end, so the bars that come
+   * with a transition are still picked up.
+   */
+  requestMountRefresh = () => {
+    const now = Date.now();
+    this.scheduleRefresh(
+      Math.max(now, this.lastRefresh + MOUNT_REFRESH_INTERVAL)
+    );
+  };
+
+  /** Refreshes at `at` (a `Date.now()` time), unless a refresh is already coming by then. */
+  private scheduleRefresh(at: number) {
+    if (this.pendingRefresh) {
+      if (this.pendingRefresh.at <= at) return;
+      clearTimeout(this.pendingRefresh.timer);
+    }
+    const timer = setTimeout(
+      () => {
+        this.pendingRefresh = null;
+        this.lastRefresh = Date.now();
+        this.refreshNative();
+      },
+      Math.max(0, at - Date.now())
+    );
+    this.pendingRefresh = { at, timer };
+  }
 
   /**
    * Adds, moves or (with `null`) removes the region of an accessory: app UI floating over the content, which other
@@ -227,9 +278,12 @@ export class GranularSafeAreaStore {
     return this.accessoryNodes.get(owner);
   }
 
-  /** A new id for {@link registerBackButton}. Taken up front so a component knows its id while it first renders. */
+  /**
+   * A new id for {@link registerBackButton}. Taken up front so a component knows its id while it first renders. It
+   * comes from the same counter as `SystemBackButton`'s, so an id taken here can't collide with one of theirs.
+   */
   createBackButtonId(): number {
-    return this.nextId++;
+    return createBackButtonId();
   }
 
   /** Offers a back button for the vertical bar. The most recently registered one that is enabled and showing wins. */
@@ -286,11 +340,40 @@ export class GranularSafeAreaStore {
     return active;
   }
 
-  private update(metrics: GranularSafeAreaMetrics | null) {
+  /**
+   * What the store works out from the metrics alone, once per metrics object: everything else that changes the
+   * snapshot (an accessory moving, a back button registering) reuses it.
+   */
+  private derive(
+    metrics: GranularSafeAreaMetrics | null,
+    fallingBack: boolean
+  ): Derived {
+    const cached = this.derived;
+    if (cached?.metrics === metrics && cached.fallingBack === fallingBack) {
+      return cached;
+    }
+    const derived: Derived = {
+      metrics,
+      fallingBack,
+      verticalBar: !fallingBack && metrics ? getVerticalBar(metrics) : null,
+      device: getDeviceInfo(metrics, { fallbackToBands: fallingBack }),
+      systemBars: null,
+    };
+    this.derived = derived;
+    return derived;
+  }
+
+  private update(next: GranularSafeAreaMetrics | null) {
     const previous = this.snapshot;
     const fallingBack = this.fallbackToBands;
-    const verticalBar =
-      !fallingBack && metrics ? getVerticalBar(metrics) : null;
+    // New metrics from the platform are new objects even when nothing changed: keep the ones the snapshot has, so
+    // what's derived from them is reused.
+    const metricsChanged =
+      previous.metrics !== next &&
+      JSON.stringify(previous.metrics) !== JSON.stringify(next);
+    const metrics = metricsChanged ? next : previous.metrics;
+    const derived = this.derive(metrics, fallingBack);
+    const { verticalBar } = derived;
     const slot = verticalBar ? verticalBarBackButtonSlot(verticalBar) : null;
     const slotChanged = !rectsEqual(this.backButtonSlot, slot);
     if (slotChanged) {
@@ -333,19 +416,15 @@ export class GranularSafeAreaStore {
     // Accessories float over the content anywhere, never inside a band, so they're in both lists. When a vertical bar
     // has no window inset band on its edge (iPhone Duo left Split View), add a full-height column band to `bands` so
     // non-granular views align with the column while sheets covering the back button still ignore it via `covers`.
+    // The column holds only the button, so like the one buildRegions adds for UIKit's bars, `avoid` matches it as
+    // `controls` rather than as an inset.
     const bandBackButtons: SafeAreaRegion[] =
       backButton &&
       verticalBar &&
       !this.baseBands.some(
         (band) => band.kind === 'inset' && band.edge === verticalBar.edge
       )
-        ? [
-            {
-              kind: 'inset',
-              edge: verticalBar.edge,
-              frame: verticalBar.column,
-            },
-          ]
+        ? [wholeBand(verticalBar.edge, verticalBar.column, ['controls'])]
         : [];
     const accessories = [...this.accessories.values()];
     const bands =
@@ -357,22 +436,35 @@ export class GranularSafeAreaStore {
       : backButtonRegions.length + accessories.length > 0
         ? [...this.baseRegions, ...backButtonRegions, ...accessories]
         : this.baseRegions;
-    const device = getDeviceInfo(metrics, { fallbackToBands: fallingBack });
-    const computed = getSystemBars(
-      metrics,
-      backButton ? [backButton.frame] : []
+    const { device } = derived;
+    const backButtonFrame = backButton?.frame ?? null;
+    if (
+      !derived.systemBars ||
+      !rectsEqual(derived.systemBars.backButton, backButtonFrame)
+    ) {
+      const computed = getSystemBars(
+        metrics,
+        backButtonFrame ? [backButtonFrame] : []
+      );
+      derived.systemBars = {
+        backButton: backButtonFrame,
+        value: {
+          ...computed,
+          sharedTopBand: fallingBack ? null : computed.sharedTopBand,
+          controls: fallingBack ? null : computed.controls,
+        },
+      };
+    }
+    const systemBars = stableSystemBars(
+      previous.systemBars,
+      derived.systemBars.value
     );
-    const systemBars = stableSystemBars(previous.systemBars, {
-      ...computed,
-      sharedTopBand: fallingBack ? null : computed.sharedTopBand,
-      controls: fallingBack ? null : computed.controls,
-    });
 
     const regionsChanged = !regionsEqual(previous.regions, regions);
     const bandsChanged = !regionsEqual(previous.bands, bands);
-    const metricsChanged =
-      previous.metrics !== metrics &&
-      JSON.stringify(previous.metrics) !== JSON.stringify(metrics);
+    const sizeChanged =
+      previous.metrics?.width !== metrics?.width ||
+      previous.metrics?.height !== metrics?.height;
     const deviceChanged = !deviceInfoEqual(previous.device, device);
     const systemBarsChanged = systemBars !== previous.systemBars;
     const fallbackChanged = previous.fallbackToBands !== fallingBack;
@@ -395,13 +487,15 @@ export class GranularSafeAreaStore {
     this.snapshot = {
       regions: regionsChanged ? regions : previous.regions,
       bands: bandsChanged ? bands : previous.bands,
-      metrics: metricsChanged ? metrics : previous.metrics,
+      metrics,
       systemBars,
       backButton: backButtonChanged ? backButton : previous.backButton,
       device: deviceChanged ? device : previous.device,
       fallbackToBands: fallingBack,
+      // Only what elements measure against: metrics that change nothing else (an inactive camera, a new OS version
+      // string) don't make every element measure again.
       version:
-        regionsChanged || bandsChanged || metricsChanged || fallbackChanged
+        regionsChanged || bandsChanged || sizeChanged || fallbackChanged
           ? previous.version + 1
           : previous.version,
     };

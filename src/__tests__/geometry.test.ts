@@ -27,10 +27,10 @@ import {
   verticalBarBackButtonSlot,
   withoutMargins,
   bottomBarInsetEqual,
-  systemBarsEqual,
   systemControlsEqual,
   systemTabBarEqual,
 } from '../geometry';
+import { verticalHeaderSlotBudget } from '../headerOverflow';
 import { parseMetrics } from '../metrics';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from '../types';
 
@@ -75,6 +75,8 @@ describe('buildRegions', () => {
         kind: 'inset',
         edge: 'right',
         frame: { x: 382, y: 0, width: 84, height: 678 },
+        // The status cluster, the camera, and the tab bar.
+        kinds: ['inset', 'status', 'cutout', 'controls'],
       },
       {
         kind: 'inset',
@@ -237,6 +239,7 @@ describe('buildRegions', () => {
         kind: 'inset',
         edge: 'top',
         frame: { x: 0, y: 0, width: 402, height: 62 },
+        kinds: ['inset', 'status', 'cutout'],
       },
       {
         kind: 'inset',
@@ -244,6 +247,15 @@ describe('buildRegions', () => {
         frame: { x: 0, y: 840, width: 402, height: 34 },
       },
     ]);
+  });
+
+  it('treats a camera that reaches a fraction of a point past a band as inside it', () => {
+    // A frame a rounding error past the band's edge, as after metricsForSubrect with a sub-point offset.
+    const regions = buildRegions({
+      ...fixtures.iPhone18ProPortrait,
+      occlusions: [{ x: 138, y: 11, width: 126, height: 51.2, active: true }],
+    });
+    expect(regions.map((r) => r.kind)).toEqual(['inset', 'inset']);
   });
 
   it('adds an active fold, and ignores an inactive one', () => {
@@ -256,6 +268,7 @@ describe('buildRegions', () => {
       kind: 'fold',
       edge: null,
       frame: { x: 455.5, y: 0, width: 40, height: 669 },
+      orientation: 'vertical',
     });
   });
 
@@ -271,6 +284,71 @@ describe('buildRegions', () => {
         frame: { x: 300, y: 0, width: 100, height: 30 },
       },
     ]);
+  });
+});
+
+describe('the rounded corners at the ends of a broken-down column', () => {
+  const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  it('keeps clear of the top corner when the cluster is at the bottom, by as much as UIKit says', () => {
+    // Without the native header, whose back button sits at the top of the column.
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
+      systemBars: [],
+      barContainersVisible: false,
+    };
+    const corner = metrics.barRegionInsets!.top;
+    expect(corner).toBeCloseTo(2.33, 2);
+    const regions = buildRegions(metrics);
+    expect(regions).toContainEqual({
+      kind: 'cutout',
+      edge: 'top',
+      frame: { x: 594, y: 0, width: 84, height: corner },
+    });
+    const options = {
+      regions,
+      bands: buildRegions(metrics, { granular: false }),
+      bounds: { width: 678, height: 466 },
+      granular: true,
+    };
+    // An element in the top-right corner moves down past it, as UIKit's bar items do, not out of the column.
+    expect(
+      safeAreaViewInsets({ x: 600, y: 0, width: 78, height: 20 }, options)
+    ).toEqual({ ...zero, top: corner });
+    // One that may only move sideways isn't pushed out of the whole column for it.
+    expect(
+      safeAreaViewInsets(
+        { x: 0, y: 0, width: 678, height: 60 },
+        { ...options, edges: ['right'] }
+      )
+    ).toEqual(zero);
+  });
+
+  it('keeps clear of the bottom corner when UIKit keeps its bars further up than the bottom inset', () => {
+    const regions = buildRegions({
+      ...duo,
+      barRegionInsets: { top: 174, right: 6, bottom: 50, left: 376 },
+    });
+    expect(regions).toContainEqual({
+      kind: 'cutout',
+      edge: 'bottom',
+      frame: { x: 382, y: 628, width: 84, height: 16 },
+    });
+  });
+
+  it('adds nothing where the cluster or an inset band already covers the corner', () => {
+    // Portrait on the closed Duo: the cluster is at the top, and the bar layout region stops at the bottom inset.
+    for (const metrics of [
+      duo,
+      duoTabs,
+      fixtures.iPhoneDuoOuterLandscape,
+      fixtures.iPhoneDuoInnerLandscape,
+      fixtures.iPhoneDuoInnerSplitRight,
+    ]) {
+      expect(buildRegions(metrics).some((r) => r.kind === 'cutout')).toBe(
+        false
+      );
+    }
   });
 });
 
@@ -302,6 +380,45 @@ describe('resolveVerticalBarEdge', () => {
         insets: { top: 0, right: 0, bottom: 34, left: 84 },
       })
     ).toBe('left');
+  });
+
+  it('keeps an inset-less column on its physical side in right-to-left layouts', () => {
+    const rtl = (
+      metrics: GranularSafeAreaMetrics
+    ): GranularSafeAreaMetrics => ({
+      ...metrics,
+      layoutDirection: 'rtl',
+    });
+    const left = fixtures.iPhoneDuoInnerSplitLeft;
+    const leftWithTabs = fixtures.iPhoneDuoInnerSplitLeftWithTabBar;
+    // The trait says leading, which is the right in a right-to-left layout, but every piece of evidence is on the left:
+    // the tab bar, the bar layout region, and the hinge on the right.
+    for (const metrics of [
+      leftWithTabs,
+      left,
+      { ...left, barRegionInsets: null },
+      { ...leftWithTabs, tabBarEdge: undefined, barRegionInsets: null },
+    ]) {
+      expect(resolveVerticalBarEdge(rtl(metrics))).toBe('left');
+    }
+    // So the tab platter is a control in the left column, not one on the bottom edge.
+    expect(buildRegions(rtl(leftWithTabs))).toContainEqual({
+      kind: 'controls',
+      edge: 'left',
+      frame: { x: 0, y: 483, width: 84, height: 162 },
+    });
+  });
+
+  it("doesn't take a bar layout region that spans the window for a column on either side", () => {
+    const spanning: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoInnerSplitLeft,
+      divisions: [],
+      barRegionInsets: { top: 16, right: 0, bottom: 34, left: 0 },
+    };
+    expect(resolveVerticalBarEdge(spanning)).toBeNull();
+    expect(
+      resolveVerticalBarEdge({ ...spanning, layoutDirection: 'rtl' })
+    ).toBeNull();
   });
 
   it('returns null without a vertical bar or any side column', () => {
@@ -551,6 +668,35 @@ describe('safeAreaViewInsets', () => {
       // Encoded in bit 4 (16) of the native edges mask.
       expect(edgeMask(['right'])).toBe(2);
       expect(edgeMask(['right'], true)).toBe(18);
+    });
+
+    it('clears both scrolling edges for a static view, which can scroll under either', () => {
+      const iPhone = fixtures.iPhone18ProPortrait;
+      const row = { x: 0, y: 300, width: 402, height: 60 };
+      const options = {
+        regions: buildRegions(iPhone),
+        bands: buildRegions(iPhone, { granular: false }),
+        bounds: iPhone,
+        scroll: vertical,
+        avoidScrollingEdges: true,
+      };
+      expect(safeAreaViewInsets(row, options)).toEqual({
+        top: 62,
+        right: 0,
+        bottom: 34,
+        left: 0,
+      });
+      // Only the edges asked for.
+      expect(
+        safeAreaViewInsets(row, { ...options, edges: ['bottom'] })
+      ).toEqual({ top: 0, right: 0, bottom: 34, left: 0 });
+      // A dynamic row only clears what it passes.
+      expect(safeAreaViewInsets(row, { ...options, dynamic: true })).toEqual({
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+      });
     });
   });
 });
@@ -881,6 +1027,29 @@ describe('followsOwnPadding', () => {
     const grown = { ...box, width: 256 };
     expect(
       followsOwnPadding({ rect: box, applied: padded }, grown, padded, 'right')
+    ).toBe(false);
+  });
+
+  it('ignores an element moving as fast as its padding changes, which keeps its size', () => {
+    // A dynamic view sliding 4 pt into the region got 4 pt more padding: its right edge moved by the change too.
+    const moved = { ...box, x: box.x + 4 };
+    expect(
+      followsOwnPadding(
+        { rect: box, applied: { ...none, right: 2 } },
+        moved,
+        { ...none, right: 6 },
+        'right'
+      )
+    ).toBe(false);
+    // Sliding away, as a bar riding up out of the home indicator's band does.
+    const dock = { x: 0, y: 600, width: 466, height: 68 };
+    expect(
+      followsOwnPadding(
+        { rect: dock, applied: { ...none, bottom: 20 } },
+        { ...dock, y: 596 },
+        { ...none, bottom: 16 },
+        'bottom'
+      )
     ).toBe(false);
   });
 
@@ -1303,6 +1472,7 @@ describe('getSystemControls on the iPhone Duo', () => {
     const withTabs = {
       ...bottomCam,
       systemBars: [{ x: 606, y: 222, width: 48, height: 162 }],
+      tabBarFrame: { x: 606, y: 222, width: 48, height: 162 },
     };
 
     // Vertical bar geometry: status cluster at the bottom (384..466), controls from y=24 down to y=384.
@@ -1496,38 +1666,72 @@ describe('getTabBarFrame', () => {
     expect(getTabBarFrame(topHalf)).toBeNull();
   });
 
-  it('falls back to matching tab bar platters in systemBars without mistaking header items', () => {
-    expect(getTabBarFrame(null)).toBeNull();
-    expect(getTabBarFrame(fixtures.pixel10Portrait)).toBeNull();
-    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
-    expect(
-      getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
-    ).toBeNull();
+  it('gives the recorded tab bars of the fixtures', () => {
     expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithTabBar)).toEqual({
       x: 394,
       y: 492,
       width: 48,
       height: 162,
     });
-    // Stacked header items in the top half of the column are not mistaken for a vertical tab bar.
+    expect(getTabBarFrame(fixtures.iPhoneDuoInnerSplitLeftWithTabBar)).toEqual({
+      x: 24,
+      y: 483,
+      width: 48,
+      height: 162,
+    });
+    expect(getTabBarFrame(null)).toBeNull();
+    expect(getTabBarFrame(fixtures.pixel10Portrait)).toBeNull();
+    expect(getTabBarFrame(fixtures.iPhoneDuoOuterPortrait)).toBeNull();
     expect(
-      getTabBarFrame({
-        ...fixtures.iPhoneDuoOuterLandscapeCameraAtBottom,
-        systemBars: [
-          { x: 0, y: 24, width: 678, height: 58 },
-          { x: 606, y: 24, width: 48, height: 48 },
-          { x: 606, y: 84, width: 48, height: 100 },
-        ],
-      })
+      getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
     ).toBeNull();
-    // Floating horizontal bottom tab bar in open landscape.
+  });
+
+  it('never takes another UIKit bar for the tab bar', () => {
+    // A navigation bar and a bottom toolbar, no tab bar: UIKit reports `null`.
+    const toolbar = {
+      ...fixtures.iPhone18ProPortrait,
+      systemBars: [
+        { x: 0, y: 62, width: 402, height: 54 },
+        { x: 0, y: 791, width: 402, height: 49 },
+      ],
+      barContainersVisible: true,
+    };
+    expect(getTabBarFrame({ ...toolbar, tabBarFrame: null })).toBeNull();
+    // Metrics that don't say (written by hand) have no tab bar either.
+    expect(getTabBarFrame(toolbar)).toBeNull();
+
+    // The Duo closed in landscape: a back button and a tall capsule of header items in the column.
+    const headerItems = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      systemBars: [
+        ...fixtures.iPhoneDuoOuterLandscape.systemBars,
+        { x: 24, y: 138, width: 48, height: 216 },
+      ],
+    };
+    expect(getTabBarFrame({ ...headerItems, tabBarFrame: null })).toBeNull();
+    expect(getTabBarFrame(headerItems)).toBeNull();
+    // So the header items don't lose their own room to a tab bar that isn't there.
+    expect(verticalHeaderSlotBudget(headerItems, true)).toBe(
+      verticalHeaderSlotBudget(fixtures.iPhoneDuoOuterLandscape, true)
+    );
+    expect(verticalHeaderSlotBudget(headerItems, true)).toBe(5);
+  });
+
+  it('keeps "no tab bar" from the native side apart from not saying', () => {
+    const json = (tabBarFrame: unknown) =>
+      JSON.stringify({ ...fixtures.iPhone18ProPortrait, tabBarFrame });
+    expect(parseMetrics(json(null))).toHaveProperty('tabBarFrame', null);
+    expect(parseMetrics(json(undefined))).not.toHaveProperty('tabBarFrame');
+    expect(parseMetrics(json({ x: 0 }))).not.toHaveProperty('tabBarFrame');
     expect(
-      getTabBarFrame({
-        ...fixtures.iPhoneDuoInnerLandscape,
-        tabBarEdge: 'bottom',
-        systemBars: [{ x: 275, y: 565, width: 400, height: 62 }],
-      })
-    ).toEqual({ x: 275, y: 565, width: 400, height: 62 });
+      getTabBarFrame(
+        metricsForSubrect(
+          { ...fixtures.iPhone18ProPortrait, tabBarFrame: null },
+          { x: 0, y: 400, width: 402, height: 474 }
+        )
+      )
+    ).toBeNull();
   });
 });
 
@@ -1614,6 +1818,8 @@ describe('iPhone Duo inner display Split View', () => {
         kind: 'inset',
         edge: 'left',
         frame: { x: 0, y: 0, width: 84, height: 669 },
+        // Not a safe-area inset: only there for the tab bar.
+        kinds: ['controls'],
       },
     ]);
 
@@ -1748,6 +1954,8 @@ describe('iPhone Duo inner display Split View', () => {
       kind: 'inset',
       edge: 'left',
       frame: { x: 0, y: 0, width: 84, height: 669 },
+      // UIKit's bars, and whatever it put there that wasn't recognized.
+      kinds: ['inset', 'controls'],
     });
 
     // Subrects away from the left column drop verticalBarEdge; subrects touching it keep it.
@@ -1799,6 +2007,7 @@ describe('iPhone Duo inner display Split View', () => {
       systemBars: [{ x: 397, y: 483, width: 48, height: 162 }],
       barContainersVisible: true,
       barItemsKnown: true,
+      tabBarFrame: { x: 397, y: 483, width: 48, height: 162 },
     };
     expect(getTabBarFrame(withTabs)).toEqual({
       x: 397,
@@ -1830,6 +2039,13 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         side: 'right',
         frame: { x: 525, y: 0, width: 144, height: 82 },
       },
+      // The rounded display corner at the other end, as far as UIKit's top bar region keeps from it.
+      {
+        kind: 'cutout',
+        edge: 'top',
+        side: 'left',
+        frame: { x: 0, y: 0, width: 16, height: 82 },
+      },
       {
         kind: 'inset',
         edge: 'bottom',
@@ -1841,6 +2057,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
       kind: 'inset',
       edge: 'top',
       frame: { x: 0, y: 0, width: 669, height: 82 },
+      kinds: ['inset', 'status'],
     });
     expect(getSharedTopBand(portrait)).toEqual({
       height: 82,
@@ -1850,13 +2067,14 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
     });
 
     const pBounds = { width: portrait.width, height: portrait.height };
-    // Short granular header level with the status cluster moves horizontally past it (top: 0, right: 144).
+    // Short granular header level with the status cluster moves horizontally past it (top: 0, right: 144), and past
+    // the rounded corner at the other end (left: 16).
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 56 },
         { regions, bands, bounds: pBounds, granular: true }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     // 48 pt header row placed at `sharedTopBand.center - 48 / 2 = 24` moves horizontally past the cluster.
     expect(
       safeAreaViewInsets(
@@ -1869,7 +2087,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           edges: ['left', 'right'],
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 24, width: 669, height: 48 },
@@ -1882,7 +2100,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           spacing: 16,
         }
       )
-    ).toEqual({ top: 0, right: 160, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 160, bottom: 0, left: 32 });
     // Tall granular view (whole screen) still moves down below the 82 pt top cluster.
     expect(
       safeAreaViewInsets(
@@ -1897,6 +2115,36 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
         { regions, bands, bounds: pBounds, granular: false }
       )
     ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
+  });
+
+  it('keeps clear of the rounded corner at the far end of the band, as far as UIKit says, on either side', () => {
+    const inner = fixtures.iPhoneDuoInnerPortrait;
+    const topCorners = (metrics: GranularSafeAreaMetrics) =>
+      buildRegions(metrics).filter(
+        (region) => region.kind === 'cutout' && region.edge === 'top'
+      );
+    // The cluster in the top-left corner, and UIKit's top bar region with it.
+    const mirrored: GranularSafeAreaMetrics = {
+      ...inner,
+      occlusions: [{ x: 0, y: 0, width: 144, height: 82, active: true }],
+      topBarRegionInsets: { top: 24, right: 16, bottom: 879, left: 144 },
+    };
+    expect(topCorners(mirrored)).toEqual([
+      {
+        kind: 'cutout',
+        edge: 'top',
+        side: 'right',
+        frame: { x: 653, y: 0, width: 16, height: 82 },
+      },
+    ]);
+    // Without UIKit's top bar region, there's nothing to go by.
+    expect(topCorners({ ...inner, topBarRegionInsets: null })).toEqual([]);
+    // Band mode keeps the whole band, corner and all.
+    expect(
+      buildRegions(inner, { granular: false }).filter(
+        (region) => region.kind === 'cutout'
+      )
+    ).toEqual([]);
   });
 
   it('skips the sideways cornerExit when own padding or position already clears the corner band', () => {
@@ -1962,7 +2210,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 80, right: 16, bottom: 0, left: 16 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 72 },
@@ -1975,7 +2223,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 24, right: 16, bottom: 0, left: 16 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
 
     // A view positioned below the 82 pt band (top: 90) with spacing={16} and horizontal edges only keeps full width.
     expect(
@@ -2022,7 +2270,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           padding: { top: 55, right: 0, bottom: 0, left: 0 },
         }
       )
-    ).toEqual({ top: 0, right: 144, bottom: 0, left: 0 });
+    ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 150 },
@@ -2406,7 +2654,6 @@ describe('getSystemBars', () => {
     const a = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
     const b = getSystemBars(fixtures.iPhoneDuoOuterPortraitWithTabBar);
     expect(a).not.toBe(b);
-    expect(systemBarsEqual(a, b)).toBe(true);
     expect(systemTabBarEqual(a.tabBar, b.tabBar)).toBe(true);
     expect(systemControlsEqual(a.controls, b.controls)).toBe(true);
     expect(systemControlsEqual(a.controls, null)).toBe(false);
@@ -2415,7 +2662,7 @@ describe('getSystemBars', () => {
     expect(bottomBarInsetEqual(21, 22)).toBe(false);
     expect(bottomBarInsetEqual(null, 21)).toBe(false);
     const c = getSystemBars(fixtures.iPhoneDuoOuterLandscape);
-    expect(systemBarsEqual(a, c)).toBe(false);
+    expect(systemControlsEqual(a.controls, c.controls)).toBe(false);
     expect(
       systemTabBarEqual(a.tabBar, { edge: a.tabBar.edge, frame: null })
     ).toBe(a.tabBar.frame === null);

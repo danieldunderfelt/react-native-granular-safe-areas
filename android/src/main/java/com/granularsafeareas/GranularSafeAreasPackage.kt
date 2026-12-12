@@ -16,7 +16,7 @@ class GranularSafeAreasPackage : BaseReactPackage() {
         GranularSafeAreasModule.NAME to
             ReactModuleInfo(
                 name = GranularSafeAreasModule.NAME,
-                className = GranularSafeAreasModule.NAME,
+                className = GranularSafeAreasModule::class.java.name,
                 canOverrideExistingModule = false,
                 needsEagerInit = false,
                 isCxxModule = false,

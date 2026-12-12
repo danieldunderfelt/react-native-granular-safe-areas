@@ -1,6 +1,7 @@
 package com.granularsafeareas
 
 import android.app.Activity
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -8,8 +9,13 @@ import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
 import androidx.core.graphics.Insets
+import androidx.core.view.DisplayCutoutCompat
 import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.uimanager.PixelUtil
+import com.facebook.react.uimanager.RootViewUtil
+import java.lang.ref.WeakReference
+import kotlin.math.max
+import kotlin.math.min
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,35 +34,164 @@ internal object GSAMetrics {
   /** `APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND`, API 35. */
   private const val TRANSPARENT_CAPTION = 1 shl 7
 
-  /** Everything the metrics depend on, to tell cheaply whether they may have changed. */
-  data class Inputs(
-      val insets: WindowInsets?,
-      val frame: RectF,
-      val windowWidth: Int,
-      val windowHeight: Int,
-      val folds: Int,
-      val appearance: Int,
-      val rtl: Boolean,
-  )
+  /**
+   * Everything the metrics depend on, to tell cheaply whether they may have changed. [update] runs before every frame,
+   * so it allocates nothing while nothing changed.
+   */
+  class Inputs {
+    /** The window's insets as reported: the same object until they change. */
+    private var raw: WindowInsets? = null
+    private var insets: InsetsKey? = null
+    private val frame = RectF()
+    private var windowWidth = 0
+    private var windowHeight = 0
+    private var folds = 0
+    private var appearance = 0
+    private var rtl = false
+    private var smallestWidth = 0
+    private var density = 0f
+    private var read = false
 
-  /** Where `view` is laid out in its window, in pixels. */
-  fun frameInWindow(view: View): RectF {
-    val frame = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
-    GSAViews.mapUp(frame, view, null, laidOut = true)
-    return frame
+    /** Reads them again for `view`, which the metrics are reported for at `frame` in its window. Returns whether any changed. */
+    fun update(view: View, frame: RectF): Boolean {
+      val root = view.rootView
+      var changed = !read
+      read = true
+      val raw = root.rootWindowInsets
+      if (raw !== this.raw) {
+        this.raw = raw
+        // Only what the metrics use: the IME's and the gestures' insets change on every frame of a keyboard
+        // animation, and nothing here depends on them.
+        val key = raw?.let { InsetsKey.of(it, root) }
+        if (key != insets) {
+          insets = key
+          changed = true
+        }
+      }
+      if (frame != this.frame) {
+        this.frame.set(frame)
+        changed = true
+      }
+      val windowWidth = root.width
+      val windowHeight = root.height
+      val folds = GSAFolds.version
+      val appearance = appearance(view)
+      val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+      val smallestWidth = view.resources.configuration.smallestScreenWidthDp
+      val density = view.resources.displayMetrics.density
+      if (windowWidth != this.windowWidth ||
+          windowHeight != this.windowHeight ||
+          folds != this.folds ||
+          appearance != this.appearance ||
+          rtl != this.rtl ||
+          smallestWidth != this.smallestWidth ||
+          density != this.density) {
+        this.windowWidth = windowWidth
+        this.windowHeight = windowHeight
+        this.folds = folds
+        this.appearance = appearance
+        this.rtl = rtl
+        this.smallestWidth = smallestWidth
+        this.density = density
+        changed = true
+      }
+      return changed
+    }
+
+    /** Forgets them, so the next [update] reports a change. */
+    fun reset() {
+      read = false
+      raw = null
+      insets = null
+    }
   }
 
-  fun inputs(view: View): Inputs {
-    val root = view.rootView
-    return Inputs(
-        insets = root.rootWindowInsets,
-        frame = frameInWindow(view),
-        windowWidth = root.width,
-        windowHeight = root.height,
-        folds = GSAFolds.version,
-        appearance = appearance(view),
-        rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL,
-    )
+  /** What the metrics use of the window's insets. */
+  private data class InsetsKey(
+      val statusBars: Insets,
+      val navigationBars: Insets,
+      val caption: Insets,
+      val cutoutInsets: Insets,
+      val cutout: DisplayCutoutCompat?,
+      val captionButtons: List<Rect>,
+      val corners: List<RoundedCorner>,
+  ) {
+    companion object {
+      fun of(raw: WindowInsets, root: View): InsetsKey {
+        val insets = WindowInsetsCompat.toWindowInsetsCompat(raw, root)
+        return InsetsKey(
+            statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars()),
+            navigationBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars()),
+            caption = insets.getInsets(CAPTION),
+            cutoutInsets = insets.getInsets(CUTOUT),
+            cutout = insets.displayCutout,
+            captionButtons = captionButtons(raw),
+            corners = roundedCorners(raw),
+        )
+      }
+    }
+  }
+
+  /** Where `view` is laid out in its window, in pixels, into `out`. */
+  fun frameInWindow(view: View, out: RectF = RectF()): RectF {
+    out.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+    GSAViews.mapUp(out, view, null, laidOut = true)
+    return out
+  }
+
+  /**
+   * What the window's metrics are reported for, in the window `root` is the root view of: from [windowOrigin] to the
+   * window's far edges. Into `out`.
+   */
+  fun windowFrame(root: View, out: RectF = RectF()): RectF {
+    windowOrigin(root, origin)
+    out.set(origin.x, origin.y, root.width.toFloat(), root.height.toFloat())
+    return out
+  }
+
+  private val origin = PointF()
+  private var originRoot: WeakReference<View>? = null
+  private var originInsets: WindowInsets? = null
+  private var originContent: WeakReference<View>? = null
+  private var viewportX = 0f
+  private var viewportY = 0f
+  private val contentOrigin = RectF()
+
+  /**
+   * Where the coordinates of the window's metrics start, in the window `root` is the root view of, in pixels, into
+   * `out`: where those JS measures views in start, so what JS measures and the metrics agree. `getBoundingClientRect`
+   * adds React Native's viewport offset, which leaves the status bar and the cutout out while React Native's
+   * edge-to-edge flag is off (before 0.86, everything outside the window's visible display frame), and so starts
+   * where the app's content does when the window keeps the content clear of them.
+   *
+   * Never past where the app's content starts, though: all of it has to be in the metrics. An app that draws under
+   * the status bar with the flag off (a translucent status bar), or any edge-to-edge app before React Native 0.86, has
+   * content where JS's coordinates are negative, and its metrics stay in the window's coordinates there, as before.
+   * Views outside any scope measure in the same coordinates. Only used on the UI thread; allocates nothing until the
+   * window's insets change.
+   */
+  fun windowOrigin(root: View, out: PointF) {
+    val insets = root.rootWindowInsets
+    if (originRoot?.get() !== root || insets !== originInsets) {
+      originRoot = WeakReference(root)
+      originInsets = insets
+      // The root view of a window is at its origin, so its viewport offset is where JS's coordinates start, negated.
+      val offset = RootViewUtil.getViewportOffset(root)
+      viewportX = -offset.x.toFloat()
+      viewportY = -offset.y.toFloat()
+      originContent = root.findViewById<View>(android.R.id.content)?.let { WeakReference(it) }
+    }
+    var contentX = 0f
+    var contentY = 0f
+    val content = originContent?.get()
+    if (content != null && content.rootView === root) {
+      contentOrigin.setEmpty()
+      if (GSAViews.mapUp(contentOrigin, content, root, laidOut = true)) {
+        contentX = contentOrigin.left
+        contentY = contentOrigin.top
+      }
+    }
+    out.set(max(0f, min(viewportX, contentX)), max(0f, min(viewportY, contentY)))
   }
 
   private fun appearance(view: View): Int =
@@ -66,17 +201,36 @@ internal object GSAMetrics {
         0
       }
 
-  /** The metrics for `view`, or `null` while it isn't laid out in a window. */
-  fun forView(view: View, activity: Activity?): JSONObject? {
+  /** The display's rounded corners, which the platform reports from API 31. */
+  private fun roundedCorners(raw: WindowInsets): List<RoundedCorner> =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        buildList { for (position in CORNERS) raw.getRoundedCorner(position)?.let(::add) }
+      } else {
+        emptyList()
+      }
+
+  /** The window buttons in a caption bar (desktop windowing), which the platform reports from API 35. */
+  private fun captionButtons(raw: WindowInsets): List<Rect> =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        raw.getBoundingRects(WindowInsets.Type.captionBar())
+      } else {
+        emptyList()
+      }
+
+  /**
+   * The metrics for `view`, reported for `frame` in its window (where it's laid out, or for the window, its
+   * [windowFrame]), or `null` while it isn't laid out in a window.
+   */
+  fun forView(view: View, activity: Activity?, frame: RectF = frameInWindow(view)): JSONObject? {
     if (!view.isAttachedToWindow || view.width == 0 || view.height == 0) return null
     val root = view.rootView
     val raw = root.rootWindowInsets ?: return null
     val insets = WindowInsetsCompat.toWindowInsetsCompat(raw, root)
-    val frame = frameInWindow(view)
     val windowWidth = root.width.toFloat()
     val windowHeight = root.height.toFloat()
-    val width = view.width.toFloat()
-    val height = view.height.toFloat()
+    val width = frame.width()
+    val height = frame.height()
+    if (width <= 0f || height <= 0f) return null
 
     // The part of an inset (from the window's edges) that reaches into the view.
     fun overlap(i: Insets) =
@@ -110,33 +264,27 @@ internal object GSAMetrics {
       }
     }
 
-    // The window buttons in a caption bar (desktop windowing), which the platform reports from API 35.
     val systemBars = JSONArray()
-    if (Build.VERSION.SDK_INT >= 35) {
-      for (rect in raw.getBoundingRects(WindowInsets.Type.captionBar())) {
-        if (!rect.isEmpty) systemBars.put(local(rect))
-      }
+    for (rect in captionButtons(raw)) {
+      if (!rect.isEmpty) systemBars.put(local(rect))
     }
 
     val bounds = RectF(0f, 0f, width, height)
     val corners = JSONArray()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      for (position in CORNERS) {
-        val corner = raw.getRoundedCorner(position) ?: continue
-        val r = corner.radius.toFloat()
-        if (r <= 0f) continue
-        val cx = corner.center.x.toFloat()
-        val cy = corner.center.y.toFloat()
-        val square =
-            when (position) {
-              RoundedCorner.POSITION_TOP_LEFT -> RectF(cx - r, cy - r, cx, cy)
-              RoundedCorner.POSITION_TOP_RIGHT -> RectF(cx, cy - r, cx + r, cy)
-              RoundedCorner.POSITION_BOTTOM_RIGHT -> RectF(cx, cy, cx + r, cy + r)
-              else -> RectF(cx - r, cy, cx, cy + r)
-            }
-        square.offset(-frame.left, -frame.top)
-        if (square.intersect(bounds)) corners.put(rectJSON(square))
-      }
+    for (corner in roundedCorners(raw)) {
+      val r = corner.radius.toFloat()
+      if (r <= 0f) continue
+      val cx = corner.center.x.toFloat()
+      val cy = corner.center.y.toFloat()
+      val square =
+          when (corner.position) {
+            RoundedCorner.POSITION_TOP_LEFT -> RectF(cx - r, cy - r, cx, cy)
+            RoundedCorner.POSITION_TOP_RIGHT -> RectF(cx, cy - r, cx + r, cy)
+            RoundedCorner.POSITION_BOTTOM_RIGHT -> RectF(cx, cy, cx + r, cy + r)
+            else -> RectF(cx - r, cy, cx, cy + r)
+          }
+      square.offset(-frame.left, -frame.top)
+      if (square.intersect(bounds)) corners.put(rectJSON(square))
     }
 
     val android =
@@ -144,6 +292,9 @@ internal object GSAMetrics {
             .put("bars", overlap(insets.getInsets(BARS)))
             .put("caption", overlap(insets.getInsets(CAPTION)))
             .put("cutout", overlap(insets.getInsets(CUTOUT)))
+            // The part of the cutout inset that's a curved display edge (API 30+): in the cutout's inset, but not in
+            // its bounding rects, so a band with it in can't be broken down into the cameras.
+            .put("waterfall", overlap(insets.displayCutout?.waterfallInsets ?: Insets.NONE))
             .put("captionTransparent", appearance(view) and TRANSPARENT_CAPTION != 0)
             .put("corners", corners)
 
@@ -161,6 +312,8 @@ internal object GSAMetrics {
         .put("occlusions", occlusions)
         .put("divisions", divisions)
         .put("systemBars", systemBars)
+        // Android has no system tab bar. Reported as `null` anyway, as on iOS, so JS never has to guess.
+        .put("tabBarFrame", JSONObject.NULL)
         .put("barContainersVisible", false)
         .put("barItemsKnown", false)
         .put("reservedRegionsSupported", false)
@@ -262,20 +415,16 @@ internal object GSAMetrics {
                       .put("left", c.safeInsetLeft),
               )
               .put("boundingRects", JSONArray(c.boundingRects.map(::pxRect)))
+              .put("waterfallInsets", insetsJSON(c.waterfallInsets))
         }
     val caption = JSONArray()
-    if (Build.VERSION.SDK_INT >= 35) {
-      raw.getBoundingRects(WindowInsets.Type.captionBar()).forEach { caption.put(pxRect(it)) }
-    }
+    captionButtons(raw).forEach { caption.put(pxRect(it)) }
     val corners = JSONObject()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      for (position in CORNERS) {
-        val corner = raw.getRoundedCorner(position) ?: continue
-        corners.put(
-            position.toString(),
-            JSONObject().put("radius", corner.radius).put("centerX", corner.center.x).put("centerY", corner.center.y),
-        )
-      }
+    for (corner in roundedCorners(raw)) {
+      corners.put(
+          corner.position.toString(),
+          JSONObject().put("radius", corner.radius).put("centerX", corner.center.x).put("centerY", corner.center.y),
+      )
     }
     val folds = JSONArray()
     for (fold in GSAFolds.current(activity)) {
@@ -288,12 +437,8 @@ internal object GSAMetrics {
               .put("active", fold.active),
       )
     }
-    val appearance =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          decor.windowInsetsController?.systemBarsAppearance ?: 0
-        } else {
-          0
-        }
+    val appearance = appearance(decor)
+    val metricsFrame = windowFrame(decor)
     return out.put(
         "window",
         JSONObject()
@@ -306,7 +451,9 @@ internal object GSAMetrics {
             .put("folds", folds)
             .put("systemBarsAppearance", appearance)
             .put("captionTransparent", appearance and TRANSPARENT_CAPTION != 0)
-            .put("metrics", forView(decor, activity) ?: JSONObject.NULL),
+            // What the window's metrics are reported for: where JS's coordinates start, to the window's far edges.
+            .put("metricsFrame", pxRect(Rect().apply { metricsFrame.roundOut(this) }))
+            .put("metrics", forView(decor, activity, metricsFrame) ?: JSONObject.NULL),
     )
   }
 }

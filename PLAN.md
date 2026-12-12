@@ -1,5 +1,24 @@
 # react-native-granular-safe-areas: plan
 
+The working plan, kept as a record of how the library got here. The early sections (the design, the API sketch, the
+first phases and their status) use the names of the first implementation, and the phase statuses under
+[Next](#next-a-generic-zero-config-api-agreed-2026-11-20) use the names of the time, before 0.7.0 settled the API:
+
+| Then | Now |
+| --- | --- |
+| `GranularSafeAreaProvider` (`granular={false}`) | `SafeAreaScope` (`refine={false}`) |
+| `GranularSafeAreaView`, `useGranularSafeArea` | `SafeAreaView` |
+| `useGranularSafeAreaInsets(placement)` | `useSafeAreaInsetsFor(placement)` |
+| `useSystemControls`, `useTabBarEdge`, `useTabBarFrame`, `useBottomBarInset`, `useSharedTopBand` | `useSystemBars` |
+| `useSafeAreaFold` | `useSafeAreaDevice().fold` |
+| `SafeAreaAccessory` | `SafeAreaView`'s `accessory` prop |
+| `useSafeAreaViewInsets`, `useSafeAreaViewStyle` | `useParentSafeArea`, `useSafeAreaStyle` |
+| `GranularSafeAreaDebugOverlay` | `SafeAreaDebugOverlay` (`/diagnostics`) |
+| `VerticalBarBackButton`, `useVerticalBarBackButton` | `SystemBackButton` |
+
+[Where things stand](#where-things-stand-07x) describes the library as it is; the [README](README.md) and
+[docs/api.md](docs/api.md) are the reference.
+
 ## The problem
 
 On the iPhone Duo outer display (and the inner display in landscape), the status bar, the camera and the system's
@@ -226,8 +245,8 @@ The first implementation, under its old names. Where things stand now is under
 Built: the README describes it, and [docs/api.md](docs/api.md) is the reference. Nothing is published, so nothing old
 is kept around. In short:
 
-- **Nothing to set up.** No providers at the root or in modals; `GranularSafeAreaProvider` becomes optional (mocks,
-  `debug`, `granular={false}`, scoping a custom overlay).
+- **Nothing to set up.** No providers at the root or in modals; the provider becomes the optional `SafeAreaScope`
+  (mocks, `debug`, `refine={false}`, scoping a custom overlay).
 - **One component.** A drop-in `SafeAreaView`, prop-compatible with safe-area-context's, plus `offset` and `none`
   modes. The props-spreading hook goes; the manual hook stays as `useSafeAreaInsetsFor`.
 - **Bands by default, granular and moving on request.** Every view measures itself and works out the inset it needs,
@@ -238,8 +257,8 @@ is kept around. In short:
   acts like the default there.
 - **Reanimated, optionally.** A `/reanimated` entry with `AnimatedSafeAreaView`: `transition` animates inset changes
   with any Reanimated animation, `insets` exposes them as a shared value for animations of your own.
-- **Generic concepts.** Region kinds `status`, `cutout`, `controls`, `fold`, `inset`; `useSystemControls` instead of
-  the vertical bar; `SystemBackButton` instead of `VerticalBarBackButton`. Platform-specific facts go into per-platform
+- **Generic concepts.** Region kinds `status`, `cutout`, `controls`, `fold`, `inset`; `useSystemBars` (first
+  `useSystemControls`) instead of the vertical bar; `SystemBackButton` instead of `VerticalBarBackButton`. Platform-specific facts go into per-platform
   builders on a shared core.
 - **More platforms on the same model.** Android natively (cutouts, caption bars in desktop windowing, folds), iPad
   window controls, and possibly the title-bar area of desktop PWAs.
@@ -381,13 +400,53 @@ the camera and the corners at its ends; a top band made only of a transparent ca
 Verified in portrait and both landscapes: edge markers move only beside the camera and corners, dynamic and springy
 pills follow it (so Reanimated's UI-thread events work on Android), the trip screen's badge, accessory and list, and
 the overlays ignoring the accessory. Not exercised on a device: folds, desktop caption bars, React Native's `Modal`
-(its own window), `underlying`. No system back button slot on Android. Static views measure before every frame there
-(cheap) rather than after each mounting transaction. Fixtures `pixel10Portrait` and `pixel10Landscape`, recorded.
+(its own window), `underlying`. No system back button slot on Android. Static views measured before every frame there
+at first, rather than after each mounting transaction (since 0.7.x they measure after each one; see
+[Where things stand](#where-things-stand-07x)). Fixtures `pixel10Portrait` and `pixel10Landscape`, recorded.
 
-**Phase 7 status (2026-11-20): done, except publishing.** `/jest` (a mock with the main entry's every export, checked
-by the type checker), `/testing` (geometry, metrics, store), README rewritten around the API as built,
-[docs/api.md](docs/api.md) as the reference, and the example running without a provider. Web scroll-view detection
-reads the DOM's scroll containers. The PWA title-bar area isn't supported. Publishing is left to the maintainer.
+**Phase 7 status (2026-11-20): done, except publishing.** `/jest` (a mock of the main entry's exports; since checked
+against every other entry's types by `src/__tests__/jestMockTypes.test.ts`), `/testing` (geometry, metrics, store),
+README rewritten around the API as built, [docs/api.md](docs/api.md) as the reference, and the example running without
+a provider. Web scroll-view detection reads the DOM's scroll containers. The PWA title-bar area isn't supported.
+Publishing is left to the maintainer.
+
+## Where things stand (0.7.x)
+
+- **Zero config.** Views and hooks outside any `SafeAreaScope` use the default store: a window observer on each
+  platform sends the window's metrics, and JS builds the regions. `SafeAreaScope` is optional: a mocked device, a
+  custom overlay with regions in its own coordinates, `refine={false}`, `debug`, `active={false}`, `defaults`.
+- **Which space a native view measures in** comes from JS, not from guessing in the view hierarchy. Each
+  `SafeAreaScope` has a `scopeId` (unique, from 1); its store passes it to every native view it gives regions to
+  (`SafeAreaView`, `AnimatedSafeAreaView`, `useSafeAreaStyle`'s probe, `SystemBackButton`'s anchor), and its native
+  provider registers under it. `0` is the default store's space: the view's window on iOS, the followed activity's
+  decor view on Android. On iOS a view measures in the registered provider when it's in the same window, in the window
+  shifted by the provider's last origin when a full-screen modal took the provider out of every window, and otherwise
+  keeps what it has; on Android it measures in the provider whenever it's attached, as views map across windows there.
+  Views inside a scope in React measure relative to it wherever a portal or modal takes them; views outside it,
+  including other views in the same window, keep using the window.
+- **Dynamic views on iOS** observe every view between themselves and their scope's provider, or the window when they
+  have no scope or sit outside the provider, and measure once per frame: a shared main run-loop observer runs just
+  before Core Animation's commit (order 1999999, in common modes). A change made during the commit's own layout pass is
+  measured straight away, so it stays in the same frame; mounting transactions measure at their end.
+- **Android** measures dynamic views before every frame, and static ones after each React Native mounting transaction
+  (`UIManagerListener.didMountItems`, in `GSAMounts.kt`), after Android layout passes, prop changes and attach. Fabric
+  lays views out with direct `layout()` calls, so an ancestor moving never causes a global layout on its own.
+  Measuring is one walk up the tree with no allocations, and the insets are worked out again only when its result
+  changed.
+- **The window observer.** On iOS it follows the window that holds React Native's root view (the key one if there are
+  several), keeps one handler per React Native instance (`GSAModule`), runs only while JS listens, and stops when the
+  last module is invalidated. On Android each React instance has its own observer, holding its activity weakly; window
+  metrics start at React Native's viewport offset, capped at where the activity's content starts.
+- **The native bridge** is `src/nativeBridge.native.tsx` on iOS and Android (where once there were `nativeBridge.ios.ts`
+  and `nativeBridge.android.tsx`), and `src/nativeBridge.tsx` on the web. `tsconfig.ios.json` and
+  `tsconfig.android.json` typecheck the native resolution.
+- **The tab bar** comes only from what the platform reports (`tabBarFrame`, always present, `null` without one, always
+  `null` on Android); it's never inferred from other bars.
+- **Diagnostics** (`/diagnostics`): `checkDiagnostics` fails what `detectMetricsFallback` would fall back on, and
+  `useSafeAreaDiagnostics` forces whole bands while a check fails, in every registered store that isn't mocked
+  (`observeStores` in `src/refresh.ts`), checking again as the metrics change.
+- **Tests**: `/jest` stands in for every other entry point, ships as CommonJS too, and is checked against their types by
+  `src/__tests__/jestMockTypes.test.ts`; CI loads the packed package in a project with React Native's Jest preset.
 
 ## Decisions (defaults chosen, change any)
 

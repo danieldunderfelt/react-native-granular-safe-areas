@@ -7,8 +7,14 @@ import {
   safeAreaViewInsets,
   trackedRegions,
 } from '../geometry';
+import { detectMetricsFallback } from '../fallback';
 import { parseMetrics } from '../metrics';
-import type { GranularSafeAreaMetrics, Rect } from '../types';
+import type {
+  GranularSafeAreaMetrics,
+  Rect,
+  SafeAreaRegion,
+  SafeAreaRegionKind,
+} from '../types';
 
 const ZERO = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -90,16 +96,25 @@ const desktop = android({
 const pixel10Portrait = fixtures.pixel10Portrait;
 const pixel10Landscape = fixtures.pixel10Landscape;
 
-const band = (edge: 'top' | 'right' | 'bottom' | 'left', frame: Rect) => ({
+const band = (
+  edge: 'top' | 'right' | 'bottom' | 'left',
+  frame: Rect,
+  kinds?: SafeAreaRegionKind[]
+) => ({
   kind: 'inset' as const,
   edge,
   frame,
+  ...(kinds && { kinds }),
 });
+
+/** The bands as a regular safe area has them, without what's known to be in them. */
+const plainBands = (regions: readonly SafeAreaRegion[]) =>
+  regions.map(({ kinds: _kinds, ...region }) => region);
 
 describe('buildRegions on Android', () => {
   it('breaks a band made only of the cutout down into the camera and the rounded corners', () => {
     expect(buildRegions(landscape)).toEqual([
-      band('top', { x: 0, y: 0, width: 915, height: 24 }),
+      band('top', { x: 0, y: 0, width: 915, height: 24 }, ['inset', 'status']),
       band('bottom', { x: 0, y: 388, width: 915, height: 24 }),
       {
         kind: 'cutout',
@@ -121,16 +136,20 @@ describe('buildRegions on Android', () => {
 
   it('keeps bands with the status or navigation bar in them whole', () => {
     expect(buildRegions(portrait)).toEqual([
-      band('top', { x: 0, y: 0, width: 412, height: 52 }),
+      band('top', { x: 0, y: 0, width: 412, height: 52 }, [
+        'inset',
+        'status',
+        'cutout',
+      ]),
       band('bottom', { x: 0, y: 891, width: 412, height: 24 }),
     ]);
   });
 
   it('keeps every band whole without refining', () => {
     expect(buildRegions(landscape, { granular: false })).toEqual([
-      band('top', { x: 0, y: 0, width: 915, height: 24 }),
+      band('top', { x: 0, y: 0, width: 915, height: 24 }, ['inset', 'status']),
       band('bottom', { x: 0, y: 388, width: 915, height: 24 }),
-      band('left', { x: 0, y: 0, width: 52, height: 412 }),
+      band('left', { x: 0, y: 0, width: 52, height: 412 }, ['inset', 'cutout']),
     ]);
   });
 
@@ -144,25 +163,25 @@ describe('buildRegions on Android', () => {
       },
     });
     expect(buildRegions(buttons)).toEqual([
-      band('top', { x: 0, y: 0, width: 915, height: 24 }),
-      band('left', { x: 0, y: 0, width: 52, height: 412 }),
+      band('top', { x: 0, y: 0, width: 915, height: 24 }, ['inset', 'status']),
+      band('left', { x: 0, y: 0, width: 52, height: 412 }, ['inset', 'cutout']),
     ]);
   });
 
   it('keeps a cutout band whole when no camera was found in it', () => {
     expect(buildRegions({ ...landscape, occlusions: [] })).toContainEqual(
-      band('left', { x: 0, y: 0, width: 52, height: 412 })
+      band('left', { x: 0, y: 0, width: 52, height: 412 }, ['inset', 'cutout'])
     );
   });
 
   it('keeps every band whole without the breakdown, like a regular safe area', () => {
     const { android: _android, ...plain } = landscape;
     expect(buildRegions(plain)).toEqual(
-      buildRegions(landscape, { granular: false })
+      plainBands(buildRegions(landscape, { granular: false }))
     );
     expect(
       buildRegions(metricsFromInsets(915, 412, landscape.insets, 'android'))
-    ).toEqual(buildRegions(landscape, { granular: false }));
+    ).toEqual(plainBands(buildRegions(landscape, { granular: false })));
   });
 
   it('breaks a transparent caption bar down into its window buttons', () => {
@@ -186,13 +205,19 @@ describe('buildRegions on Android', () => {
       android: { ...desktop.android!, captionTransparent: false },
     });
     expect(buildRegions(opaque)).toEqual([
-      band('top', { x: 0, y: 0, width: 800, height: 40 }),
+      band('top', { x: 0, y: 0, width: 800, height: 40 }, [
+        'inset',
+        'controls',
+      ]),
     ]);
   });
 
   it('keeps a caption bar whole when the platform says nothing about its buttons', () => {
     expect(buildRegions({ ...desktop, systemBars: [] })).toEqual([
-      band('top', { x: 0, y: 0, width: 800, height: 40 }),
+      band('top', { x: 0, y: 0, width: 800, height: 40 }, [
+        'inset',
+        'controls',
+      ]),
     ]);
   });
 
@@ -206,6 +231,7 @@ describe('buildRegions on Android', () => {
       kind: 'fold',
       edge: null,
       frame: { x: 0, y: 440, width: 412, height: 0 },
+      orientation: 'horizontal',
     });
     expect(buildRegions(folded).filter((r) => r.kind === 'fold')).toHaveLength(
       1
@@ -213,17 +239,75 @@ describe('buildRegions on Android', () => {
   });
 });
 
+describe('a waterfall display', () => {
+  // The left band is the display cutout, made of the waterfall's curved edge and the camera in it.
+  const curved = android({
+    ...landscape,
+    android: {
+      ...landscape.android!,
+      waterfall: { top: 0, right: 0, bottom: 0, left: 12 },
+    },
+  });
+
+  it('keeps the cutout band on a curved edge whole', () => {
+    expect(buildRegions(curved)).toEqual(
+      buildRegions(curved, { granular: false })
+    );
+    expect(buildRegions(curved)).toContainEqual(
+      band('left', { x: 0, y: 0, width: 52, height: 412 }, ['inset', 'cutout'])
+    );
+  });
+
+  it("doesn't count it as a fallback, since the band has nothing to break down into", () => {
+    expect(detectMetricsFallback(curved)).toBeNull();
+    expect(detectMetricsFallback({ ...curved, occlusions: [] })).toBeNull();
+  });
+
+  it('still breaks down a cutout band on an edge that is straight', () => {
+    const otherEdge = android({
+      ...landscape,
+      android: {
+        ...landscape.android!,
+        waterfall: { top: 0, right: 12, bottom: 0, left: 0 },
+      },
+    });
+    expect(buildRegions(otherEdge)).toEqual(buildRegions(landscape));
+  });
+
+  it('moves the waterfall with a provider that starts inside the window', () => {
+    const sub = metricsForSubrect(curved, {
+      x: 5,
+      y: 0,
+      width: 910,
+      height: 412,
+    });
+    expect(sub.android?.waterfall).toEqual({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 7,
+    });
+  });
+});
+
 describe('recorded on the Pixel 10 emulator', () => {
   it('keeps the portrait bands whole: the camera is inside the status bar band', () => {
     expect(buildRegions(pixel10Portrait)).toEqual([
-      band('top', { x: 0, y: 0, width: 411.429, height: 54.095 }),
+      band('top', { x: 0, y: 0, width: 411.429, height: 54.095 }, [
+        'inset',
+        'status',
+        'cutout',
+      ]),
       band('bottom', { x: 0, y: 875.429, width: 411.429, height: 48 }),
     ]);
   });
 
   it('breaks the landscape cutout band down into the camera and the corners', () => {
     expect(buildRegions(pixel10Landscape)).toEqual([
-      band('top', { x: 0, y: 0, width: 923.429, height: 52.19 }),
+      band('top', { x: 0, y: 0, width: 923.429, height: 52.19 }, [
+        'inset',
+        'status',
+      ]),
       band('right', { x: 875.429, y: 0, width: 48, height: 411.429 }),
       {
         kind: 'cutout',
@@ -351,7 +435,23 @@ describe('Android insets', () => {
 describe('parseMetrics on Android', () => {
   it('keeps the breakdown of the insets', () => {
     const parsed = parseMetrics(JSON.stringify(landscape));
-    expect(parsed).toEqual(landscape);
+    // A native side older than the waterfall insets reports none.
+    expect(parsed).toEqual({
+      ...landscape,
+      android: { ...landscape.android!, waterfall: ZERO },
+    });
+    for (const fixture of [pixel10Portrait, pixel10Landscape]) {
+      expect(parseMetrics(JSON.stringify(fixture))).toEqual(fixture);
+    }
+    const waterfall = { top: 0, right: 0, bottom: 0, left: 12 };
+    expect(
+      parseMetrics(
+        JSON.stringify({
+          ...landscape,
+          android: { ...landscape.android, waterfall },
+        })
+      )?.android?.waterfall
+    ).toEqual(waterfall);
   });
 
   it('drops an incomplete breakdown, which keeps the bands whole', () => {
@@ -360,7 +460,7 @@ describe('parseMetrics on Android', () => {
     );
     expect(parsed?.android).toBeUndefined();
     expect(buildRegions(parsed!)).toEqual(
-      buildRegions(landscape, { granular: false })
+      plainBands(buildRegions(landscape, { granular: false }))
     );
   });
 });
