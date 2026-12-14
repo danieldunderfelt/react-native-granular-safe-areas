@@ -6,7 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// are the visible UITabBar, UIToolbar and UINavigationBar views, plus the item groups (glass capsules) of the floating
 /// bar containers that hold bar items since iOS 26, including the iPhone Duo's vertical bar.
 /// `containersVisible` says whether a container that can put bars in the vertical column is showing, and
-/// `barItemsKnown` whether floating bar containers were found, so `barViews` lists every bar item, even none.
+/// `barItemsKnown` whether each visible navigator has a recognized floating bar container, even an empty one.
 @interface GSAWindowBars : NSObject
 @property (nonatomic, readonly) NSArray<UIView *> *barViews;
 @property (nonatomic, readonly) NSArray<UIView *> *tabBarViews;

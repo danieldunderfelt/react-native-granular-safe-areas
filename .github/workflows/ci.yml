@@ -110,6 +110,9 @@ jobs:
         run: |
           pnpm turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}"
 
+      - name: Check iOS layout vectors
+        run: node .github/scripts/check-solvers.mjs --ios
+
   build-android:
     runs-on: ubuntu-latest
 
@@ -141,7 +144,6 @@ jobs:
           fi
 
       - name: Install JDK
-        if: env.turbo_cache_hit != 1
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: zulu
@@ -154,7 +156,6 @@ jobs:
           /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
 
       - name: Cache Gradle
-        if: env.turbo_cache_hit != 1
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -174,6 +175,9 @@ jobs:
           JAVA_OPTS: -XX:MaxHeapSize=6g
         run: |
           pnpm turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+
+      - name: Check Android layout vectors
+        run: node .github/scripts/check-solvers.mjs --android
 
   build-web:
     runs-on: ubuntu-latest

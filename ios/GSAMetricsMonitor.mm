@@ -8,14 +8,12 @@ static void *GSABarLayerContext = &GSABarLayerContext;
 /// start of an animation, so a change is seen as soon as it begins, not when it ends.
 static NSArray<NSString *> *GSAObservedBarKeys(void)
 {
-  return @[ @"bounds", @"position", @"hidden", @"opacity" ];
+  static NSArray<NSString *> *keys = @[ @"bounds", @"position", @"transform", @"hidden", @"opacity", @"masksToBounds" ];
+  return keys;
 }
 
-/// How often to re-scan while there is something that no callback fully covers: UIKit bars (a tab switch adds and
-/// removes bars without telling anyone) or a side column the system may put bars in (iPhone Duo). One walk of the view
-/// hierarchy, and the timer's tolerance lets the system batch it with other wake-ups. Apps without UIKit bars on
-/// devices without a side column never run it. Every monitor shares one timer, which stops while the app is in the
-/// background.
+/// A navigator can reveal its first bar without moving any provider or previously visible bar. Every live monitor
+/// shares one timer and one scan per window. It stops while the app is in the background.
 static const NSTimeInterval GSAWatchdogInterval = 1.0;
 
 /// The shortest time between two scans of a window's bars by a monitor. JS asks for one whenever views mount (each
@@ -170,7 +168,7 @@ static void GSAObserveApplicationState(void)
 {
   UIView *view = _view;
   UIWindow *window = GSAWindowOf(view);
-  if (window == nil) {
+  if (_paused || window == nil) {
     return;
   }
   BOOL hasHinge = _hasHinge || update.hinge != nil;
@@ -236,8 +234,30 @@ static void GSAObserveApplicationState(void)
 
 #pragma mark - Host callbacks
 
+- (void)setPaused:(BOOL)paused
+{
+  if (_paused == paused) {
+    return;
+  }
+  _paused = paused;
+  if (paused) {
+    [self stop];
+    if (_hingeInteraction != nil) {
+      [_view removeInteraction:_hingeInteraction];
+    }
+  } else {
+    if (_hingeInteraction != nil) {
+      [_view addInteraction:_hingeInteraction];
+    }
+    [self viewDidMoveToWindow];
+  }
+}
+
 - (void)viewDidMoveToWindow
 {
+  if (_paused) {
+    return;
+  }
   UIView *view = _view;
   [self observeWindowTraits];
   if (view.window != nil) {
@@ -263,7 +283,7 @@ static void GSAObserveApplicationState(void)
 {
   // Only the host's own size or position can change what it reports; everything else has its own callback.
   UIView *view = _view;
-  if (view.window == nil) {
+  if (_paused || view.window == nil) {
     return;
   }
   CGRect frameInWindow = [view convertRect:view.bounds toView:nil];
@@ -300,6 +320,9 @@ static void GSAObserveApplicationState(void)
 
 - (void)viewUpdateConstraints
 {
+  if (_paused) {
+    return;
+  }
   UIView *view = _view;
   if (view != nil) {
     GSAObserveReservedRegions(view);
@@ -324,6 +347,9 @@ static void GSAObserveApplicationState(void)
 
 - (void)refresh
 {
+  if (_paused) {
+    return;
+  }
   [self rescanBars];
   [self scheduleUpdate];
 }
@@ -402,6 +428,9 @@ static void GSAObserveApplicationState(void)
 /// every other monitor's.
 - (void)scheduleUpdate
 {
+  if (_paused || _view.window == nil) {
+    return;
+  }
   [GSAPendingMonitors() addObject:self];
   if (GSAReportScheduled) {
     return;
@@ -423,7 +452,7 @@ static void GSAObserveApplicationState(void)
 {
   UIView *view = _view;
   UIWindow *window = view.window;
-  if (view == nil || window == nil || CGSizeEqualToSize(view.bounds.size, CGSizeZero)) {
+  if (_paused || view == nil || window == nil || view.bounds.size.width <= 0 || view.bounds.size.height <= 0) {
     return;
   }
   if (_barsCache == nil) {
@@ -439,7 +468,7 @@ static void GSAObserveApplicationState(void)
     return;
   }
   [self observeBars:_barsCache.barViews];
-  [self setWatchdogRunning:metrics[@"verticalBarEdge"] != NSNull.null || _barsCache.barViews.count > 0];
+  [self setWatchdogRunning:YES];
 
   NSString *payload = GSAJSONString(metrics);
   if (payload.length == 0 || [payload isEqualToString:_lastPayload]) {
@@ -453,10 +482,17 @@ static void GSAObserveApplicationState(void)
 
 - (void)observeBars:(NSArray<UIView *> *_Nullable)bars
 {
-  NSMutableArray<CALayer *> *layers = [NSMutableArray arrayWithCapacity:bars.count];
+  // A wrapper can move or fade the whole bar without changing the bar's own layer. Observe shared ancestors once.
+  NSMutableOrderedSet<CALayer *> *unique = [NSMutableOrderedSet orderedSetWithCapacity:bars.count];
   for (UIView *bar in bars) {
-    [layers addObject:bar.layer];
+    for (UIView *node = bar; node != nil && node != bar.window; node = node.superview) {
+      if ([unique containsObject:node.layer]) {
+        break;
+      }
+      [unique addObject:node.layer];
+    }
   }
+  NSArray<CALayer *> *layers = unique.array;
   if ([layers isEqualToArray:_observedLayers ?: @[]]) {
     return;
   }
@@ -521,14 +557,28 @@ static void GSAObserveApplicationState(void)
     [self updateWatchdog];
     return;
   }
+  NSMapTable<UIWindow *, GSAWindowBars *> *scans = [NSMapTable strongToStrongObjectsMapTable];
   for (GSAMetricsMonitor *monitor in monitors) {
     // A scene in the background shows nothing that can change; it's read again when it becomes active.
     UIView *view = monitor->_view;
-    UIWindowScene *scene = view != nil ? GSAWindowOf(view).windowScene : nil;
-    if (scene != nil && scene.activationState == UISceneActivationStateBackground) {
+    UIWindow *window = view.window;
+    if (window == nil || monitor.isPaused || window.windowScene.activationState == UISceneActivationStateBackground) {
       continue;
     }
-    [monitor refresh];
+    GSAWindowBars *bars = [scans objectForKey:window];
+    if (bars == nil) {
+      bars = [GSAWindowBars scanForView:window];
+      [scans setObject:bars forKey:window];
+    }
+    GSAWindowBars *previous = monitor->_barsCache;
+    monitor->_barsCache = bars;
+    monitor->_lastScanTime = CACurrentMediaTime();
+    // Nothing to remeasure in an unchanged empty hierarchy. Avoid rebuilding and serializing every scope.
+    if (previous != nil && previous.barViews.count == 0 && bars.barViews.count == 0 &&
+        previous.containersVisible == bars.containersVisible && previous.barItemsKnown == bars.barItemsKnown) {
+      continue;
+    }
+    [monitor scheduleUpdate];
   }
 }
 

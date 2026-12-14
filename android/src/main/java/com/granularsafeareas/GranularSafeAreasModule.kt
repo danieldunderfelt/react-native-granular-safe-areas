@@ -14,19 +14,21 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
    */
   @Volatile private var windowMetrics: String? = null
 
-  /** Whether JS follows the window's metrics (`observeWindow`). Only used on the UI thread. */
-  private var observing = false
+  /** One subscription per bundled listener. Only used on the UI thread. */
+  private var subscribers = 0
+  private var invalidated = false
 
   private val window =
       GSAWindowObserver(reactContext) { json ->
         windowMetrics = json
-        if (observing) emitOnWindowMetricsChange(json)
+        if (subscribers > 0) emitOnWindowMetricsChange(json)
+        true
       }
 
   init {
     reactContext.addLifecycleEventListener(this)
-    // Follows the window from the start, so the constants have its metrics as soon as it's laid out.
-    UiThreadUtil.runOnUiThread { window.follow(reactApplicationContext.currentActivity) }
+    // Seed the constants once. Only an active JS subscription needs pre-draw and fold listeners.
+    UiThreadUtil.runOnUiThread { windowMetrics = readWindowMetrics() }
   }
 
   /**
@@ -49,7 +51,9 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
   override fun getDiagnostics(promise: Promise) {
     UiThreadUtil.runOnUiThread {
       try {
-        promise.resolve(GSAMetrics.diagnostics(reactApplicationContext.currentActivity).toString(2))
+        val activity = reactApplicationContext.currentActivity
+        if (subscribers > 0) window.follow(activity)
+        promise.resolve(GSAMetrics.diagnostics(activity).toString(2))
       } catch (error: Exception) {
         promise.reject("diagnostics", error)
       }
@@ -58,9 +62,17 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
 
   override fun observeWindow() {
     UiThreadUtil.runOnUiThread {
-      observing = true
+      if (invalidated) return@runOnUiThread
+      subscribers++
       window.follow(reactApplicationContext.currentActivity)
-      window.resetReported()
+      // A new monitor reports on attach. Deliver the latest value to a second bundled listener too.
+      if (subscribers > 1) window.resetReported()
+    }
+  }
+
+  override fun stopObservingWindow() {
+    UiThreadUtil.runOnUiThread {
+      if (subscribers > 0 && --subscribers == 0) window.release()
     }
   }
 
@@ -69,6 +81,10 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
   }
 
   override fun onHostResume() {
+    if (subscribers == 0) {
+      windowMetrics = readWindowMetrics()
+      return
+    }
     window.follow(reactApplicationContext.currentActivity)
     window.refresh()
   }
@@ -78,11 +94,16 @@ class GranularSafeAreasModule(reactContext: ReactApplicationContext) :
   /** Lets the destroyed activity's window go. The next activity to resume is followed instead. */
   override fun onHostDestroy() {
     window.release()
+    windowMetrics = null
   }
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
-    UiThreadUtil.runOnUiThread { window.stop() }
+    UiThreadUtil.runOnUiThread {
+      invalidated = true
+      subscribers = 0
+      window.stop()
+    }
     super.invalidate()
   }
 

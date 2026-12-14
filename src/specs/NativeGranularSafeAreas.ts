@@ -16,6 +16,8 @@ export interface Spec extends TurboModule {
    * starting with the current ones.
    */
   observeWindow(): void;
+  /** Balances one observeWindow call when the last JS consumer leaves. */
+  stopObservingWindow(): void;
   /** Re-reads the window's metrics, e.g. after navigation changed the bars. Reports only if something changed. */
   refreshWindow(): void;
   /** `GranularSafeAreaMetrics` for the app's window as JSON, whenever they change. */

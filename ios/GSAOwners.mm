@@ -1,4 +1,5 @@
 #import "GSAOwners.h"
+#import "GSAOwnerKey.h"
 
 #import <objc/runtime.h>
 
@@ -30,23 +31,62 @@ NSInteger GSAOwnerIdForView(UIView *view)
   return ownerId;
 }
 
-void GSARegisterOwner(NSInteger ownerId, UIView *view)
+static NSNumber *GSAOwnerKey(NSInteger ownerId, NSInteger surfaceId)
 {
-  if (ownerId != 0) {
-    [GSAViewsById() setObject:view forKey:@(ownerId)];
+  const uint64_t value = GSAOwnerKeyValue(static_cast<int32_t>(ownerId), static_cast<int32_t>(surfaceId));
+  return value == 0 ? nil : @(value);
+}
+
+static char GSARegisteredKey;
+
+void GSARegisterOwner(NSInteger ownerId, NSInteger surfaceId, UIView *view)
+{
+  NSNumber *key = GSAOwnerKey(ownerId, surfaceId);
+  if ([key isEqual:objc_getAssociatedObject(view, &GSARegisteredKey)]) {
+    return;
+  }
+  GSAUnregisterOwner(view);
+  if (key != nil) {
+    objc_setAssociatedObject(view, &GSARegisteredKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [GSAViewsById() setObject:view forKey:key];
   }
 }
 
-void GSAUnregisterOwner(NSInteger ownerId, UIView *view)
+void GSAUnregisterOwner(UIView *view)
 {
-  if (ownerId != 0 && [GSAViewsById() objectForKey:@(ownerId)] == view) {
-    [GSAViewsById() removeObjectForKey:@(ownerId)];
+  NSNumber *key = objc_getAssociatedObject(view, &GSARegisteredKey);
+  if (key != nil) {
+    if ([GSAViewsById() objectForKey:key] == view) {
+      [GSAViewsById() removeObjectForKey:key];
+    }
+    objc_setAssociatedObject(view, &GSARegisteredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
 }
 
-UIView *_Nullable GSAOwnerView(NSInteger ownerId)
+UIView *_Nullable GSAOwnerView(NSInteger ownerId, NSInteger surfaceId)
 {
-  return ownerId != 0 ? [GSAViewsById() objectForKey:@(ownerId)] : nil;
+  NSNumber *key = GSAOwnerKey(ownerId, surfaceId);
+  return key != nil ? [GSAViewsById() objectForKey:key] : nil;
+}
+
+CGRect GSAVisibleFrame(UIView *view)
+{
+  UIWindow *window = view.window;
+  if (window == nil) {
+    return CGRectNull;
+  }
+  CGRect frame = [view convertRect:view.bounds toView:window];
+  CGFloat opacity = 1;
+  for (UIView *node = view; node != nil; node = node.superview) {
+    opacity *= node.layer.opacity;
+    if (node.hidden || node.layer.hidden || opacity < 0.01) {
+      return CGRectNull;
+    }
+    if (node == window || node.clipsToBounds || node.layer.masksToBounds) {
+      frame = CGRectIntersection(frame, [node convertRect:node.bounds toView:window]);
+    }
+  }
+  return CGRectIsEmpty(frame) ? CGRectNull : frame;
 }
 
 UIView *_Nullable GSAScreenView(UIView *view)
@@ -134,16 +174,17 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
   NSArray<NSString *> *_scrollViewLayerKeys;
   NSArray<NSString *> *_layerKeys;
   void (^_onChange)(BOOL scrolled);
-  NSArray<UIView *> *_Nullable _observed;
+  NSHashTable<UIView *> *_observed;
 }
 
 - (instancetype)initWithAppearance:(BOOL)appearance onChange:(void (^)(BOOL scrolled))onChange
 {
   if (self = [super init]) {
     _scrollViewLayerKeys =
-        appearance ? @[ @"position", @"transform", @"hidden", @"opacity" ] : @[ @"position", @"transform" ];
+        appearance ? @[ @"position", @"transform", @"hidden", @"opacity", @"masksToBounds" ] : @[ @"position", @"transform" ];
     _layerKeys = [_scrollViewLayerKeys arrayByAddingObject:@"bounds"];
     _onChange = [onChange copy];
+    _observed = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
   }
   return self;
 }
@@ -153,13 +194,23 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
   [self stop];
 }
 
-- (void)observe:(NSArray<UIView *> *)views
+- (void)observeFrom:(UIView *)first until:(UIView *)end
 {
-  if ([views isEqualToArray:_observed ?: @[]]) {
+  NSUInteger count = 0;
+  BOOL same = YES;
+  for (UIView *view = first; view != nil && view != end; view = view.superview) {
+    count++;
+    if (![_observed containsObject:view]) {
+      same = NO;
+      break;
+    }
+  }
+  if (same && count == _observed.count) {
     return;
   }
   [self stop];
-  for (UIView *view in views) {
+  for (UIView *view = first; view != nil && view != end; view = view.superview) {
+    [_observed addObject:view];
     const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
     for (NSString *key in scrollView ? _scrollViewLayerKeys : _layerKeys) {
       [view.layer addObserver:self forKeyPath:key options:0 context:GSAAncestorLayerContext];
@@ -168,7 +219,6 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
       [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAAncestorScrollContext];
     }
   }
-  _observed = [views copy];
 }
 
 - (void)stop
@@ -182,7 +232,7 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
       [view removeObserver:self forKeyPath:@"contentOffset" context:GSAAncestorScrollContext];
     }
   }
-  _observed = nil;
+  [_observed removeAllObjects];
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath
@@ -201,8 +251,8 @@ static void *GSAAncestorScrollContext = &GSAAncestorScrollContext;
 
 #pragma mark - Updating once per frame
 
-/// The order of the run-loop observer Core Animation commits the main thread's implicit transaction in, when the run
-/// loop is about to wait for something to do (and when it exits). UIKit lays views out in that commit.
+/// Observed ordering of Core Animation's implicit commit. This is a timing optimization, not a UIKit guarantee.
+/// A change that misses this pass is also scheduled on the main queue.
 static const CFIndex GSACoreAnimationCommitOrder = 2000000;
 
 typedef NS_ENUM(NSInteger, GSARunLoopPhase) {
@@ -305,9 +355,17 @@ void GSAUpdateBeforeCommit(id<GSABeforeCommitUpdating> target)
   }
   GSAObserveRunLoop();
   [GSAPendingUpdates() addObject:target];
-  if (!GSAUpdating && GSAPhase != GSARunLoopPhaseRunning) {
-    // The updates for this pass have run already: have the run loop go round once more instead of waiting.
-    CFRunLoopWakeUp(CFRunLoopGetMain());
+  static BOOL lateUpdateScheduled = NO;
+  if (!GSAUpdating && GSAPhase != GSARunLoopPhaseRunning && !lateUpdateScheduled) {
+    // Late UIKit changes can happen after our pre-commit observer. Drain on the next main turn even if there
+    // are no more events. The pending set is weak and another commit may already have consumed the work.
+    lateUpdateScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      lateUpdateScheduled = NO;
+      if (GSAPendingUpdates().count > 0) {
+        GSARunPendingUpdates();
+      }
+    });
   }
 }
 

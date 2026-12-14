@@ -19,10 +19,23 @@ class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewG
 
   /** The id this provider is registered under, or 0. */
   private var scopeId = 0
+  private var paused = false
+
+  internal fun setPaused(value: Boolean) {
+    if (paused == value) return
+    paused = value
+    if (paused) {
+      monitor.detach()
+    } else {
+      // The store could be showing a mock, even if real metrics have not changed.
+      monitor.resetReported()
+      if (isAttachedToWindow) monitor.attach()
+    }
+  }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    monitor.attach()
+    if (!paused) monitor.attach()
   }
 
   override fun onDetachedFromWindow() {
@@ -59,9 +72,17 @@ class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewG
 }
 
 class GSAProviderViewManager : ReactViewManager() {
+  // Older RN releases also enable recycling on subclasses. These views own per-mount observers and reports.
+  override fun prepareToRecycleView(reactContext: ThemedReactContext, view: ReactViewGroup): ReactViewGroup? = null
+
   override fun getName() = NAME
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup = GSAProviderView(context)
+
+  @ReactProp(name = "paused")
+  fun setPaused(view: ReactViewGroup, value: Boolean) {
+    (view as? GSAProviderView)?.setPaused(value)
+  }
 
   @ReactProp(name = "scopeId", defaultInt = 0)
   fun setScopeId(view: ReactViewGroup, value: Int) {

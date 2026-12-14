@@ -9,9 +9,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// A region names its view by id, because regions travel through JS as plain numbers. UIKit bars get positive ids here;
 /// views created from JS bring their own negative ids. 0 means no owner: system UI, which covers everything.
 FOUNDATION_EXTERN NSInteger GSAOwnerIdForView(UIView *view);
-FOUNDATION_EXTERN void GSARegisterOwner(NSInteger ownerId, UIView *view);
-FOUNDATION_EXTERN void GSAUnregisterOwner(NSInteger ownerId, UIView *view);
-FOUNDATION_EXTERN UIView *_Nullable GSAOwnerView(NSInteger ownerId);
+FOUNDATION_EXTERN void GSARegisterOwner(NSInteger ownerId, NSInteger surfaceId, UIView *view);
+FOUNDATION_EXTERN void GSAUnregisterOwner(UIView *_Nullable view);
+FOUNDATION_EXTERN UIView *_Nullable GSAOwnerView(NSInteger ownerId, NSInteger surfaceId);
+
+/// The part of a view still visible through its ancestors, in window coordinates. Null when hidden or detached.
+FOUNDATION_EXTERN CGRect GSAVisibleFrame(UIView *view);
 
 /// Whether `view` is drawn on top of `other`: where their branches of the view hierarchy meet, `view`'s comes later
 /// (or has the higher `zPosition`, which is how React Native's `zIndex` is applied). A presented sheet or modal is drawn
@@ -35,8 +38,7 @@ FOUNDATION_EXTERN BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordina
 
 /// Observes the views between a view and one of its ancestors with key-value observing, so the view can follow them as
 /// they move: their layers' position, bounds and transform, and a scroll view's content offset instead of its layer's
-/// bounds. With `appearance`, also their layers' hidden and opacity. It holds the views until it stops, so they can
-/// always be unobserved; stop it when the view leaves the window, which it does whenever they do.
+/// bounds. With `appearance`, also their layers' hidden and opacity. Holds observed views weakly.
 @interface GSAAncestorObserver : NSObject
 
 /// `onChange` is called from inside the setter, with whether a scroll view scrolled rather than a layer changed.
@@ -44,8 +46,8 @@ FOUNDATION_EXTERN BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordina
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// Observes `views` instead of what it observed before. Nothing happens when they're the same views.
-- (void)observe:(NSArray<UIView *> *)views;
+/// Observes the chain starting at `first`, excluding `end`. Unchanged chains allocate nothing.
+- (void)observeFrom:(nullable UIView *)first until:(nullable UIView *)end;
 - (void)stop;
 
 @end

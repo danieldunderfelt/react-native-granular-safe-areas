@@ -65,7 +65,7 @@
 UIWindow *_Nullable GSAAppWindow(void)
 {
   UIWindow *key = RCTKeyWindow();
-  if (key != nil && !key.hidden && key.windowLevel == UIWindowLevelNormal && key.rootViewController != nil) {
+  if (key != nil && !key.hidden && key.alpha >= 0.01 && key.windowLevel == UIWindowLevelNormal && key.rootViewController != nil) {
     return key;
   }
   UIWindow *fallback = nil;
@@ -76,7 +76,7 @@ UIWindow *_Nullable GSAAppWindow(void)
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     BOOL active = scene.activationState == UISceneActivationStateForegroundActive;
     for (UIWindow *window in windowScene.windows) {
-      if (window.hidden || window.windowLevel != UIWindowLevelNormal || window.rootViewController == nil) {
+      if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal || window.rootViewController == nil) {
         continue;
       }
       if (active && window.isKeyWindow) {
@@ -87,7 +87,7 @@ UIWindow *_Nullable GSAAppWindow(void)
       }
     }
   }
-  return fallback ?: key;
+  return fallback;
 }
 
 /// Whether `window` shows React Native's content: it holds the root view of a React Native surface. Root views sit
@@ -133,7 +133,7 @@ UIWindow *_Nullable GSAReactNativeWindow(UIWindow *_Nullable current, BOOL *_Nul
     }
     const BOOL active = scene.activationState == UISceneActivationStateForegroundActive;
     for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-      if (window.hidden || window.windowLevel != UIWindowLevelNormal || window.rootViewController == nil) {
+      if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal || window.rootViewController == nil) {
         continue;
       }
       if (window == current) {
@@ -195,7 +195,8 @@ UIWindow *_Nullable GSAReactNativeWindow(UIWindow *_Nullable current, BOOL *_Nul
     // replace the window, and another scene may come to the front.
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     for (NSNotificationName name in @[
-           UIWindowDidBecomeKeyNotification, UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification
+           UIWindowDidBecomeKeyNotification, UIWindowDidBecomeVisibleNotification, UIWindowDidBecomeHiddenNotification,
+           UISceneDidActivateNotification, UISceneDidDisconnectNotification
          ]) {
       [center addObserver:self selector:@selector(windowDidChange:) name:name object:nil];
     }
@@ -218,6 +219,11 @@ UIWindow *_Nullable GSAReactNativeWindow(UIWindow *_Nullable current, BOOL *_Nul
     }
   }
   return handlers;
+}
+
+- (UIWindow *)observedWindow
+{
+  return _view.window ?: GSAReactNativeWindow(nil, NULL);
 }
 
 - (void)addHandler:(void (^)(NSString *payload))onChange forOwner:(id)owner
@@ -259,7 +265,14 @@ UIWindow *_Nullable GSAReactNativeWindow(UIWindow *_Nullable current, BOOL *_Nul
   BOOL showsReactNative = NO;
   UIWindow *window = GSAReactNativeWindow(_view.window, &showsReactNative);
   _followsReactNative = showsReactNative;
-  if (window == nil || (_view != nil && _view.window == window)) {
+  if (_view != nil && _view.window == window && window != nil) {
+    return;
+  }
+  _lastPayload = nil;
+  if (window == nil) {
+    [_view.monitor stop];
+    [_view removeFromSuperview];
+    _view = nil;
     return;
   }
   if (_view != nil) {

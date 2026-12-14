@@ -13,6 +13,8 @@ export type MetricsChangeEvent = Readonly<{
 }>;
 
 export interface NativeProps extends ViewProps {
+  /** Suspend observation while hidden or supplied with mock geometry. */
+  paused?: CodegenTypes.WithDefault<boolean, false>;
   onMetricsChange?: CodegenTypes.DirectEventHandler<MetricsChangeEvent>;
   /**
    * The scope's id, which the view registers under. Native views given the same `scopeId` measure in this view's

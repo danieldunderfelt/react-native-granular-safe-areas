@@ -47,10 +47,12 @@ internal class GSAEvent(
     /** Sends `name` from `view` to JS. Returns false when the view isn't mounted in a surface. */
     fun dispatch(view: View, name: String, build: WritableMap.() -> Unit): Boolean {
       val context = view.context as? ReactContext ?: return false
+      val surfaceId = UIManagerHelper.getSurfaceId(view)
+      if (surfaceId < 0 || view.id == View.NO_ID) return false
       // Its replacement, `getEventDispatcher(context)`, only exists from React Native 0.85.
       @Suppress("DEPRECATION")
       val dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, view.id) ?: return false
-      dispatcher.dispatchEvent(GSAEvent(UIManagerHelper.getSurfaceId(view), view.id, name, build))
+      dispatcher.dispatchEvent(GSAEvent(surfaceId, view.id, name, build))
       return true
     }
   }

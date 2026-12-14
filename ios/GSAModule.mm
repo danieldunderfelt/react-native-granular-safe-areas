@@ -9,7 +9,11 @@
 @interface GSAModule () <RCTInvalidating>
 @end
 
-@implementation GSAModule
+@implementation GSAModule {
+  // Bundled copies balance their own subscriptions to this module.
+  NSUInteger _windowSubscribers;
+  BOOL _invalidated;
+}
 
 + (NSString *)moduleName
 {
@@ -39,7 +43,7 @@
   // follows from then on.
   __block NSString *json = @"";
   RCTUnsafeExecuteOnMainQueueSync(^{
-    UIWindow *window = GSAReactNativeWindow(nil, NULL);
+    UIWindow *window = GSAWindowObserver.shared.observedWindow;
     NSDictionary *metrics = window != nil ? GSAMetricsForView(window, nil) : nil;
     if (metrics != nil) {
       json = GSAJSONString(metrics);
@@ -55,11 +59,23 @@
 
 - (void)observeWindow
 {
+  if (_invalidated) {
+    return;
+  }
+  _windowSubscribers++;
+  // Replacing our handler delivers the current snapshot to this listener too.
   __weak __typeof(self) weakSelf = self;
   void (^onChange)(NSString *payload) = ^(NSString *payload) {
     [weakSelf emitOnWindowMetricsChange:payload];
   };
   [[GSAWindowObserver shared] addHandler:onChange forOwner:self];
+}
+
+- (void)stopObservingWindow
+{
+  if (_windowSubscribers > 0 && --_windowSubscribers == 0) {
+    [[GSAWindowObserver shared] removeHandlerForOwner:self];
+  }
 }
 
 - (void)refreshWindow
@@ -72,6 +88,8 @@
 - (void)invalidate
 {
   RCTExecuteOnMainQueue(^{
+    self->_invalidated = YES;
+    self->_windowSubscribers = 0;
     [[GSAWindowObserver shared] removeHandlerForOwner:self];
   });
 }

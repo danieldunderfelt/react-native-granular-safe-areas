@@ -68,6 +68,54 @@ internal object GSAViews {
 
   private val location = IntArray(2)
   private val spaceOrigin = RectF()
+  private val inverse = Matrix()
+
+  /** Undo [toParent] for a descendant of the root. Ancestors above a provider can clip its contents too. */
+  private fun fromRoot(rect: RectF, view: View): Boolean {
+    val parent = view.parent as? View ?: return true
+    if (!fromRoot(rect, parent)) return false
+    rect.offset((parent.scrollX - view.left).toFloat(), (parent.scrollY - view.top).toFloat())
+    val skew = skewOf(view)
+    if (skew != null && !skew.isIdentity) {
+      if (!skew.invert(inverse)) return false
+      inverse.mapRect(rect)
+    }
+    val matrix = view.matrix
+    if (!matrix.isIdentity) {
+      if (!matrix.invert(inverse)) return false
+      inverse.mapRect(rect)
+    }
+    return true
+  }
+
+  /** Final drawn frame through each ancestor's opacity, transform and clip. Scratch is owned by the caller. */
+  fun visibleFrame(view: View, space: View, out: RectF, shift: PointF): Boolean {
+    if (!view.isAttachedToWindow || view.windowVisibility != View.VISIBLE) return false
+    out.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+    var opacity = 1f
+    var node = view
+    while (true) {
+      opacity *= node.alpha
+      if (node.visibility != View.VISIBLE || opacity < 0.01f || out.isEmpty) return false
+      val up = node.parent as? View
+      if ((up == null || clips(node)) && !out.intersect(0f, 0f, node.width.toFloat(), node.height.toFloat())) {
+        return false
+      }
+      if (up == null) break
+      toParent(out, node, up, laidOut = false)
+      node = up
+    }
+    if (node === space.rootView) return fromRoot(out, space)
+    // A React Native modal has a separate root window.
+    if (!windowToSpace(node, space, false, shift)) return false
+    out.offset(shift.x, shift.y)
+    return true
+  }
+
+  private val ownerFrame = RectF()
+  private val ownerShift = PointF()
+
+  fun isVisible(owner: View): Boolean = visibleFrame(owner, owner.rootView, ownerFrame, ownerShift)
 
   /**
    * How far a point moves from the coordinates of the window `root` is the root view of to `space`'s own, across

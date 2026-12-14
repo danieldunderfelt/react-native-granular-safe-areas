@@ -14,6 +14,8 @@ import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.uimanager.PixelUtil
 import com.facebook.react.uimanager.RootViewUtil
 import java.lang.ref.WeakReference
+import java.util.UUID
+import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
 import org.json.JSONArray
@@ -24,6 +26,10 @@ import org.json.JSONObject
  * in the view's coordinates, in dp. The JS side builds the regions from them; see `src/android.ts`.
  */
 internal object GSAMetrics {
+  // UI thread only. Keep the token independent of window titles, activity names and device identifiers.
+  private val windowIds = WeakHashMap<View, String>()
+  private fun windowId(root: View) = windowIds.getOrPut(root) { UUID.randomUUID().toString() }
+
   private val BARS = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
   private val CAPTION = WindowInsetsCompat.Type.captionBar()
   private val CUTOUT = WindowInsetsCompat.Type.displayCutout()
@@ -302,6 +308,7 @@ internal object GSAMetrics {
 
     return JSONObject()
         .put("platform", "android")
+        .put("windowId", windowId(root))
         .put("width", dp(width))
         .put("height", dp(height))
         .put("insets", overlap(insets.getInsets(SAFE_AREA)))
@@ -439,9 +446,12 @@ internal object GSAMetrics {
     }
     val appearance = appearance(decor)
     val metricsFrame = windowFrame(decor)
+    out.put("observedWindowId", windowId(decor))
     return out.put(
         "window",
         JSONObject()
+            .put("isObserved", true)
+            .put("windowId", windowId(decor))
             .put("width", decor.width)
             .put("height", decor.height)
             .put("types", types)

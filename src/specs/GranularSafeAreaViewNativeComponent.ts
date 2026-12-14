@@ -54,6 +54,23 @@ export interface NativeProps extends ViewProps {
       band: boolean;
     }>
   >;
+  /** Unfiltered, unexpanded evidence used only to decide which bands can cover a view. */
+  coverage?: ReadonlyArray<
+    Readonly<{
+      x: CodegenTypes.Double;
+      y: CodegenTypes.Double;
+      width: CodegenTypes.Double;
+      height: CodegenTypes.Double;
+      edge: CodegenTypes.Int32;
+      side: CodegenTypes.Int32;
+      owner: CodegenTypes.Int32;
+      band: boolean;
+    }>
+  >;
+  /** Use translation geometry even when another host applies the offset. */
+  offsetMode?: CodegenTypes.WithDefault<boolean, false>;
+  /** Avoid measuring animated padding as movement of a content-sized box. */
+  guardPadding?: CodegenTypes.WithDefault<boolean, false>;
   /** The edges the view may be pushed in from, as bits: 1 top, 2 right, 4 bottom, 8 left. */
   edges?: CodegenTypes.WithDefault<CodegenTypes.Int32, 15>;
   granular?: CodegenTypes.WithDefault<boolean, false>;

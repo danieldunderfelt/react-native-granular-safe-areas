@@ -12,6 +12,9 @@ import com.facebook.react.views.view.ReactViewManager
  * props keep working, and its own props are set through `@ReactProp`.
  */
 class GSASafeAreaViewManager : ReactViewManager() {
+  // Older RN releases also enable recycling on subclasses. These views own per-mount observers and reports.
+  override fun prepareToRecycleView(reactContext: ThemedReactContext, view: ReactViewGroup): ReactViewGroup? = null
+
   override fun getName() = NAME
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup = GSASafeAreaView(context)
@@ -26,6 +29,26 @@ class GSASafeAreaViewManager : ReactViewManager() {
   @ReactProp(name = "bands")
   fun setBands(view: ReactViewGroup, value: ReadableArray?) {
     view.safeArea()?.setBands(value)
+  }
+
+  @ReactProp(name = "coverage")
+  fun setCoverage(view: ReactViewGroup, value: ReadableArray?) {
+    view.safeArea()?.setCoverage(value)
+  }
+
+  @ReactProp(name = "offsetMode")
+  fun setOffsetMode(view: ReactViewGroup, value: Boolean) {
+    view.safeArea()?.setOffsetMode(value)
+  }
+
+  @ReactProp(name = "guardPadding")
+  fun setGuardPadding(view: ReactViewGroup, value: Boolean) {
+    view.safeArea()?.setGuardPadding(value)
+  }
+
+  override fun setPadding(view: ReactViewGroup, left: Int, top: Int, right: Int, bottom: Int) {
+    super.setPadding(view, left, top, right, bottom)
+    view.safeArea()?.recordLayoutPadding(left, top, right, bottom)
   }
 
   @ReactProp(name = "edges", defaultInt = 15)

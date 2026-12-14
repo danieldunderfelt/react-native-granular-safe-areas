@@ -23,13 +23,13 @@ internal class GSAMetricsMonitor(
     private val view: View,
     private val activity: () -> Activity?,
     private val window: Boolean = false,
-    private val onChange: (String) -> Unit,
+    onChange: (String) -> Boolean,
 ) {
   private var observer: ViewTreeObserver? = null
   private var unsubscribeFolds: (() -> Unit)? = null
   private val inputs = GSAMetrics.Inputs()
   private val frame = RectF()
-  private var reported: String? = null
+  private val delivery = GSAMetricsDelivery(onChange)
   private var refreshScheduled = false
   private val preDraw =
       ViewTreeObserver.OnPreDrawListener {
@@ -39,7 +39,7 @@ internal class GSAMetricsMonitor(
 
   /** The latest metrics reported, if any. */
   val latest: String?
-    get() = reported
+    get() = delivery.reported
 
   fun attach() {
     detach()
@@ -49,6 +49,10 @@ internal class GSAMetricsMonitor(
   }
 
   fun detach() {
+    if (refreshScheduled) {
+      GSAViews.mainHandler.removeCallbacks(scheduledRefresh)
+      refreshScheduled = false
+    }
     observer?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
     view.viewTreeObserver.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
     observer = null
@@ -62,7 +66,7 @@ internal class GSAMetricsMonitor(
 
   /** [refresh], once, after everything happening now: views coming back to the window together share it. */
   fun scheduleRefresh() {
-    if (refreshScheduled) return
+    if (observer == null || refreshScheduled) return
     refreshScheduled = true
     GSAViews.mainHandler.post(scheduledRefresh)
   }
@@ -74,18 +78,16 @@ internal class GSAMetricsMonitor(
 
   /** Reports the current metrics even if they didn't change: for a new listener. */
   fun resetReported() {
-    reported = null
+    delivery.reset()
     check(force = true)
   }
 
   private fun check(force: Boolean) {
-    if (!view.isAttachedToWindow) return
+    if (observer == null || !view.isAttachedToWindow) return
     if (window) GSAMetrics.windowFrame(view, frame) else GSAMetrics.frameInWindow(view, frame)
-    if (!inputs.update(view, frame) && !force) return
+    if (!inputs.update(view, frame) && !force && !delivery.needsRetry) return
     val json = GSAMetrics.forView(view, activity(), frame)?.toString() ?: return
-    if (json == reported) return
-    reported = json
-    onChange(json)
+    delivery.send(json)
   }
 }
 
@@ -95,7 +97,7 @@ internal class GSAMetricsMonitor(
  * each other. It holds the activity weakly, and lets its window go once the activity is destroyed or finishing, so an
  * activity that's gone isn't kept alive by a React host that outlives it. Only used on the UI thread.
  */
-internal class GSAWindowObserver(private val context: ReactContext, private val onChange: (String) -> Unit) {
+internal class GSAWindowObserver(private val context: ReactContext, private val onChange: (String) -> Boolean) {
   private var monitor: GSAMetricsMonitor? = null
   private var decor: View? = null
   private var activity: WeakReference<Activity>? = null

@@ -1,6 +1,7 @@
 #import "GSASafeAreaView.h"
 
 #import "GSAOwners.h"
+#import "GSAPaddingAxis.h"
 #import "GSAProviderView.h"
 #import "GSAWindowObserver.h"
 
@@ -13,39 +14,12 @@
 #import <react/renderer/components/GranularSafeAreasSpec/EventEmitters.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
 
-#include <vector>
+#include "GSAInsets.h"
 
 using namespace facebook::react;
 
 /// Changes smaller than this are rounding noise from the coordinate conversions, not movement.
 static const CGFloat GSAEpsilon = 0.25;
-
-/// Set while React Native mounts a transaction. Views move in bursts then, and every view measures once the
-/// transaction has mounted, so a dynamic view only measures straight away when its ancestors move outside of one.
-static BOOL GSAMounting = NO;
-
-namespace {
-/// A region to avoid, in the provider's coordinates. JS has already applied `avoid` and `spacing`.
-struct GSARegion {
-  CGRect frame;
-  /// The edge the region hugs: 0 for none (a floating region), then 1 top, 2 right, 3 bottom, 4 left.
-  int edge;
-  /// For a corner region (an iPad window's controls), the other edge it hugs, coded the same way; 0 otherwise.
-  int side;
-  /// The view that draws it (a bar, an accessory, the vertical bar back button), or 0 for system UI.
-  NSInteger owner;
-  /// A whole inset band.
-  bool band;
-  /// Whether it's drawn on top of this view, so it can cover it. System UI always is; app UI only when its view is
-  /// drawn on top of this one. Worked out when the view is laid out.
-  bool covers;
-};
-
-/// Edge bits, as in the `edges` prop (plus bit 16 for `avoidScrollingEdges`).
-enum : int { GSATop = 1, GSARight = 2, GSABottom = 4, GSALeft = 8, GSAAvoidScrollingEdges = 16 };
-/// Scroll axes.
-enum : int { GSAVertical = 1, GSAHorizontal = 2 };
-} // namespace
 
 /// `value`, or 0 when it isn't a number: props come straight from JS, and a NaN or an infinity would end up in the
 /// layer's transform.
@@ -81,207 +55,17 @@ static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
 template <typename T>
 static BOOL GSAUpdateRegions(std::vector<GSARegion> &regions, const std::vector<T> &source)
 {
-  std::vector<GSARegion> next = GSARegionsFrom(source);
-  BOOL same = next.size() == regions.size();
-  for (size_t i = 0; same && i < next.size(); i++) {
-    same = CGRectEqualToRect(next[i].frame, regions[i].frame) && next[i].edge == regions[i].edge &&
-        next[i].side == regions[i].side && next[i].owner == regions[i].owner && next[i].band == regions[i].band;
+  BOOL same = source.size() == regions.size();
+  for (size_t i = 0; same && i < source.size(); i++) {
+    const auto &next = source[i];
+    const auto &old = regions[i];
+    same = CGRectEqualToRect(CGRectMake(next.x, next.y, next.width, next.height), old.frame) &&
+        next.edge == old.edge && next.side == old.side && next.owner == old.owner && next.band == old.band;
   }
   if (!same) {
-    regions = std::move(next);
+    regions = GSARegionsFrom(source);
   }
   return !same;
-}
-
-/// How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps.
-/// `computeElementInsets` in geometry.ts; keep the two in step. Regions hugging an edge in `ignored` (a scrolling
-/// edge) are skipped.
-///
-/// Evaluated in two passes: edge-hugging and corner regions first, then floating/fold regions (`edge == 0`) against
-/// the remaining inner box so a fold chooses the wider usable half after subtracting side/vertical insets and respects
-/// fold axis constraints (`side == 1`: vertical axis only, `side == 2`: horizontal axis only).
-static UIEdgeInsets GSAInsetsForElement(
-    CGRect element,
-    CGRect visible,
-    const std::vector<GSARegion> &regions,
-    int edges,
-    int ignored,
-    UIEdgeInsets paddings,
-    CGFloat spacing)
-{
-  UIEdgeInsets out = UIEdgeInsetsZero;
-  // Only the part that can be seen counts: an element out of view has no insets, and every inset stays bounded.
-  const CGFloat x = MAX(CGRectGetMinX(element), CGRectGetMinX(visible));
-  const CGFloat y = MAX(CGRectGetMinY(element), CGRectGetMinY(visible));
-  const CGFloat maxX = MIN(CGRectGetMaxX(element), CGRectGetMaxX(visible));
-  const CGFloat maxY = MIN(CGRectGetMaxY(element), CGRectGetMaxY(visible));
-  if (maxX <= x || maxY <= y) {
-    return out;
-  }
-  const CGFloat clearTolerance = 0.01;
-  bool hasFloating = false;
-  for (const auto &region : regions) {
-    if (!region.covers) {
-      continue;
-    }
-    if (region.edge == 0) {
-      hasFloating = true;
-      continue;
-    }
-    if ((ignored & (1 << (region.edge - 1))) != 0) {
-      continue;
-    }
-    const CGRect f = region.frame;
-    if (!(x < CGRectGetMaxX(f) && CGRectGetMinX(f) < maxX && y < CGRectGetMaxY(f) && CGRectGetMinY(f) < maxY)) {
-      continue;
-    }
-    // Top, right, bottom, left.
-    const CGFloat need[4] = {
-        CGRectGetMaxY(f) - y, maxX - CGRectGetMinX(f), maxY - CGRectGetMinY(f), CGRectGetMaxX(f) - x};
-    int edge = region.edge;
-    const bool sideAllowed = region.side != 0 && (edges & (1 << (region.side - 1))) != 0 &&
-        (ignored & (1 << (region.side - 1))) == 0;
-    if (sideAllowed) {
-      // A corner region (an iPad window's controls, or the iPhone Duo's top-corner status cluster): away from its
-      // edge when the element's own padding or position already clears the unexpanded region there, or when moving
-      // away from its edge takes at most half of the element's size along that axis; otherwise away from its side,
-      // past them, the way a toolbar's items move over. `cornerExit` in geometry.ts.
-      bool cleared = false;
-      switch (edge - 1) {
-        case 0:
-          cleared = MAX(y, CGRectGetMinY(element) + MAX(0.0, paddings.top)) >=
-              CGRectGetMaxY(f) - spacing - clearTolerance;
-          break;
-        case 1:
-          cleared = MIN(maxX, CGRectGetMaxX(element) - MAX(0.0, paddings.right)) <=
-              CGRectGetMinX(f) + spacing + clearTolerance;
-          break;
-        case 2:
-          cleared = MIN(maxY, CGRectGetMaxY(element) - MAX(0.0, paddings.bottom)) <=
-              CGRectGetMinY(f) + spacing + clearTolerance;
-          break;
-        case 3:
-          cleared = MAX(x, CGRectGetMinX(element) + MAX(0.0, paddings.left)) >=
-              CGRectGetMaxX(f) - spacing - clearTolerance;
-          break;
-        default:
-          break;
-      }
-      const CGFloat size = (edge == 1 || edge == 3) ? maxY - y : maxX - x;
-      const bool away = cleared || ((edges & (1 << (edge - 1))) != 0 && need[edge - 1] <= size / 2);
-      if (!away) {
-        edge = region.side;
-      }
-    }
-    if (edge > 0 && (edges & (1 << (edge - 1))) != 0) {
-      switch (edge - 1) {
-        case 0:
-          out.top = MAX(out.top, need[0]);
-          break;
-        case 1:
-          out.right = MAX(out.right, need[1]);
-          break;
-        case 2:
-          out.bottom = MAX(out.bottom, need[2]);
-          break;
-        case 3:
-          out.left = MAX(out.left, need[3]);
-          break;
-        default:
-          break;
-      }
-    }
-  }
-  if (!hasFloating) {
-    return out;
-  }
-  for (const auto &region : regions) {
-    if (!region.covers || region.edge != 0) {
-      continue;
-    }
-    const CGFloat ix = x + out.left;
-    const CGFloat iy = y + out.top;
-    const CGFloat imaxX = maxX - out.right;
-    const CGFloat imaxY = maxY - out.bottom;
-    if (imaxX <= ix || imaxY <= iy) {
-      break;
-    }
-    const CGRect f = region.frame;
-    if (!(ix < CGRectGetMaxX(f) && CGRectGetMinX(f) < imaxX && iy < CGRectGetMaxY(f) && CGRectGetMinY(f) < imaxY)) {
-      continue;
-    }
-    const CGFloat need[4] = {
-        CGRectGetMaxY(f) - y, maxX - CGRectGetMinX(f), maxY - CGRectGetMinY(f), CGRectGetMaxX(f) - x};
-    const CGFloat innerNeed[4] = {
-        CGRectGetMaxY(f) - iy, imaxX - CGRectGetMinX(f), imaxY - CGRectGetMinY(f), CGRectGetMaxX(f) - ix};
-    // `side == 1`: vertical axis only (horizontal fold); `side == 2`: horizontal axis only (vertical fold);
-    // `side == 0`: any edge.
-    const int allowedAxis = region.side == 1 ? (GSATop | GSABottom)
-                          : region.side == 2 ? (GSALeft | GSARight)
-                                             : (GSATop | GSARight | GSABottom | GSALeft);
-    const int candidateBits = edges & allowedAxis & ~ignored;
-    int best = -1;
-    for (int i = 0; i < 4; i++) {
-      if ((candidateBits & (1 << i)) == 0) {
-        continue;
-      }
-      if (best < 0 || innerNeed[i] < innerNeed[best]) {
-        best = i;
-      }
-    }
-    switch (best) {
-      case 0:
-        out.top = MAX(out.top, need[0]);
-        break;
-      case 1:
-        out.right = MAX(out.right, need[1]);
-        break;
-      case 2:
-        out.bottom = MAX(out.bottom, need[2]);
-        break;
-      case 3:
-        out.left = MAX(out.left, need[3]);
-        break;
-      default:
-        break;
-    }
-  }
-  return out;
-}
-
-/// The bands (and other regions) a view that avoids whole bands has to avoid: a band only counts when something in it
-/// that covers the view reaches where the view can be seen. `safeAreaViewInsets` in geometry.ts; keep in step.
-static std::vector<GSARegion> GSABandsThatCover(
-    const std::vector<GSARegion> &bands,
-    const std::vector<GSARegion> &regions,
-    CGRect visible)
-{
-  std::vector<GSARegion> covering;
-  covering.reserve(bands.size());
-  for (const auto &band : bands) {
-    if (!band.covers) {
-      continue;
-    }
-    bool reaches = !band.band;
-    for (const auto &region : regions) {
-      if (reaches) {
-        break;
-      }
-      // Without a breakdown, the band itself is in the list: the system draws it, on top of everything.
-      reaches = region.covers && CGRectIntersectsRect(region.frame, visible) &&
-          CGRectContainsRect(CGRectInset(band.frame, -0.5, -0.5), region.frame);
-    }
-    if (reaches) {
-      covering.push_back(band);
-    }
-  }
-  return covering;
-}
-
-/// The translation that moves a view in by `insets` in offset mode.
-static CGPoint GSAOffsetForInsets(UIEdgeInsets insets)
-{
-  return CGPointMake(insets.left - insets.right, insets.top - insets.bottom);
 }
 
 static BOOL GSAInsetsClose(UIEdgeInsets a, UIEdgeInsets b)
@@ -360,10 +144,16 @@ static BOOL GSAIsBeingPresented(UIView *view)
 @implementation GSASafeAreaView {
   std::vector<GSARegion> _regions;
   std::vector<GSARegion> _bands;
+  std::vector<GSARegion> _coverage;
   int _edges;
   BOOL _granular;
   BOOL _dynamic;
   BOOL _applyOffset;
+  BOOL _offsetMode;
+  BOOL _guardPadding;
+  GSAPaddingAxis _horizontalPadding;
+  GSAPaddingAxis _verticalPadding;
+  CGRect _paddingVisible;
   BOOL _reportInsets;
   BOOL _underlying;
   UIEdgeInsets _margins;
@@ -373,6 +163,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
   NSInteger _ownerId;
   CGRect _reportedAccessoryFrame;
   BOOL _accessoryShown;
+  BOOL _accessoryReported;
 
   /// The scope the regions are in, which JS took them from: the view measures itself in that space (see
   /// `+[GSAProviderView spaceForScopeId:surfaceId:window:offset:bounds:]`). 0 for the window.
@@ -428,7 +219,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
 - (void)dealloc
 {
   [self stopObserving];
-  GSAUnregisterOwner(_ownerId, self);
+  GSAUnregisterOwner(self);
 }
 
 #pragma mark - React Native
@@ -440,14 +231,25 @@ static BOOL GSAIsBeingPresented(UIView *view)
   _underlying = newProps.underlying;
   coversChanged = GSAUpdateRegions(_regions, newProps.regions) || coversChanged;
   coversChanged = GSAUpdateRegions(_bands, newProps.bands) || coversChanged;
+  coversChanged = GSAUpdateRegions(_coverage, newProps.coverage) || coversChanged;
+  if (coversChanged || _edges != newProps.edges || _guardPadding != newProps.guardPadding ||
+      _granular != newProps.granular || _dynamic != newProps.dynamic || _scopeId != newProps.scopeId) {
+    _horizontalPadding = {};
+    _verticalPadding = {};
+  }
+  _guardPadding = newProps.guardPadding;
+  _offsetMode = newProps.offsetMode;
   _edges = newProps.edges;
   _granular = newProps.granular;
-  _scopeId = newProps.scopeId;
+  if (_scopeId != newProps.scopeId) {
+    _scopeId = newProps.scopeId;
+    _accessoryReported = NO;
+  }
   if (newProps.ownerId != _ownerId) {
-    GSAUnregisterOwner(_ownerId, self);
     _ownerId = newProps.ownerId;
-    GSARegisterOwner(_ownerId, self);
-    _accessoryShown = NO;
+    GSARegisterOwner(_ownerId, [self scopeSurfaceId], self);
+    _accessoryReported = NO;
+    [self stopObserving];
   }
   _margins = UIEdgeInsetsMake(
       GSAFinite(newProps.margins.top),
@@ -487,6 +289,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
     // which app UI covers it. The transaction refreshes this once every view is in place.
     [self updateCovers:_regions];
     [self updateCovers:_bands];
+    [self updateCovers:_coverage];
   }
   // Everything else is measured once the transaction has mounted, when every ancestor is in its new place.
 }
@@ -504,16 +307,14 @@ static BOOL GSAIsBeingPresented(UIView *view)
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
 {
   [super updateEventEmitter:eventEmitter];
+  if (_ownerId != 0) {
+    GSARegisterOwner(_ownerId, [self scopeSurfaceId], self);
+    _accessoryReported = NO;
+  }
   // A new emitter hasn't been told anything yet, unless it's the first: JS started from the same insets.
   if (_measured) {
     _reported = NO;
   }
-}
-
-- (void)mountingTransactionWillMount:(const MountingTransaction &)transaction
-                withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
-{
-  GSAMounting = YES;
 }
 
 /// Called after every mounting transaction in the surface. Any of them can move this view without touching it: an
@@ -521,7 +322,6 @@ static BOOL GSAIsBeingPresented(UIView *view)
 - (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
                withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
 {
-  GSAMounting = NO;
   [self refresh];
 }
 
@@ -542,10 +342,16 @@ static BOOL GSAIsBeingPresented(UIView *view)
     [self refresh];
   } else {
     [self stopObserving];
-    // An accessory out of the window (in a screen navigated away from, another tab, under a full-screen modal) keeps
-    // its region: it covers nothing while it's out, because every view checks that it's drawn on top of it, and it's
-    // right as soon as it's back.
+    [self reportAccessoryFrame:CGRectNull];
+    _accessoryReported = NO;
   }
+}
+
+- (void)invalidate
+{
+  [self stopObserving];
+  GSAUnregisterOwner(self);
+  [super invalidate];
 }
 
 /// A dynamic view's ancestor moved, scrolled or changed its transform. The view measures once, just before Core
@@ -554,10 +360,8 @@ static BOOL GSAIsBeingPresented(UIView *view)
 /// going. During a mounting transaction, the measurement at its end covers it.
 - (void)ancestorMoved
 {
-  if (GSAMounting) {
-    return;
-  }
-  if (GSAIsCommitting()) {
+  // A transaction's refresh consumes this dirty bit. No balanced callbacks are required from a deleted view.
+  if (GSAIsCommitting() && _ownerId == 0) {
     // Laid out by UIKit while Core Animation commits: only measuring straight away is still in this frame.
     [self measure];
     return;
@@ -568,9 +372,26 @@ static BOOL GSAIsBeingPresented(UIView *view)
 
 - (void)updateBeforeCommit
 {
-  if (_needsMeasure) {
-    [self measure];
+  if (!_needsMeasure) {
+    return;
   }
+  if (!_dynamic && _ownerId != 0 && self.window != nil) {
+    _needsMeasure = NO;
+    CGPoint offset;
+    CGRect bounds;
+    UIView *space = [GSAProviderView spaceForScopeId:_scopeId
+                                           surfaceId:[self scopeSurfaceId]
+                                              window:self.window
+                                              offset:&offset
+                                              bounds:&bounds];
+    if (space != nil) {
+      [self reportAccessoryIn:space offset:offset bounds:bounds];
+    } else {
+      [self reportAccessoryFrame:CGRectNull];
+    }
+    return;
+  }
+  [self measure];
 }
 
 #pragma mark - Measuring
@@ -591,23 +412,18 @@ static BOOL GSAIsBeingPresented(UIView *view)
   }
   [self updateCovers:_regions];
   [self updateCovers:_bands];
-  if (_dynamic) {
-    // Everything between this view and the space it's measured in can move it there: up to the scope's provider when
-    // it's above this view, and otherwise (no scope, or a portal or a modal out of it) up to the window. Views above
-    // the provider move it along with this one, so they change nothing, and neither does the window.
+  [self updateCovers:_coverage];
+  if (_dynamic || _ownerId != 0) {
+    // An accessory must also follow its own appearance and clipping above the provider, even in static mode.
     GSAProviderView *provider = [GSAProviderView providerForScopeId:_scopeId surfaceId:[self scopeSurfaceId]];
-    NSMutableArray<UIView *> *chain = [NSMutableArray new];
-    for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
-      [chain addObject:view];
-    }
     if (_ancestors == nil) {
       __weak __typeof(self) weakSelf = self;
-      _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:NO
+      _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:_ownerId != 0
                                                           onChange:^(BOOL scrolled) {
                                                             [weakSelf ancestorMoved];
                                                           }];
     }
-    [_ancestors observe:chain];
+    [_ancestors observeFrom:_ownerId != 0 ? self : self.superview until:_ownerId != 0 ? nil : (provider ?: window)];
   }
   [self measure];
 }
@@ -621,9 +437,16 @@ static BOOL GSAIsBeingPresented(UIView *view)
       region.covers = true;
       continue;
     }
-    UIView *owner = GSAOwnerView(region.owner);
-    region.covers = owner != nil &&
-        (_underlying ? owner.window == self.window && !GSAAreRelated(owner, self) : GSAIsDrawnAbove(owner, self));
+    UIView *owner = GSAOwnerView(region.owner, [self scopeSurfaceId]);
+    // Two accessories cannot both move out of each other's way. The one drawn above always wins.
+    const BOOL includeBelow = _underlying && !(_ownerId != 0 && [owner isKindOfClass:GSASafeAreaView.class]);
+    const bool covers = owner != nil && !CGRectIsNull(GSAVisibleFrame(owner)) &&
+        (includeBelow ? owner.window == self.window && !GSAAreRelated(owner, self) : GSAIsDrawnAbove(owner, self));
+    if (covers != region.covers) {
+      region.covers = covers;
+      _horizontalPadding = {};
+      _verticalPadding = {};
+    }
   }
 }
 
@@ -647,6 +470,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
                                             offset:&offset
                                             bounds:&spaceBounds];
   if (space == nil) {
+    [self reportAccessoryFrame:CGRectNull];
     return;
   }
   // A static view is measured as laid out, so where an animation has it for the moment doesn't count. A dynamic view
@@ -662,6 +486,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
     if (transition != nil) {
       [self waitForTransition:transition];
       if (!GSAIsBeingPresented(self) && !GSAIsSizeTransition(transition)) {
+        [self reportAccessoryIn:space offset:offset bounds:spaceBounds];
         return;
       }
     }
@@ -728,50 +553,49 @@ static BOOL GSAIsBeingPresented(UIView *view)
   }
   const CGRect visible = clipped ? CGRectIntersection(spaceBounds, clip) : spaceBounds;
 
-  // A position along a scroll axis isn't fixed, so a view that doesn't follow it has to avoid whole bands, measured
-  // as if it covered all of the scroll view it can be seen in. Regions on the edges it scrolls towards are the scroll
-  // view's content inset's, unless `avoidScrollingEdges` is set or a dynamic view only asks for edges on that axis.
-  const BOOL useRegions = _dynamic || (_granular && axes == 0);
-  const int edgeBits = _edges & (GSATop | GSARight | GSABottom | GSALeft);
-  const BOOL avoidScrolling = (_edges & GSAAvoidScrollingEdges) != 0;
-  int ignored = 0;
-  if ((axes & GSAVertical) != 0) {
-    const int axisBits = GSATop | GSABottom;
-    if (!avoidScrolling && !(_dynamic && edgeBits != 0 && (edgeBits & ~axisBits) == 0)) {
-      ignored |= axisBits;
-    }
-    if (!_dynamic) {
-      rect.origin.y = CGRectGetMinY(visible);
-      rect.size.height = CGRectGetHeight(visible);
-    }
-  }
-  if ((axes & GSAHorizontal) != 0) {
-    const int axisBits = GSALeft | GSARight;
-    if (!avoidScrolling && !(_dynamic && edgeBits != 0 && (edgeBits & ~axisBits) == 0)) {
-      ignored |= axisBits;
-    }
-    if (!_dynamic) {
-      rect.origin.x = CGRectGetMinX(visible);
-      rect.size.width = CGRectGetWidth(visible);
-    }
-  }
+  const auto policy = GSAApplyScrollPolicy(rect, visible, axes, _edges, _dynamic, _granular);
   // A static view entirely out of view (a screen navigation moved away) keeps what it has: it isn't laid out there.
   if (!_dynamic && CGRectIsEmpty(CGRectIntersection(rect, visible))) {
+    [self reportAccessoryIn:space offset:offset bounds:spaceBounds];
     return;
   }
   _measured = YES;
-  [self applyInsets:GSAInsetsForElement(
-                        rect,
-                        visible,
-                        useRegions ? _regions : GSABandsThatCover(_bands, _regions, visible),
-                        edgeBits,
-                        ignored,
-                        _paddings,
-                        _spacing)];
-  if (_ownerId != 0) {
-    // Where it's drawn, with its own offset: that's what covers the content beneath it.
-    [self reportAccessoryFrame:CGRectOffset([self convertRect:self.bounds toView:space], -offset.x, -offset.y)];
+  // Branch around the call. A conditional between a vector and a temporary would copy the dynamic vector.
+  auto solve = [&](const std::vector<GSARegion> &obstacles) {
+    return GSAInsetsForElement(rect, visible, obstacles, policy.edgeBits, policy.ignored, _paddings, _spacing, _offsetMode);
+  };
+  UIEdgeInsets next = policy.useRegions ? solve(_regions) : solve(GSABandsThatCover(_bands, _coverage, visible, _spacing));
+  if (_guardPadding) {
+    if (!CGRectEqualToRect(_paddingVisible, visible)) {
+      _horizontalPadding = {};
+      _verticalPadding = {};
+      _paddingVisible = visible;
+    }
+    const auto &padding = _layoutMetrics.contentInsets;
+    if (_horizontalPadding.update(CGRectGetMinX(rect), CGRectGetMaxX(rect), padding.left, padding.right, 0.5)) {
+      next.left = _insets.left;
+      next.right = _insets.right;
+    }
+    if (_verticalPadding.update(CGRectGetMinY(rect), CGRectGetMaxY(rect), padding.top, padding.bottom, 0.5)) {
+      next.top = _insets.top;
+      next.bottom = _insets.bottom;
+    }
   }
+  [self applyInsets:next];
+  [self reportAccessoryIn:space offset:offset bounds:spaceBounds];
+}
+
+- (void)reportAccessoryIn:(UIView *)space offset:(CGPoint)offset bounds:(CGRect)bounds
+{
+  if (_ownerId == 0) {
+    return;
+  }
+  CGRect frame = GSAVisibleFrame(self);
+  if (!CGRectIsNull(frame)) {
+    frame = [space convertRect:frame fromView:self.window];
+    frame = CGRectIntersection(bounds, CGRectOffset(frame, -offset.x, -offset.y));
+  }
+  [self reportAccessoryFrame:frame];
 }
 
 /// `<SafeAreaView accessory>`: tells JS where the view is drawn, for the region it takes, or `CGRectNull` when it isn't.
@@ -780,8 +604,8 @@ static BOOL GSAIsBeingPresented(UIView *view)
   if (_ownerId == 0 || _eventEmitter == nullptr) {
     return;
   }
-  const BOOL shown = !CGRectIsNull(frame);
-  if (shown == _accessoryShown &&
+  const BOOL shown = !CGRectIsEmpty(frame);
+  if (_accessoryReported && shown == _accessoryShown &&
       (!shown ||
        (fabs(frame.origin.x - _reportedAccessoryFrame.origin.x) < GSAEpsilon &&
         fabs(frame.origin.y - _reportedAccessoryFrame.origin.y) < GSAEpsilon &&
@@ -789,6 +613,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
         fabs(frame.size.height - _reportedAccessoryFrame.size.height) < GSAEpsilon))) {
     return;
   }
+  _accessoryReported = YES;
   _accessoryShown = shown;
   _reportedAccessoryFrame = shown ? frame : CGRectZero;
   std::static_pointer_cast<const GranularSafeAreaViewEventEmitter>(_eventEmitter)
@@ -895,6 +720,8 @@ static BOOL GSAIsBeingPresented(UIView *view)
 - (void)stopObserving
 {
   [_ancestors stop];
+  _ancestors = nil;
+  _needsMeasure = NO;
 }
 
 @end

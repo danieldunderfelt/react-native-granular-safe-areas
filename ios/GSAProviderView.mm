@@ -137,6 +137,7 @@ static NSNumber *_Nullable GSAScopeKey(NSInteger surfaceId, NSInteger scopeId)
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaProviderViewProps>(props);
+  _monitor.paused = newProps.paused;
   _scopeId = newProps.scopeId;
   [self updateRegistration];
   [super updateProps:props oldProps:oldProps];

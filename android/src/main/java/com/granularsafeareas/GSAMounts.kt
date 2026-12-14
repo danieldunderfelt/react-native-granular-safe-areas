@@ -6,6 +6,7 @@ import com.facebook.react.bridge.UIManagerListener
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
@@ -14,21 +15,29 @@ import java.util.WeakHashMap
  * no Android layout pass follows to say so.
  */
 @OptIn(UnstableReactNativeAPI::class)
-internal object GSAMounts : UIManagerListener {
-  /** Bumped after every mounting transaction, in any React instance. Only used on the UI thread. */
+internal class GSAMounts private constructor(manager: UIManager) : UIManagerListener {
+  // The Fabric listener supplies a UI manager but no surface id. Independent React instances can still be isolated.
+  private val manager = WeakReference(manager)
+  private var attached = 0
   var count = 0
     private set
 
-  private val watched = WeakHashMap<UIManager, Boolean>()
+  companion object {
+    private val watched = WeakHashMap<UIManager, GSAMounts>()
 
-  /**
-   * Counts the transactions of `context`'s React instance from now on. Returns false when its UI manager can't be found,
-   * so the caller can't rely on the count.
-   */
-  fun watch(context: ReactContext): Boolean {
-    val uiManager = UIManagerHelper.getUIManager(context, UIManagerType.FABRIC) ?: return false
-    if (watched.put(uiManager, true) == null) uiManager.addUIManagerEventListener(this)
-    return true
+    fun watch(context: ReactContext): GSAMounts? {
+      val uiManager = UIManagerHelper.getUIManager(context, UIManagerType.FABRIC) ?: return null
+      return watched.getOrPut(uiManager) {
+        GSAMounts(uiManager).also { uiManager.addUIManagerEventListener(it) }
+      }.also { it.attached++ }
+    }
+  }
+
+  fun release() {
+    if (--attached != 0) return
+    val uiManager = manager.get() ?: return
+    uiManager.removeUIManagerEventListener(this)
+    watched.remove(uiManager)
   }
 
   override fun didMountItems(uiManager: UIManager) {

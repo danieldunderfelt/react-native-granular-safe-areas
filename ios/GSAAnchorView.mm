@@ -40,6 +40,18 @@ static CFTimeInterval GSARemovedButtonTime;
 @interface GSAAnchorView () <RCTGranularSafeAreaAnchorViewProtocol,
                              RCTMountingTransactionObserving,
                              GSABeforeCommitUpdating>
++ (void)resolveSharedHostVisibility;
+@end
+
+/// A mount can lay out every anchor. Resolve all sibling pairs once after their hosts are in place.
+@interface GSAAnchorVisibilityUpdate : NSObject <GSABeforeCommitUpdating>
+@end
+
+@implementation GSAAnchorVisibilityUpdate
+- (void)updateBeforeCommit
+{
+  [GSAAnchorView resolveSharedHostVisibility];
+}
 @end
 
 static UIViewController *_Nullable GSAViewControllerForView(UIView *view)
@@ -190,7 +202,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 - (void)dealloc
 {
   [self stopObserving];
-  GSAUnregisterOwner(_ownerId, _button);
+  GSAUnregisterOwner(_button);
   [self removeButtonFromHost];
   _button = nil;
   [GSAAnchorView updateSharedHostVisibility];
@@ -214,13 +226,20 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   _buttonFrame = CGRectMake(button.x, button.y, button.width, button.height);
   _systemImage = RCTNSStringFromStringNilIfEmpty(button.systemImage) ?: @"chevron.backward";
   _label = RCTNSStringFromStringNilIfEmpty(button.label);
+  if (_label == nil) {
+    _label = [_systemImage isEqualToString:@"xmark"]
+        ? NSLocalizedString(@"Close", @"Accessibility label for dismissing a screen")
+        : NSLocalizedString(@"Back", @"Accessibility label for returning to the previous screen");
+  }
   if (button.ownerId != _ownerId) {
-    GSAUnregisterOwner(_ownerId, _button);
+    GSAUnregisterOwner(_button);
     _ownerId = button.ownerId;
   }
   if (_button != nil) {
     GSAConfigureGlassButton(_button, _systemImage, _label);
     _button.userInteractionEnabled = _buttonInteractive;
+    _button.isAccessibilityElement = _buttonInteractive;
+    _button.accessibilityElementsHidden = !_buttonInteractive;
   }
   [super updateProps:props oldProps:oldProps];
   [self layoutButton];
@@ -244,7 +263,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 {
   [super didMoveToSuperview];
   if (self.superview == nil) {
-    GSAUnregisterOwner(_ownerId, _button);
+    GSAUnregisterOwner(_button);
     [self removeButtonFromHost];
     _screenHost = nil;
     _hostedInScreen = NO;
@@ -259,6 +278,9 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
 {
   [super updateEventEmitter:eventEmitter];
+  if (_button.window != nil) {
+    GSARegisterOwner(_ownerId, [GSAProviderView surfaceIdForEventEmitter:eventEmitter], _button);
+  }
   [self scheduleCheck];
 }
 
@@ -314,10 +336,6 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
     [self stopObserving];
     return;
   }
-  NSMutableArray<UIView *> *chain = [NSMutableArray new];
-  for (UIView *view = self.superview; view != nil && view != window; view = view.superview) {
-    [chain addObject:view];
-  }
   if (_ancestors == nil) {
     __weak __typeof(self) weakSelf = self;
     _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:YES
@@ -325,7 +343,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
                                                           [weakSelf ancestorChanged:scrolled];
                                                         }];
   }
-  [_ancestors observe:chain];
+  [_ancestors observeFrom:self.superview until:window];
 }
 
 - (void)stopObserving
@@ -544,7 +562,7 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
   }
   const BOOL myTransitioning = GSATransitionCoordinator(self) != nil;
   CGRect myFrameInWindow = CGRectNull;
-  for (GSAAnchorView *other in shown != nil ? shown.allObjects : [GSAAllAnchors() allObjects]) {
+  for (GSAAnchorView *other in shown ?: GSAAllAnchors()) {
     if (other == self || other.window != window || (shown == nil && ![other isButtonActivelyShown])) {
       continue;
     }
@@ -574,6 +592,12 @@ static BOOL GSAIsShowing(UIView *anchor, CFTimeInterval *_Nullable outPendingFad
 /// Hides overlapping native glass buttons that share the same host (or sit directly beneath an ancestor-hosted button)
 /// without toggling `shown` in JS, so translucent Liquid Glass buttons never stack while fallback buttons stay hidden.
 + (void)updateSharedHostVisibility
+{
+  static GSAAnchorVisibilityUpdate *update = [GSAAnchorVisibilityUpdate new];
+  GSAUpdateBeforeCommit(update);
+}
+
++ (void)resolveSharedHostVisibility
 {
   NSArray<GSAAnchorView *> *anchors = [GSAAllAnchors() allObjects];
   // Worked out once for each anchor, rather than once for each pair: every anchor checks every other one.
@@ -674,7 +698,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   }
 
   if (!_buttonShown || slotOccupied || CGRectIsEmpty(_buttonFrame)) {
-    GSAUnregisterOwner(_ownerId, _button);
+    GSAUnregisterOwner(_button);
     [self removeButtonFromHost];
     _screenHost = nil;
     _hostedInScreen = NO;
@@ -687,7 +711,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     // Screen left the window (pushed behind another screen, under a full-screen modal, unselected tab). If our button
     // lives inside that detached screen and this anchor is still mounted in it, keep the button attached so it is
     // already in place on Frame 0 when the screen slides back in, without re-playing an appear animation.
-    GSAUnregisterOwner(_ownerId, _button);
+    GSAUnregisterOwner(_button);
     if (self.superview == nil || !_hostedInScreen || _button.superview != _screenHost ||
         ![self isDescendantOfView:_screenHost]) {
       [self removeButtonFromHost];
@@ -713,6 +737,8 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
     GSAConfigureGlassButton(_button, _systemImage, _label);
   }
   _button.userInteractionEnabled = _buttonInteractive;
+  _button.isAccessibilityElement = _buttonInteractive;
+  _button.accessibilityElementsHidden = !_buttonInteractive;
 
   id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
   UIViewController *vc = GSAViewControllerForView(self);
@@ -815,7 +841,11 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
   _hostedInScreen = (_screenHost != nil);
   _button.frame = frame;
   _placedButtonFrame = _buttonFrame;
-  GSARegisterOwner(_ownerId, _button);
+  GSARegisterOwner(_ownerId, [GSAProviderView surfaceIdForEventEmitter:_eventEmitter], _button);
+  // The animation decision below needs the answer now, before the shared pass for existing buttons.
+  if (appearing) {
+    _button.hidden = ![self isButtonActivelyShown] || [self isCoveredBySiblingAnchorAmong:nil];
+  }
   [GSAAnchorView updateSharedHostVisibility];
   if (appearing && !_button.hidden && ![self replacesRemovedButton]) {
     GSAAnimateGlassButtonIn(_button);
@@ -890,7 +920,7 @@ static UIView *_Nullable GSADirectChildContaining(UIView *ancestor, UIView *desc
 
 - (void)emitPress
 {
-  if (_eventEmitter != nullptr) {
+  if (_buttonShown && _buttonInteractive && _eventEmitter != nullptr) {
     std::static_pointer_cast<const GranularSafeAreaAnchorEventEmitter>(_eventEmitter)
         ->onButtonPress(GranularSafeAreaAnchorEventEmitter::OnButtonPress{});
   }

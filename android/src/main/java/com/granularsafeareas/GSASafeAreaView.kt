@@ -15,7 +15,6 @@ import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * `SafeAreaView`'s native view: measures itself in the space its regions are in (its scope's provider, or the
@@ -34,33 +33,39 @@ import kotlin.math.min
 class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   /** A region to avoid, in the provider's coordinates. JS has already applied `avoid` and `spacing`. */
   private class Region(
-      val frame: RectF,
+      override val frame: RectF,
       /** 0 for a floating region, then 1 top, 2 right, 3 bottom, 4 left. */
-      val edge: Int,
+      override val edge: Int,
       /**
        * For a region in a corner (iPad window controls): the other edge it hugs, coded like [edge], or 0. A view moves
        * away from it instead of [edge] when moving away from [edge] would take more than half of the view.
        */
-      val side: Int,
+      override val side: Int,
       /** The view that draws it (an accessory), or 0 for system UI. */
       val owner: Int,
       /** A whole inset band. */
-      val band: Boolean,
-  ) {
+      override val band: Boolean,
+  ) : GSAObstacle {
     /** Whether it's drawn on top of this view, so it can cover it. System UI always is. */
-    var covers = owner == 0
-    /** What [covers] was worked out from: the owner's view, its parent, and whether it was in a window. */
+    override var covers = owner == 0
+    /** What [covers] was worked out from: the owner's view, its parent and its effective visibility. */
     var checkedView: WeakReference<View>? = null
     var checkedParent: WeakReference<ViewParent>? = null
-    var checkedAttached = false
+    var checkedVisible = false
   }
 
   private var regions = NO_REGIONS
   private var bands = NO_REGIONS
+  private var coverage = NO_REGIONS
   private var edges = TOP or RIGHT or BOTTOM or LEFT
   private var granular = false
   private var dynamic = false
   private var applyOffset = false
+  private var offsetMode = false
+  private var guardPadding = false
+  private val horizontalPadding = GSAPaddingAxis()
+  private val verticalPadding = GSAPaddingAxis()
+  private val layoutPadding = RectF()
   private var reportInsets = false
   private var underlying = false
   /** `mode="margin"`: the margin JS added, which moved the view's box in. It's measured without it. */
@@ -73,6 +78,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   /** `<SafeAreaView accessory>`: the id this view registers under as a region owner, and where it last said it's drawn. */
   private var ownerId = 0
   private var accessoryShown = false
+  private var accessoryReported = false
   private val reportedAccessory = RectF()
 
   /** The scope the regions are in, which JS took them from: the view measures itself in that space. 0: the window. */
@@ -85,8 +91,8 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var coversDirty = true
   /** React Native's mounting transactions counted when the view last measured. */
   private var mounts = -1
-  /** Whether [GSAMounts] counts this view's transactions. Without it, a static view measures before every frame. */
-  private var countingMounts = false
+  /** Without a Fabric manager, a static view measures before every frame. */
+  private var mountCounter: GSAMounts? = null
   private var measureScheduled = false
 
   /** Offset mode: the translation applied, the translation React Native gave the view, and what was written. */
@@ -116,19 +122,18 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private val shift = PointF()
   /** Where the coordinates the regions are in start, in the space's own: the window's start where JS's do. */
   private val origin = PointF()
-  private val insets = RectF()
-  private val element = RectF()
-  private val need = FloatArray(4)
-  private val innerNeed = FloatArray(4)
-
+  private val solver = GSAInsets(PixelUtil.toPixelFromDIP(1f))
   private val epsilon = PixelUtil.toPixelFromDIP(0.25f)
-  private val clearTolerance = PixelUtil.toPixelFromDIP(0.01f)
-  /** How much rounding the conversions to dp leave, between a band and the regions in it. */
-  private val bandTolerance = PixelUtil.toPixelFromDIP(0.5f)
+  private val paddingTolerance = PixelUtil.toPixelFromDIP(0.5f)
 
   private val preDraw =
       ViewTreeObserver.OnPreDrawListener {
-        if (dynamic || dirty || !countingMounts || mounts != GSAMounts.count) measure()
+        if (dynamic || dirty || mounts != mountCounter?.count) {
+          measure()
+        } else if (ownerId != 0) {
+          val space = space()
+          if (space != null) publishAccessory(space) else reportAccessory(null)
+        }
         true
       }
   private val globalLayout =
@@ -146,22 +151,52 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   internal fun setRegions(value: ReadableArray?) {
     regions = regionsFrom(value)
     coversDirty = true
+    resetPaddingGuard()
   }
 
   internal fun setBands(value: ReadableArray?) {
     bands = regionsFrom(value)
     coversDirty = true
+    resetPaddingGuard()
+  }
+
+  internal fun setCoverage(value: ReadableArray?) {
+    coverage = regionsFrom(value)
+    coversDirty = true
+    resetPaddingGuard()
+  }
+
+  internal fun setOffsetMode(value: Boolean) {
+    offsetMode = value
+  }
+
+  internal fun setGuardPadding(value: Boolean) {
+    if (guardPadding != value) resetPaddingGuard()
+    guardPadding = value
+  }
+
+  internal fun recordLayoutPadding(left: Int, top: Int, right: Int, bottom: Int) {
+    layoutPadding.set(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+    if (guardPadding) dirty = true
+  }
+
+  private fun resetPaddingGuard() {
+    horizontalPadding.reset()
+    verticalPadding.reset()
   }
 
   internal fun setEdges(value: Int) {
+    if (edges != value) resetPaddingGuard()
     edges = value
   }
 
   internal fun setGranular(value: Boolean) {
+    if (granular != value) resetPaddingGuard()
     granular = value
   }
 
   internal fun setDynamic(value: Boolean) {
+    if (dynamic != value) resetPaddingGuard()
     dynamic = value
   }
 
@@ -203,10 +238,15 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     GSAOwners.unregister(ownerId, this)
     ownerId = value
     GSAOwners.register(ownerId, this)
-    accessoryShown = false
+    coversDirty = true
+    accessoryReported = false
   }
 
   internal fun setScopeId(value: Int) {
+    if (scopeId != value) {
+      resetPaddingGuard()
+      accessoryReported = false
+    }
     scopeId = value
   }
 
@@ -257,7 +297,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     wasAttached = true
     dirty = true
     coversDirty = true
-    (context as? ReactContext)?.let { countingMounts = GSAMounts.watch(it) }
+    (context as? ReactContext)?.let { mountCounter = GSAMounts.watch(it) }
     observer =
         viewTreeObserver.also {
           it.addOnPreDrawListener(preDraw)
@@ -269,13 +309,14 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     stopObserving()
     removeCallbacks(scheduledMeasure)
     measureScheduled = false
-    // An accessory out of the window (in a screen navigated away from, another tab) keeps its region: it covers
-    // nothing while it's out, because every view checks that it's drawn on top of it, and it's right as soon as it's
-    // back.
+    if (ownerId != 0) reportAccessory(null)
+    accessoryReported = false
     super.onDetachedFromWindow()
   }
 
   private fun stopObserving() {
+    mountCounter?.release()
+    mountCounter = null
     for (target in listOfNotNull(observer, viewTreeObserver)) {
       if (target.isAlive) {
         target.removeOnPreDrawListener(preDraw)
@@ -314,20 +355,22 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       if (region.owner == 0) continue
       val owner = GSAOwners[this, region.owner]
       val ownerParent = owner?.parent
-      val attached = owner?.isAttachedToWindow == true
+      val ownerVisible = owner != null && GSAViews.isVisible(owner)
       if (!force &&
           region.checkedView?.get() === owner &&
           region.checkedParent?.get() === ownerParent &&
-          region.checkedAttached == attached) {
+          region.checkedVisible == ownerVisible) {
         continue
       }
       if (region.checkedView?.get() !== owner) region.checkedView = owner?.let { WeakReference(it) }
       if (region.checkedParent?.get() !== ownerParent) region.checkedParent = ownerParent?.let { WeakReference(it) }
-      region.checkedAttached = attached
+      region.checkedVisible = ownerVisible
+      // Avoid cycles when both accessories request underlying UI. The one drawn above always wins.
+      val includeBelow = underlying && !(ownerId != 0 && owner is GSASafeAreaView)
       val covers =
           owner != null &&
-              attached &&
-              if (underlying) owner.rootView === rootView && !GSAViews.areRelated(owner, this)
+              ownerVisible &&
+              if (includeBelow) owner.rootView === rootView && !GSAViews.areRelated(owner, this)
               else GSAViews.isDrawnAbove(owner, this)
       if (covers != region.covers) {
         region.covers = covers
@@ -344,7 +387,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   private fun measure() {
     val parent = parent as? View ?: return
     if (!isAttachedToWindow) return
-    val count = GSAMounts.count
+    val count = mountCounter?.count ?: (mounts + 1)
     if (count != mounts) {
       // A transaction can reorder views, or bring an accessory's view in or out.
       mounts = count
@@ -354,12 +397,14 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     // somewhere its regions aren't, and looks again before the next frame.
     val space = space()
     if (space == null) {
+      if (ownerId != 0) reportAccessory(null)
       dirty = true
       return
     }
     val force = dirty
     dirty = false
-    val coversChanged = updateCovers(regions, coversDirty) or updateCovers(bands, coversDirty)
+    val coversChanged =
+        updateCovers(regions, coversDirty) or updateCovers(bands, coversDirty) or updateCovers(coverage, coversDirty)
     coversDirty = false
 
     // A static view is measured as laid out, so where an animation has it for the moment doesn't count. A dynamic view
@@ -372,13 +417,6 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
         right + margins.right - parent.scrollX,
         bottom + margins.bottom - parent.scrollY,
     )
-    // An accessory: where it's drawn, with its own transform and offset, since that's what covers the content beneath
-    // it. A static one as laid out otherwise, so it doesn't move with a screen transition.
-    val accessory = ownerId != 0
-    if (accessory) {
-      drawn.set(0f, 0f, width.toFloat(), height.toFloat())
-      GSAViews.toParent(drawn, this, parent, laidOut = false)
-    }
 
     // One walk up to the space (the window, for a view outside its scope's provider): where the view can be seen
     // (inside every clipping ancestor: a scroll view, `overflow: hidden`), and the scroll views around it.
@@ -432,55 +470,33 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
       val up = node.parent as? View
       GSAViews.toParent(rect, node, up, laidOut)
       if (clipped && !clip.isEmpty) GSAViews.toParent(clip, node, up, laidOut)
-      if (accessory) GSAViews.toParent(drawn, node, up, laidOut)
       node = up ?: break
     }
     if (node !== space) {
       // The space isn't above the view: from the coordinates of the view's window to the space's, across windows too
       // (a Modal's content is in a window of its own).
-      if (!GSAViews.windowToSpace(node, space, laidOut, shift)) return
+      if (!GSAViews.windowToSpace(node, space, laidOut, shift)) {
+        if (ownerId != 0) reportAccessory(null)
+        return
+      }
       rect.offset(shift.x, shift.y)
       if (clipped && !clip.isEmpty) clip.offset(shift.x, shift.y)
-      if (accessory) drawn.offset(shift.x, shift.y)
     }
     if (origin.x != 0f || origin.y != 0f) {
       rect.offset(-origin.x, -origin.y)
       if (clipped && !clip.isEmpty) clip.offset(-origin.x, -origin.y)
-      if (accessory) drawn.offset(-origin.x, -origin.y)
     }
     visible.set(0f, 0f, space.width - origin.x, space.height - origin.y)
     if (clipped && !visible.intersect(clip)) visible.setEmpty()
 
-    // A position along a scroll axis isn't fixed, so a view that doesn't follow it has to avoid whole bands, measured
-    // as if it covered all of the scroll view it can be seen in. Regions on the edges it scrolls towards are the
-    // scroll view's content inset's, unless `avoidScrollingEdges` is set or a dynamic view only asks for edges on that
-    // axis.
-    val useRegions = dynamic || (granular && axes == 0)
-    val edgeBits = edges and (TOP or RIGHT or BOTTOM or LEFT)
-    val avoidScrolling = edges and AVOID_SCROLLING_EDGES != 0
-    var ignored = 0
-    if (axes and GSAViews.VERTICAL != 0) {
-      val axisBits = TOP or BOTTOM
-      if (!avoidScrolling && !(dynamic && edgeBits != 0 && edgeBits and axisBits.inv() == 0)) {
-        ignored = ignored or axisBits
-      }
-      if (!dynamic) {
-        rect.top = visible.top
-        rect.bottom = visible.bottom
-      }
-    }
-    if (axes and GSAViews.HORIZONTAL != 0) {
-      val axisBits = LEFT or RIGHT
-      if (!avoidScrolling && !(dynamic && edgeBits != 0 && edgeBits and axisBits.inv() == 0)) {
-        ignored = ignored or axisBits
-      }
-      if (!dynamic) {
-        rect.left = visible.left
-        rect.right = visible.right
-      }
-    }
+    val useRegions = solver.useRegions(dynamic, granular, axes)
+    val ignored = solver.applyScrollPolicy(
+        rect, visible, axes and GSAViews.VERTICAL != 0, axes and GSAViews.HORIZONTAL != 0, edges, dynamic)
     // A static view entirely out of view keeps what it has: it isn't laid out there.
-    if (!dynamic && !RectF.intersects(rect, visible)) return
+    if (!dynamic && !RectF.intersects(rect, visible)) {
+      if (ownerId != 0) publishAccessory(space)
+      return
+    }
     if (force ||
         coversChanged ||
         !measured ||
@@ -488,14 +504,29 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
         rect != measuredRect ||
         visible != measuredVisible ||
         axes != measuredAxes) {
+      if (guardPadding && (coversChanged || visible != measuredVisible || measuredSpace?.get() !== space)) {
+        resetPaddingGuard()
+      }
       measured = true
       if (measuredSpace?.get() !== space) measuredSpace = WeakReference(space)
       measuredRect.set(rect)
       measuredVisible.set(visible)
       measuredAxes = axes
-      applyInsets(insetsFor(rect, visible, if (useRegions) regions else bands, !useRegions, ignored))
+      val next = insetsFor(rect, visible, if (useRegions) regions else bands, !useRegions, ignored)
+      if (guardPadding) {
+        val padding = layoutPadding
+        if (horizontalPadding.update(rect.left, rect.right, padding.left, padding.right, paddingTolerance)) {
+          next.left = reportedInsets.left
+          next.right = reportedInsets.right
+        }
+        if (verticalPadding.update(rect.top, rect.bottom, padding.top, padding.bottom, paddingTolerance)) {
+          next.top = reportedInsets.top
+          next.bottom = reportedInsets.bottom
+        }
+      }
+      applyInsets(next)
     }
-    if (accessory) reportAccessory(drawn)
+    if (ownerId != 0) publishAccessory(space)
   }
 
   /**
@@ -507,143 +538,12 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     return scroll - floor((center + scroll) / page) * page
   }
 
-  /**
-   * Whether a view that avoids whole bands has to avoid `band` (or another of [bands]): a band only counts when
-   * something in it that covers the view reaches where the view can be seen. Without a breakdown, the band itself is
-   * in the list: the system draws it, on top of everything.
-   */
-  private fun bandCovers(band: Region, visible: RectF): Boolean {
-    if (!band.covers) return false
-    if (!band.band) return true
-    for (region in regions) {
-      if (region.covers &&
-          RectF.intersects(region.frame, visible) &&
-          region.frame.left >= band.frame.left - bandTolerance &&
-          region.frame.top >= band.frame.top - bandTolerance &&
-          region.frame.right <= band.frame.right + bandTolerance &&
-          region.frame.bottom <= band.frame.bottom + bandTolerance) {
-        return true
-      }
-    }
-    return false
-  }
-
-  /**
-   * How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps, as left,
-   * top, right, bottom. `computeElementInsets` in geometry.ts and `GSAInsetsForElement` in GSASafeAreaView.mm. Regions
-   * hugging an `ignored` edge (a scrolling edge) are skipped.
-   *
-   * Evaluated in two passes: edge-hugging and corner regions first, then floating/fold regions (`edge == 0`) against
-   * the remaining inner box so a fold chooses the wider usable half after subtracting side/vertical insets and
-   * respects fold axis constraints (`side == 1`: vertical axis only, `side == 2`: horizontal axis only).
-   *
-   * With `wholeBands`, `list` is [bands], and only those [bandCovers] says to avoid count. Into [insets].
-   */
-  private fun insetsFor(element: RectF, visible: RectF, list: Array<Region>, wholeBands: Boolean, ignored: Int): RectF {
-    val out = insets
-    out.setEmpty()
-    // Only the part that can be seen counts: an element out of view has no insets, and every inset stays bounded.
-    val el = this.element
-    el.set(element)
-    if (!el.intersect(visible)) return out
-    val need = need
-    var hasFloating = false
-    for (region in list) {
-      if (!region.covers || (wholeBands && !bandCovers(region, visible))) continue
-      if (region.edge == 0) {
-        hasFloating = true
-        continue
-      }
-      if (ignored and (1 shl (region.edge - 1)) != 0) continue
-      val f = region.frame
-      if (!(el.left < f.right && f.left < el.right && el.top < f.bottom && f.top < el.bottom)) continue
-      // Top, right, bottom, left.
-      need[0] = f.bottom - el.top
-      need[1] = el.right - f.left
-      need[2] = el.bottom - f.top
-      need[3] = f.right - el.left
-      val e = region.edge - 1
-      val edgeAllowed = edges and (1 shl e) != 0
-      val best =
-          if (region.side != 0) {
-            // A corner region: away from its edge when the element's own padding or position already clears the
-            // unexpanded region there, or when moving away from its edge takes at most half of the view; otherwise
-            // away from its side.
-            val side = region.side - 1
-            val cleared =
-                when (e) {
-                  0 -> max(el.top, element.top + max(0f, paddings.top)) >= f.bottom - spacing - clearTolerance
-                  1 -> min(el.right, element.right - max(0f, paddings.right)) <= f.left + spacing + clearTolerance
-                  2 -> min(el.bottom, element.bottom - max(0f, paddings.bottom)) <= f.top + spacing + clearTolerance
-                  else -> max(el.left, element.left + max(0f, paddings.left)) >= f.right - spacing - clearTolerance
-                }
-            val size = if (e == 0 || e == 2) el.height() else el.width()
-            // A scrolling edge isn't a way out: the scroll view's content inset handles it.
-            val sideAllowed = edges and (1 shl side) != 0 && ignored and (1 shl side) == 0
-            when {
-              cleared -> if (edgeAllowed) e else -1
-              edgeAllowed && need[e] <= size / 2 -> e
-              sideAllowed -> side
-              edgeAllowed -> e
-              else -> -1
-            }
-          } else if (edgeAllowed) {
-            e
-          } else {
-            -1
-          }
-      when (best) {
-        0 -> out.top = max(out.top, need[0])
-        1 -> out.right = max(out.right, need[1])
-        2 -> out.bottom = max(out.bottom, need[2])
-        3 -> out.left = max(out.left, need[3])
-      }
-    }
-    if (!hasFloating) return out
-    val innerNeed = innerNeed
-    for (region in list) {
-      if (!region.covers || region.edge != 0 || (wholeBands && !bandCovers(region, visible))) continue
-      val ix = el.left + out.left
-      val iy = el.top + out.top
-      val imaxX = el.right - out.right
-      val imaxY = el.bottom - out.bottom
-      if (imaxX <= ix || imaxY <= iy) break
-      val f = region.frame
-      if (!(ix < f.right && f.left < imaxX && iy < f.bottom && f.top < imaxY)) continue
-      need[0] = f.bottom - el.top
-      need[1] = el.right - f.left
-      need[2] = el.bottom - f.top
-      need[3] = f.right - el.left
-      innerNeed[0] = f.bottom - iy
-      innerNeed[1] = imaxX - f.left
-      innerNeed[2] = imaxY - f.top
-      innerNeed[3] = f.right - ix
-      // `side == 1`: vertical axis only (horizontal fold); `side == 2`: horizontal axis only (vertical fold);
-      // `side == 0`: any edge.
-      val allowedAxis =
-          when (region.side) {
-            1 -> TOP or BOTTOM
-            2 -> LEFT or RIGHT
-            else -> TOP or RIGHT or BOTTOM or LEFT
-          }
-      val candidateBits = edges and allowedAxis and ignored.inv()
-      var best = -1
-      for (i in 0 until 4) {
-        if (candidateBits and (1 shl i) == 0) continue
-        if (best < 0 || innerNeed[i] < innerNeed[best]) best = i
-      }
-      when (best) {
-        0 -> out.top = max(out.top, need[0])
-        1 -> out.right = max(out.right, need[1])
-        2 -> out.bottom = max(out.bottom, need[2])
-        3 -> out.left = max(out.left, need[3])
-      }
-    }
-    return out
-  }
+  private fun insetsFor(element: RectF, visible: RectF, list: Array<Region>, wholeBands: Boolean, ignored: Int): RectF =
+      solver.insetsFor(element, visible, list, if (wholeBands) coverage else null,
+          edges, ignored, paddings, spacing, offsetMode)
 
   private fun applyInsets(insets: RectF) {
-    if (applyOffset) applyOffset(insets.left - insets.right, insets.top - insets.bottom)
+    if (applyOffset) applyOffset(insets.gsaOffsetX(), insets.gsaOffsetY())
     else applyOffset(0f, 0f)
     if (reportInsets) reportInsets(insets)
   }
@@ -700,29 +600,41 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   }
 
   /** `<SafeAreaView accessory>`: tells JS where the view is drawn, for the region it takes. */
-  private fun reportAccessory(frame: RectF) {
-    if (accessoryShown &&
+  private fun publishAccessory(space: View) {
+    // Sample after applyInsets. Even a static accessory can be animated, scrolled or clipped above its provider.
+    val shown = GSAViews.visibleFrame(this, space, drawn, shift)
+    drawn.offset(-origin.x, -origin.y)
+    reportAccessory(
+        if (shown && drawn.intersect(0f, 0f, space.width - origin.x, space.height - origin.y)) drawn else null,
+    )
+  }
+
+  private fun reportAccessory(frame: RectF?) {
+    if (frame == null && accessoryReported && !accessoryShown) return
+    if (frame != null && accessoryReported && accessoryShown &&
         abs(frame.left - reportedAccessory.left) < epsilon &&
         abs(frame.top - reportedAccessory.top) < epsilon &&
         abs(frame.width() - reportedAccessory.width()) < epsilon &&
         abs(frame.height() - reportedAccessory.height()) < epsilon) {
       return
     }
-    val x = GSAMetrics.dp(frame.left)
-    val y = GSAMetrics.dp(frame.top)
-    val width = GSAMetrics.dp(frame.width())
-    val height = GSAMetrics.dp(frame.height())
+    val shown = frame != null
+    val x = GSAMetrics.dp(frame?.left ?: 0f)
+    val y = GSAMetrics.dp(frame?.top ?: 0f)
+    val width = GSAMetrics.dp(frame?.width() ?: 0f)
+    val height = GSAMetrics.dp(frame?.height() ?: 0f)
     val sent =
         GSAEvent.dispatch(this, GSAEvent.ACCESSORY_CHANGE) {
-          putBoolean("visible", true)
+          putBoolean("visible", shown)
           putDouble("x", x)
           putDouble("y", y)
           putDouble("width", width)
           putDouble("height", height)
         }
     if (sent) {
-      accessoryShown = true
-      reportedAccessory.set(frame)
+      accessoryReported = true
+      accessoryShown = shown
+      if (frame != null) reportedAccessory.set(frame)
     } else {
       dirty = true
     }
@@ -734,7 +646,6 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
     const val RIGHT = 2
     const val BOTTOM = 4
     const val LEFT = 8
-    const val AVOID_SCROLLING_EDGES = 16
 
     /**
      * Stretches a clip along a scroll axis, where the position of content that scrolls isn't fixed. Far beyond any

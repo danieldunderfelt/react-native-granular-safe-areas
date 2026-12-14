@@ -1,6 +1,5 @@
 package com.granularsafeareas
 
-import android.graphics.RectF
 import android.view.View
 import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ReadableMap
@@ -22,8 +21,6 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
   private var observer: ViewTreeObserver? = null
   /** Set once React Native has dropped the view: there's no one left to tell. */
   internal var dropped = false
-  /** Scratch, so checking allocates nothing. */
-  private val bounds = RectF()
 
   /** Before every frame: an ancestor's visibility or alpha can change without the anchor moving. */
   private val preDraw =
@@ -74,21 +71,7 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
       ancestor = ancestor.parent as? View
     }
     if (width <= 0 || height <= 0 || root.width <= 0 || root.height <= 0) return true
-    // One walk up to the window, where the anchor is drawn, checked against each clipping ancestor on the way.
-    val rect = bounds
-    rect.set(0f, 0f, width.toFloat(), height.toFloat())
-    var node: View = this
-    while (node !== root) {
-      val up = node.parent as? View ?: return false
-      GSAViews.toParent(rect, node, up, laidOut = false)
-      node = up
-      if (node !== root &&
-          GSAViews.clips(node) &&
-          !rect.intersects(0f, 0f, node.width.toFloat(), node.height.toFloat())) {
-        return false
-      }
-    }
-    return rect.intersects(0f, 0f, root.width.toFloat(), root.height.toFloat())
+    return GSAViews.isVisible(this)
   }
 
   /** After everything happening now: a screen detached and attached again in one go never left. */
@@ -100,6 +83,9 @@ class GSAAnchorView(context: ThemedReactContext) : ReactViewGroup(context) {
 }
 
 class GSAAnchorViewManager : ReactViewManager() {
+  // Older RN releases also enable recycling on subclasses. These views own per-mount observers and reports.
+  override fun prepareToRecycleView(reactContext: ThemedReactContext, view: ReactViewGroup): ReactViewGroup? = null
+
   override fun getName() = NAME
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup = GSAAnchorView(context)

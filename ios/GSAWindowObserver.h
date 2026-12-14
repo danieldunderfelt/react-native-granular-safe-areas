@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// The app's primary visible normal-level window, preferring the key window, falling back to `RCTKeyWindow()`.
+/// The app's primary visible normal-level window, preferring the key window.
 FOUNDATION_EXTERN UIWindow *_Nullable GSAAppWindow(void);
 
 /// The window the default store follows: the one React Native's content is in. With several (more scenes, or React
@@ -21,6 +21,9 @@ FOUNDATION_EXTERN UIWindow *_Nullable GSAReactNativeWindow(
 @interface GSAWindowObserver : NSObject
 
 + (instancetype)shared;
+
+/// The window being followed, or the one a new subscriber would see when there are no listeners.
+@property (nonatomic, readonly, nullable) UIWindow *observedWindow;
 
 /// Starts following the window for `owner`, a React Native instance's module, now or as soon as there is one, in place
 /// of any handler `owner` had. `onChange` gets every change, starting with the current metrics. Holds `owner` weakly.

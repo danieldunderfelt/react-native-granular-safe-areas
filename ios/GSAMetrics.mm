@@ -1,6 +1,7 @@
 #import "GSAMetrics.h"
 
 #import "GSAOwners.h"
+#import "GSAWindowObserver.h"
 
 #import <React/RCTViewComponentView.h>
 #import <objc/runtime.h>
@@ -208,17 +209,18 @@ static BOOL GSAIsFloatingBarContainer(UIView *view)
 {
   static auto *answers = new std::unordered_map<const void *, bool>();
   return GSAClassNameMatches(view.class, answers, ^BOOL(NSString *name) {
-    return [name containsString:@"FloatingBarContainer"];
+    return [name isEqualToString:@"_UIFloatingBarContainerView"];
   });
 }
 
 /// The item groups in a floating bar container: its outermost descendants that are smaller than the container. The
 /// views above them are wrappers that either cover the whole container or have no size at all.
-static void GSACollectFloatingBarItems(UIView *view, UIView *container, NSMutableArray<UIView *> *items, NSUInteger depth)
+static BOOL GSACollectFloatingBarItems(UIView *view, UIView *container, NSMutableArray<UIView *> *items, NSUInteger depth)
 {
   if (depth > 32) {
-    return;
+    return NO;
   }
+  BOOL complete = YES;
   CGSize containerSize = container.bounds.size;
   if ((containerSize.width <= 1 || containerSize.height <= 1) && container.window != nil) {
     containerSize = container.window.bounds.size;
@@ -232,11 +234,14 @@ static void GSACollectFloatingBarItems(UIView *view, UIView *container, NSMutabl
         (containerSize.width > 1 && containerSize.height > 1 && frame.size.width >= containerSize.width - 1 &&
          frame.size.height >= containerSize.height - 1);
     if (wrapper) {
-      GSACollectFloatingBarItems(subview, container, items, depth + 1);
+      if (!GSACollectFloatingBarItems(subview, container, items, depth + 1)) {
+        complete = NO;
+      }
     } else {
       [items addObject:subview];
     }
   }
+  return complete;
 }
 
 /// The visible bars in `view`'s subtree: UIKit bars, and the item groups of floating bar containers. Bars are leaves:
@@ -245,7 +250,7 @@ static void GSACollectBars(
     UIView *view,
     NSMutableArray<UIView *> *bars,
     NSUInteger depth,
-    BOOL *foundFloatingBars)
+    NSHashTable<UIView *> *recognized)
 {
   if (view.hidden || view.alpha < 0.01 || depth > 256) {
     return;
@@ -255,12 +260,13 @@ static void GSACollectBars(
     return;
   }
   if (GSAIsFloatingBarContainer(view)) {
-    *foundFloatingBars = YES;
-    GSACollectFloatingBarItems(view, view, bars, 0);
+    if (GSACollectFloatingBarItems(view, view, bars, 0)) {
+      [recognized addObject:view];
+    }
     return;
   }
   for (UIView *subview in view.subviews) {
-    GSACollectBars(subview, bars, depth + 1, foundFloatingBars);
+    GSACollectBars(subview, bars, depth + 1, recognized);
   }
 }
 
@@ -268,36 +274,7 @@ static void GSACollectBars(
 /// layers, which is also what the provider observes, so a change that only touches the layer counts too.
 static BOOL GSAIsVisible(UIView *view)
 {
-  for (UIView *current = view; current != nil; current = current.superview) {
-    if (current.hidden || current.layer.hidden || current.layer.opacity < 0.01) {
-      return NO;
-    }
-  }
-  return !CGRectIsEmpty(view.bounds);
-}
-
-/// Whether a visible container in this part of the controller tree can put bars in the vertical column. Deliberately
-/// broad: a tab bar controller counts even if UIKit hides its UITabBar in favor of a vertical one.
-static BOOL GSAHasVisibleBarContainer(UIViewController *controller, NSUInteger depth)
-{
-  if (depth > 32 || !controller.isViewLoaded || controller.view.window == nil) {
-    return NO;
-  }
-  if ([controller isKindOfClass:UITabBarController.class]) {
-    return YES;
-  }
-  if ([controller isKindOfClass:UINavigationController.class]) {
-    UINavigationController *navigation = (UINavigationController *)controller;
-    if (!navigation.isNavigationBarHidden || !navigation.isToolbarHidden) {
-      return YES;
-    }
-  }
-  for (UIViewController *child in controller.childViewControllers) {
-    if (GSAHasVisibleBarContainer(child, depth + 1)) {
-      return YES;
-    }
-  }
-  return NO;
+  return !CGRectIsNull(GSAVisibleFrame(view));
 }
 
 /// Whether `view` or a nearby descendant is a UIKit tab bar or tab bar platter (used to tell where UIKit actually
@@ -312,7 +289,8 @@ static BOOL GSAHasTabBarClass(UIView *view, NSUInteger depth)
   }
   static auto *answers = new std::unordered_map<const void *, bool>();
   if (GSAClassNameMatches(view.class, answers, ^BOOL(NSString *name) {
-        return [name containsString:@"TabBar"] || [name containsString:@"TabButton"];
+        return [name isEqualToString:@"_UITabBarPlatterView"] || [name isEqualToString:@"_UITabBarItemPlatterView"] ||
+            [name isEqualToString:@"_UITabButton"];
       })) {
     return YES;
   }
@@ -368,6 +346,51 @@ static NSArray<UIView *> *GSAOwnFloatingContainers(UIViewController *controller)
     [found setObject:containers forKey:controller];
   }
   return containers.allObjects;
+}
+
+/// Every visible navigator must have its own recognized container. A platter in another presentation cannot
+/// establish that UIKit exposed this controller's controls, or that its vertical bar is just a placeholder.
+static void GSACheckControllers(
+    UIViewController *controller,
+    NSHashTable<UIView *> *recognized,
+    NSHashTable<UIView *> *placeholders,
+    BOOL *visible,
+    BOOL *known,
+    NSUInteger depth)
+{
+  if (!controller.isViewLoaded || controller.view.window == nil) {
+    return;
+  }
+  if (depth > 32) {
+    *visible = YES;
+    *known = NO;
+    return;
+  }
+  UITabBarController *tabs = [controller isKindOfClass:UITabBarController.class] ? (UITabBarController *)controller : nil;
+  UINavigationController *nav =
+      [controller isKindOfClass:UINavigationController.class] ? (UINavigationController *)controller : nil;
+  if ((tabs != nil || (nav != nil && (!nav.isNavigationBarHidden || !nav.isToolbarHidden))) &&
+      GSAIsVisible(controller.view)) {
+    *visible = YES;
+    NSArray<UIView *> *containers = GSAOwnFloatingContainers(controller);
+    BOOL complete = containers.count > 0;
+    for (UIView *container in containers) {
+      if (![recognized containsObject:container]) {
+        complete = NO;
+      }
+    }
+    if (!complete) {
+      *known = NO;
+    } else {
+      UIView *standard = tabs != nil ? tabs.tabBar : nav.toolbar;
+      if (standard != nil && standard.bounds.size.height > standard.bounds.size.width) {
+        [placeholders addObject:standard];
+      }
+    }
+  }
+  for (UIViewController *child in controller.childViewControllers) {
+    GSACheckControllers(child, recognized, placeholders, visible, known, depth + 1);
+  }
 }
 
 BOOL GSANavigationControllerOccupiesSlot(UINavigationController *navController, CGRect slotInWindow)
@@ -644,12 +667,23 @@ static BOOL GSATabBarInfoForView(
   // content ignores the bars of the screen it covers, and the screen's content avoids the sheet's.
   UIWindow *window = GSAWindowOf(view);
   NSMutableArray<UIView *> *bars = [NSMutableArray new];
-  BOOL foundFloatingBars = NO;
+  NSHashTable<UIView *> *recognized = [NSHashTable weakObjectsHashTable];
   if (window != nil) {
-    GSACollectBars(window, bars, 0, &foundFloatingBars);
+    GSACollectBars(window, bars, 0, recognized);
   }
-  // Identify tab bar views before dropping vertical UITabBar placeholders: prefer floating tab platters when present,
-  // falling back to UITabBar views.
+  NSHashTable<UIView *> *placeholders = [NSHashTable weakObjectsHashTable];
+  BOOL containersVisible = NO;
+  BOOL known = recognized.count > 0;
+  for (UIViewController *controller = window.rootViewController; controller != nil;
+       controller = controller.presentedViewController) {
+    GSACheckControllers(controller, recognized, placeholders, &containersVisible, &known, 0);
+  }
+  // Empty transparent navigation bars own no top strip, even on a phone without floating bar containers.
+  NSIndexSet *empty = [bars indexesOfObjectsPassingTest:^BOOL(UIView *bar, NSUInteger index, BOOL *stop) {
+    return [placeholders containsObject:bar] || GSAIsEmptyTransparentNavigationBar(bar);
+  }];
+  [bars removeObjectsAtIndexes:empty];
+  // Prefer floating tab platters, falling back to remaining UITabBar views.
   NSMutableArray<UIView *> *floatingTabBars = [NSMutableArray new];
   NSMutableArray<UIView *> *uiTabBars = [NSMutableArray new];
   for (UIView *bar in bars) {
@@ -659,38 +693,12 @@ static BOOL GSATabBarInfoForView(
       [floatingTabBars addObject:bar];
     }
   }
-  // Prefer floating tab platters when visible, falling back to non-placeholder `UITabBar` views.
   NSMutableArray<UIView *> *tabBarViews = [NSMutableArray arrayWithArray:floatingTabBars];
-  for (UIView *bar in uiTabBars) {
-    if (foundFloatingBars && bar.bounds.size.height > bar.bounds.size.width) {
-      continue;
-    }
-    [tabBarViews addObject:bar];
-  }
-
-  if (foundFloatingBars) {
-    // With floating bars, a vertical UITabBar or UIToolbar is a placeholder: on the Duo, UITabBarController keeps an
-    // empty UITabBar running the full height of the column, while the tabs are drawn in a platter in the floating bar
-    // container. Its items are already in `bars`. Likewise, an empty transparent UINavigationBar whose items UIKit
-    // hoisted into the floating bar container (`useSystemHeaderItems`) draws nothing across the top edge.
-    NSIndexSet *placeholders = [bars indexesOfObjectsPassingTest:^BOOL(UIView *bar, NSUInteger index, BOOL *stop) {
-      if (GSAIsEmptyTransparentNavigationBar(bar)) {
-        return YES;
-      }
-      return GSAIsBarView(bar) && ![bar isKindOfClass:UINavigationBar.class] &&
-          bar.bounds.size.height > bar.bounds.size.width;
-    }];
-    [bars removeObjectsAtIndexes:placeholders];
-  }
-  BOOL containersVisible = NO;
-  for (UIViewController *controller = window.rootViewController; controller != nil && !containersVisible;
-       controller = controller.presentedViewController) {
-    containersVisible = GSAHasVisibleBarContainer(controller, 0);
-  }
+  [tabBarViews addObjectsFromArray:uiTabBars];
   return [[self alloc] initWithBarViews:bars
                             tabBarViews:tabBarViews
                       containersVisible:containersVisible
-                          barItemsKnown:foundFloatingBars];
+                          barItemsKnown:known];
 }
 
 @end
@@ -734,6 +742,18 @@ void GSAObserveReservedRegions(UIView *view)
 #endif
 }
 
+/// An opaque token that persists across attachments and reveals no address or scene identifier.
+static NSString *GSAWindowId(UIWindow *window)
+{
+  static char key;
+  NSString *token = objc_getAssociatedObject(window, &key);
+  if (token == nil) {
+    token = NSUUID.UUID.UUIDString;
+    objc_setAssociatedObject(window, &key, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  return token;
+}
+
 NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable __strong *_Nullable barsCache)
 {
   UIWindow *window = GSAWindowOf(view);
@@ -753,6 +773,7 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   }
   NSMutableDictionary *metrics = [@{
     @"platform" : @"ios",
+    @"windowId" : GSAWindowId(window),
     @"width" : GSANumber(view.bounds.size.width),
     @"height" : GSANumber(view.bounds.size.height),
     @"insets" : GSAInsets(insets),
@@ -844,8 +865,9 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   }
   NSMutableArray<NSDictionary *> *systemBars = [NSMutableArray new];
   for (UIView *bar in windowBars.barViews) {
-    if (bar.window == window && GSAIsVisible(bar)) {
-      NSMutableDictionary *entry = [GSARect([view convertRect:bar.bounds fromView:bar]) mutableCopy];
+    const CGRect frame = bar.window == window ? GSAVisibleFrame(bar) : CGRectNull;
+    if (!CGRectIsNull(frame)) {
+      NSMutableDictionary *entry = [GSARect([view convertRect:frame fromView:window]) mutableCopy];
       // Which view draws it, so each view can tell whether the bar is drawn on top of it.
       entry[@"owner"] = @(GSAOwnerIdForView(bar));
       [systemBars addObject:entry];
@@ -943,13 +965,15 @@ static NSDictionary *GSAViewControllerTree(UIViewController *controller, NSUInte
   return node;
 }
 
-static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
+static NSDictionary *GSAWindowDiagnostics(UIWindow *window, UIWindow *observed)
 {
   UIWindowScene *scene = window.windowScene;
   UITraitCollection *traits = window.traitCollection;
   NSMutableDictionary *info = [@{
     @"class" : NSStringFromClass(window.class),
     @"isKey" : @(window.isKeyWindow),
+    @"windowId" : GSAWindowId(window),
+    @"isObserved" : @(window == observed),
     @"hidden" : @(window.hidden),
     @"frame" : GSARect(window.frame),
     @"safeAreaInsets" : GSAInsets(window.safeAreaInsets),
@@ -1076,13 +1100,14 @@ static NSDictionary *GSAWindowDiagnostics(UIWindow *window)
 
 NSDictionary *GSADiagnostics(void)
 {
+  UIWindow *observed = GSAWindowObserver.shared.observedWindow;
   NSMutableArray *windows = [NSMutableArray new];
   for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
     if (![scene isKindOfClass:UIWindowScene.class]) {
       continue;
     }
     for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-      [windows addObject:GSAWindowDiagnostics(window)];
+      [windows addObject:GSAWindowDiagnostics(window, observed)];
     }
   }
 
@@ -1099,6 +1124,7 @@ NSDictionary *GSADiagnostics(void)
       @"iphoneOSVersionMaxAllowed" : @(__IPHONE_OS_VERSION_MAX_ALLOWED),
       @"hasIOS27_1SDK" : @(GSA_HAS_IOS_27_1_SDK),
     },
+    @"observedWindowId" : observed != nil ? GSAWindowId(observed) : NSNull.null,
     @"windows" : windows,
   };
 }

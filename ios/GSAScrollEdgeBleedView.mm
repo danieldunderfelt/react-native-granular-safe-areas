@@ -1,9 +1,11 @@
 #import "GSAScrollEdgeBleedView.h"
+#import "GSABleedAdjustment.h"
 
 // React Native's mounting headers have doc comments that warn under -Wdocumentation.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
 #import <React/RCTMountingTransactionObserving.h>
+#import <React/RCTScrollViewComponentView.h>
 #pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
@@ -30,9 +32,11 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   UIEdgeInsets _bleed;
   /// Whether `_scrollView` currently carries this view's bleed adjustments.
   BOOL _applied;
-  /// Saved `masksToBounds` state of `_container` while bleeding, restored on detach or when bleed becomes zero.
-  BOOL _hasSavedContainerClipped;
-  BOOL _savedContainerClipped;
+  GSABleedAdjustment _scrollX;
+  GSABleedAdjustment _scrollWidth;
+  GSABleedAdjustment _contentX;
+  CGFloat _lastContainerWidth;
+  BOOL _unclippedContainer;
   /// The bar's side is read from the root view controller, whose traits can settle after this view's own during a
   /// fold; observing the window ensures layout re-runs even without a subsequent size change.
   __weak UIWindow *_observedWindow;
@@ -136,8 +140,12 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   if (scrollView != nil && ![scrollView isDescendantOfView:self]) {
     [self detach];
   }
-  if (_enabled && self.window != nil && [self findScrollView] != _scrollView) {
-    [self setNeedsLayout];
+  if (_enabled && self.window != nil) {
+    UIScrollView *found = [self findScrollView];
+    if (found != _scrollView || found.superview != _container || [self findContentViewInScrollView:found] != _content) {
+      [self detach];
+      [self setNeedsLayout];
+    }
   }
 }
 
@@ -204,15 +212,15 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   UIScrollView *found = [self findScrollView];
   UIView *parent = found.superview;
   if (found == nil || parent == nil) {
+    [self detach];
     return;
   }
-  if (found != _scrollView) {
+  UIView *content = [self findContentViewInScrollView:found];
+  if (found != _scrollView || parent != _container || content != _content) {
     [self detach];
     _scrollView = found;
     _container = parent;
-    _content = [self findContentViewInScrollView:found];
-  } else if (_content == nil) {
-    _content = [self findContentViewInScrollView:found];
+    _content = content;
   }
   _bleed = [self verticalBarBleed];
   // Without the content view to shift back, bleeding left would pull rows under the vertical bar.
@@ -279,36 +287,38 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   UIScrollView *scrollView = _scrollView;
   UIView *container = _container;
   UIView *content = _content;
-  if (scrollView == nil || container == nil) {
-    return;
-  }
   BOOL bleeding = !UIEdgeInsetsEqualToEdgeInsets(_bleed, UIEdgeInsetsZero);
   if (!bleeding && !_applied) {
     return;
   }
-  // React Native sizes the scroll view's component wrapper; the UIScrollView inside follows it via autoresizing, so
-  // the widened frame survives React Native's own layout updates.
-  CGRect frame = UIEdgeInsetsInsetRect(container.bounds, UIEdgeInsetsMake(0, -_bleed.left, 0, -_bleed.right));
-  if (!CGRectEqualToRect(scrollView.frame, frame)) {
-    scrollView.frame = frame;
+  // Keep the host's original margins, vertical frame and existing horizontal content adjustment.
+  if (scrollView != nil) {
+    CGRect frame = scrollView.frame;
+    const BOOL flex = (scrollView.autoresizingMask & UIViewAutoresizingFlexibleWidth) != 0;
+    const CGFloat resizedBy = flex && container != nil ? container.bounds.size.width - _lastContainerWidth : 0;
+    _lastContainerWidth = container.bounds.size.width;
+    frame.origin.x = _scrollX.apply(frame.origin.x, -_bleed.left);
+    frame.size.width = _scrollWidth.apply(frame.size.width, _bleed.left + _bleed.right, resizedBy);
+    if (!CGRectEqualToRect(scrollView.frame, frame)) {
+      scrollView.frame = frame;
+    }
   }
-  if (content != nil && content.bounds.origin.x != -_bleed.left) {
+  if (content != nil) {
     CGRect contentBounds = content.bounds;
-    contentBounds.origin.x = -_bleed.left;
-    content.bounds = contentBounds;
+    contentBounds.origin.x = _contentX.apply(contentBounds.origin.x, -_bleed.left);
+    if (!CGRectEqualToRect(content.bounds, contentBounds)) {
+      content.bounds = contentBounds;
+    }
   }
   if (!bleeding) {
-    if (_hasSavedContainerClipped) {
-      container.layer.masksToBounds = _savedContainerClipped;
-      _hasSavedContainerClipped = NO;
+    if (_unclippedContainer && !container.layer.masksToBounds) {
+      container.layer.masksToBounds = YES;
     }
+    _unclippedContainer = NO;
   } else if (container.layer.masksToBounds) {
     // The scroll view's wrapper clips to its own bounds, which would clip the widened scroll view back; the scroll
     // view itself still clips its content.
-    if (!_hasSavedContainerClipped) {
-      _savedContainerClipped = YES;
-      _hasSavedContainerClipped = YES;
-    }
+    _unclippedContainer = YES;
     container.layer.masksToBounds = NO;
   }
   _applied = bleeding;
@@ -316,25 +326,25 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
 
 - (void)detach
 {
-  if (_scrollView == nil) {
-    return;
-  }
   _bleed = UIEdgeInsetsZero;
   [self applyBleed];
+  _scrollX = {};
+  _scrollWidth = {};
+  _contentX = {};
   _scrollView = nil;
   _container = nil;
   _content = nil;
 }
 
-/// React Native adds one plain `UIView` to its `UIScrollView` and mounts every child into it.
+/// Fabric exposes the content wrapper directly. A custom scroll view can have unrelated plain UIView children.
 - (nullable UIView *)findContentViewInScrollView:(UIScrollView *)scrollView
 {
-  for (UIView *subview in scrollView.subviews) {
-    if ([subview isMemberOfClass:UIView.class]) {
-      return subview;
-    }
+  UIView *host = scrollView.superview;
+  if (![host isKindOfClass:RCTScrollViewComponentView.class]) {
+    return nil;
   }
-  return nil;
+  UIView *content = ((RCTScrollViewComponentView *)host).containerView;
+  return content.superview == scrollView ? content : nil;
 }
 
 /// The scroll view sits a fixed few levels down (wrapper, React Native's scroll view component); never walk into a

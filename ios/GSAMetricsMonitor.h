@@ -15,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithView:(UIView *)view onChange:(void (^)(NSString *payload))onChange NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// Suspends live metrics for an inactive or mocked scope. Resuming publishes a fresh snapshot.
+@property (nonatomic, getter=isPaused) BOOL paused;
+
 - (void)viewDidMoveToWindow;
 - (void)viewDidLayoutSubviews;
 - (void)viewSafeAreaInsetsDidChange;
