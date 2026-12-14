@@ -14,19 +14,92 @@ static NSArray<NSString *> *GSAObservedBarKeys(void)
 /// How often to re-scan while there is something that no callback fully covers: UIKit bars (a tab switch adds and
 /// removes bars without telling anyone) or a side column the system may put bars in (iPhone Duo). One walk of the view
 /// hierarchy, and the timer's tolerance lets the system batch it with other wake-ups. Apps without UIKit bars on
-/// devices without a side column never run it.
+/// devices without a side column never run it. Every monitor shares one timer, which stops while the app is in the
+/// background.
 static const NSTimeInterval GSAWatchdogInterval = 1.0;
+
+/// The shortest time between two scans of a window's bars by a monitor. JS asks for one whenever views mount (each
+/// batch of rows a list renders), and so do trait changes and scenes activating: the first one in a while scans on the
+/// next main-queue turn, and the ones after it share one scan once the time is up. Reports don't wait for the scan:
+/// they read the frames of the bars already found.
+static const CFTimeInterval GSARescanInterval = 0.1;
+
+/// The shortest time between two reports set off by a known bar changing. A large title collapsing changes the
+/// navigation bar on every frame of the scroll, and every report re-renders the views that use the metrics in JS: the
+/// first change reports on the next main-queue turn, and the last one once the time is up, so the bar's final state is
+/// always reported.
+static const CFTimeInterval GSABarReportInterval = 0.1;
+
+/// The monitors waiting to report. They all report together on the next main-queue turn, so the monitors of a window
+/// (the window observer's and every provider's in it) share one scan of its bars.
+static NSHashTable<GSAMetricsMonitor *> *GSAPendingMonitors(void)
+{
+  static NSHashTable<GSAMetricsMonitor *> *monitors;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    monitors = [NSHashTable weakObjectsHashTable];
+  });
+  return monitors;
+}
+
+static BOOL GSAReportScheduled = NO;
+
+/// The monitors the watchdog re-scans for.
+static NSHashTable<GSAMetricsMonitor *> *GSAWatchedMonitors(void)
+{
+  static NSHashTable<GSAMetricsMonitor *> *monitors;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    monitors = [NSHashTable weakObjectsHashTable];
+  });
+  return monitors;
+}
+
+static NSTimer *_Nullable GSAWatchdog = nil;
+static BOOL GSAInBackground = NO;
+
+@interface GSAMetricsMonitor ()
++ (void)updateWatchdog;
+@end
+
+/// Follows whether the app is in the background, where the watchdog stops.
+static void GSAObserveApplicationState(void)
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    GSAInBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *notification) {
+                      GSAInBackground = YES;
+                      [GSAMetricsMonitor updateWatchdog];
+                    }];
+    [center addObserverForName:UIApplicationWillEnterForegroundNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *notification) {
+                      GSAInBackground = NO;
+                      [GSAMetricsMonitor updateWatchdog];
+                    }];
+  });
+}
 
 @implementation GSAMetricsMonitor {
   __weak UIView *_view;
   void (^_onChange)(NSString *payload);
   NSString *_Nullable _lastPayload;
-  BOOL _updateScheduled;
   /// The last scan of the window's bars. Cleared by the events that can add or remove bars.
   GSAWindowBars *_Nullable _barsCache;
+  /// When the bars were last scanned for, and whether a scan is waiting for `GSARescanInterval` to pass.
+  CFTimeInterval _lastScanTime;
+  BOOL _rescanScheduled;
+  /// When a bar changing last set off a report, and whether one is waiting for `GSABarReportInterval` to pass.
+  CFTimeInterval _lastBarReportTime;
+  BOOL _barReportScheduled;
   /// Layers of the cached bars, observed so a bar changing size or visibility reports straight away.
   NSArray<CALayer *> *_Nullable _observedLayers;
-  NSTimer *_Nullable _watchdog;
   CGSize _lastBoundsSize;
   CGRect _lastFrameInWindow;
   /// Window trait registration for nested provider views whose own traits can lag or omit `verticalBarEdge` during
@@ -73,6 +146,7 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
                                            selector:@selector(refresh)
                                                name:UISceneDidActivateNotification
                                              object:nil];
+    GSAObserveApplicationState();
   }
   return self;
 }
@@ -86,14 +160,16 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
     _hingeInteraction = nil;
   }
   [self stopObservingBars];
-  [_watchdog invalidate];
+  // A monitor that's going away already reads as gone from the weak tables, so this stops the timer unless another
+  // monitor wants it.
+  [GSAMetricsMonitor updateWatchdog];
 }
 
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
 - (void)handleHingeUpdate:(UIHingeInteractionUpdate *)update API_AVAILABLE(ios(27.1))
 {
   UIView *view = _view;
-  UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
+  UIWindow *window = GSAWindowOf(view);
   if (window == nil) {
     return;
   }
@@ -180,8 +256,16 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 
 - (void)viewDidLayoutSubviews
 {
+  [self viewMayHaveMoved];
+}
+
+- (void)viewMayHaveMoved
+{
   // Only the host's own size or position can change what it reports; everything else has its own callback.
   UIView *view = _view;
+  if (view.window == nil) {
+    return;
+  }
   CGRect frameInWindow = [view convertRect:view.bounds toView:nil];
   if (CGRectEqualToRect(frameInWindow, _lastFrameInWindow)) {
     return;
@@ -197,6 +281,21 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 - (void)viewSafeAreaInsetsDidChange
 {
   [self refresh];
+}
+
+- (void)viewTraitCollectionDidChange:(UITraitCollection *_Nullable)previousTraitCollection
+{
+  if (@available(iOS 17.0, *)) {
+    // Registered for the traits that matter instead, in -initWithView:onChange:.
+    return;
+  }
+  // Poses change the size classes; a right-to-left switch changes which side "trailing" is.
+  UITraitCollection *traits = _view.traitCollection;
+  if (traits.horizontalSizeClass != previousTraitCollection.horizontalSizeClass ||
+      traits.verticalSizeClass != previousTraitCollection.verticalSizeClass ||
+      traits.layoutDirection != previousTraitCollection.layoutDirection) {
+    [self refresh];
+  }
 }
 
 - (void)viewUpdateConstraints
@@ -215,7 +314,7 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 {
   if (context == GSABarLayerContext) {
     // A known bar changed; its frame is read fresh from the cached view, so no re-scan is needed.
-    [self scheduleUpdate];
+    [self barChanged];
   } else {
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
   }
@@ -225,7 +324,7 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
 
 - (void)refresh
 {
-  _barsCache = nil;
+  [self rescanBars];
   [self scheduleUpdate];
 }
 
@@ -241,34 +340,99 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
   _barsCache = nil;
   _lastBoundsSize = CGSizeZero;
   _lastFrameInWindow = CGRectZero;
+  [GSAPendingMonitors() removeObject:self];
   [self stopObservingWindowTraits];
   [self stopObservingBars];
   [self setWatchdogRunning:NO];
 }
 
-/// Coalesces the change sources, which tend to fire together, into one read on the next main-queue turn.
-- (void)scheduleUpdate
+/// Has the next report scan for bars again: on the next main-queue turn, or once `GSARescanInterval` has passed since
+/// the last scan.
+- (void)rescanBars
 {
-  if (_updateScheduled) {
+  if (_barsCache == nil) {
     return;
   }
-  _updateScheduled = YES;
+  const CFTimeInterval wait = _lastScanTime + GSARescanInterval - CACurrentMediaTime();
+  if (wait <= 0) {
+    _barsCache = nil;
+    return;
+  }
+  if (_rescanScheduled) {
+    return;
+  }
+  _rescanScheduled = YES;
   __weak __typeof(self) weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     __typeof(self) strongSelf = weakSelf;
-    if (strongSelf == nil) {
-      return;
+    if (strongSelf != nil) {
+      strongSelf->_rescanScheduled = NO;
+      strongSelf->_barsCache = nil;
+      [strongSelf scheduleUpdate];
     }
-    strongSelf->_updateScheduled = NO;
-    [strongSelf emitIfChanged];
   });
 }
 
-- (void)emitIfChanged
+/// Reports a known bar's change: on the next main-queue turn, or once `GSABarReportInterval` has passed since the last
+/// report a bar set off.
+- (void)barChanged
+{
+  const CFTimeInterval wait = _lastBarReportTime + GSABarReportInterval - CACurrentMediaTime();
+  if (wait <= 0) {
+    _lastBarReportTime = CACurrentMediaTime();
+    [self scheduleUpdate];
+    return;
+  }
+  if (_barReportScheduled) {
+    return;
+  }
+  _barReportScheduled = YES;
+  __weak __typeof(self) weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    __typeof(self) strongSelf = weakSelf;
+    if (strongSelf != nil) {
+      strongSelf->_barReportScheduled = NO;
+      strongSelf->_lastBarReportTime = CACurrentMediaTime();
+      [strongSelf scheduleUpdate];
+    }
+  });
+}
+
+/// Coalesces the change sources, which tend to fire together, into one read on the next main-queue turn, together with
+/// every other monitor's.
+- (void)scheduleUpdate
+{
+  [GSAPendingMonitors() addObject:self];
+  if (GSAReportScheduled) {
+    return;
+  }
+  GSAReportScheduled = YES;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    GSAReportScheduled = NO;
+    NSArray<GSAMetricsMonitor *> *monitors = GSAPendingMonitors().allObjects;
+    [GSAPendingMonitors() removeAllObjects];
+    // Monitors in the same window that need their bars scanned share one scan.
+    NSMapTable<UIWindow *, GSAWindowBars *> *scans = [NSMapTable strongToStrongObjectsMapTable];
+    for (GSAMetricsMonitor *monitor in monitors) {
+      [monitor emitIfChangedWithScans:scans];
+    }
+  });
+}
+
+- (void)emitIfChangedWithScans:(NSMapTable<UIWindow *, GSAWindowBars *> *)scans
 {
   UIView *view = _view;
-  if (view == nil || view.window == nil || CGSizeEqualToSize(view.bounds.size, CGSizeZero)) {
+  UIWindow *window = view.window;
+  if (view == nil || window == nil || CGSizeEqualToSize(view.bounds.size, CGSizeZero)) {
     return;
+  }
+  if (_barsCache == nil) {
+    _barsCache = [scans objectForKey:window];
+    if (_barsCache == nil) {
+      _barsCache = [GSAWindowBars scanForView:view];
+      [scans setObject:_barsCache forKey:window];
+    }
+    _lastScanTime = CACurrentMediaTime();
   }
   NSDictionary *metrics = GSAMetricsForView(view, &_barsCache);
   if (metrics == nil) {
@@ -316,19 +480,55 @@ static const NSTimeInterval GSAWatchdogInterval = 1.0;
   _observedLayers = nil;
 }
 
+#pragma mark - Watchdog
+
 - (void)setWatchdogRunning:(BOOL)running
 {
-  if (running && _watchdog == nil) {
-    __weak __typeof(self) weakSelf = self;
-    _watchdog = [NSTimer scheduledTimerWithTimeInterval:GSAWatchdogInterval
-                                                repeats:YES
-                                                  block:^(NSTimer *timer) {
-                                                    [weakSelf refresh];
-                                                  }];
-    _watchdog.tolerance = GSAWatchdogInterval / 2;
-  } else if (!running && _watchdog != nil) {
-    [_watchdog invalidate];
-    _watchdog = nil;
+  NSHashTable<GSAMetricsMonitor *> *watched = GSAWatchedMonitors();
+  if (running == [watched containsObject:self]) {
+    return;
+  }
+  if (running) {
+    [watched addObject:self];
+  } else {
+    [watched removeObject:self];
+  }
+  [GSAMetricsMonitor updateWatchdog];
+}
+
+/// Runs the shared timer while a monitor wants it and the app is in the foreground.
++ (void)updateWatchdog
+{
+  // Not `count`, which can still include monitors that are gone.
+  const BOOL wanted = !GSAInBackground && GSAWatchedMonitors().allObjects.count > 0;
+  if (wanted && GSAWatchdog == nil) {
+    GSAWatchdog = [NSTimer scheduledTimerWithTimeInterval:GSAWatchdogInterval
+                                                  repeats:YES
+                                                    block:^(NSTimer *timer) {
+                                                      [GSAMetricsMonitor watchdogFired];
+                                                    }];
+    GSAWatchdog.tolerance = GSAWatchdogInterval / 2;
+  } else if (!wanted && GSAWatchdog != nil) {
+    [GSAWatchdog invalidate];
+    GSAWatchdog = nil;
+  }
+}
+
++ (void)watchdogFired
+{
+  NSArray<GSAMetricsMonitor *> *monitors = GSAWatchedMonitors().allObjects;
+  if (monitors.count == 0) {
+    [self updateWatchdog];
+    return;
+  }
+  for (GSAMetricsMonitor *monitor in monitors) {
+    // A scene in the background shows nothing that can change; it's read again when it becomes active.
+    UIView *view = monitor->_view;
+    UIWindowScene *scene = view != nil ? GSAWindowOf(view).windowScene : nil;
+    if (scene != nil && scene.activationState == UISceneActivationStateBackground) {
+      continue;
+    }
+    [monitor refresh];
   }
 }
 

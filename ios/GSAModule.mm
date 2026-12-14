@@ -3,7 +3,11 @@
 #import "GSAMetrics.h"
 #import "GSAWindowObserver.h"
 
+#import <React/RCTInvalidating.h>
 #import <React/RCTUtils.h>
+
+@interface GSAModule () <RCTInvalidating>
+@end
 
 @implementation GSAModule
 
@@ -30,11 +34,12 @@
 
 - (facebook::react::ModuleConstants<JS::NativeGranularSafeAreas::Constants>)getConstants
 {
-  // Same approach as react-native-safe-area-context's initialWindowMetrics: read the key window synchronously so the
-  // first frame is laid out with real regions.
+  // Same approach as react-native-safe-area-context's initialWindowMetrics: read the window synchronously so the
+  // first frame is laid out with real regions. The window React Native's content is in, which the window observer
+  // follows from then on.
   __block NSString *json = @"";
   RCTUnsafeExecuteOnMainQueueSync(^{
-    UIWindow *window = GSAAppWindow();
+    UIWindow *window = GSAReactNativeWindow(nil, NULL);
     NSDictionary *metrics = window != nil ? GSAMetricsForView(window, nil) : nil;
     if (metrics != nil) {
       json = GSAJSONString(metrics);
@@ -51,14 +56,24 @@
 - (void)observeWindow
 {
   __weak __typeof(self) weakSelf = self;
-  [[GSAWindowObserver shared] startWithHandler:^(NSString *payload) {
+  void (^onChange)(NSString *payload) = ^(NSString *payload) {
     [weakSelf emitOnWindowMetricsChange:payload];
-  }];
+  };
+  [[GSAWindowObserver shared] addHandler:onChange forOwner:self];
 }
 
 - (void)refreshWindow
 {
   [[GSAWindowObserver shared] refresh];
+}
+
+/// React Native reloading, or a native app tearing it down: this instance stops listening, and once no instance is
+/// left, the window observer stops following the window.
+- (void)invalidate
+{
+  RCTExecuteOnMainQueue(^{
+    [[GSAWindowObserver shared] removeHandlerForOwner:self];
+  });
 }
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:

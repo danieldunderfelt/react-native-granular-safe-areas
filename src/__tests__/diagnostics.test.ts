@@ -5,7 +5,7 @@ import {
   warnGranularUnavailable,
 } from '../fallback';
 import { fixtures } from '../fixtures';
-import { metricsFromInsets } from '../geometry';
+import { buildRegions, metricsFromInsets } from '../geometry';
 import type { GranularSafeAreaMetrics } from '../types';
 
 /** Real physical iPhone Duo (`iPhone19,4`, iOS 27.2) diagnostics captured on the HeaderItems screen. */
@@ -781,5 +781,125 @@ describe('detectMetricsFallback and dev warnings', () => {
     );
     expect(missing.ok).toBe(false);
     expect(missing.reason).toBe('vertical-bar-controls-missing');
+  });
+});
+
+describe('checkDiagnostics agrees with detectMetricsFallback', () => {
+  function androidDiagnostics(metrics: GranularSafeAreaMetrics) {
+    return {
+      platform: 'android',
+      sdk: 37,
+      device: 'Google Pixel 10',
+      window: { metrics },
+    };
+  }
+
+  function iosDiagnostics(metrics: GranularSafeAreaMetrics, sdk: boolean) {
+    return {
+      device: {
+        machine: 'iPhone17,1',
+        model: 'iPhone',
+        systemVersion: metrics.systemVersion,
+      },
+      sdk: { hasIOS27_1SDK: sdk ? 1 : 0 },
+      windows: [
+        {
+          class: 'UIWindow',
+          isKey: true,
+          hidden: false,
+          metrics,
+          bars: { barItemsKnown: false, containersVisible: false, views: [] },
+          viewsNearEdges: [],
+        },
+      ],
+    };
+  }
+
+  it('fails an Android cutout band that reported no camera rects', () => {
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.pixel10Landscape,
+      occlusions: [],
+    };
+    expect(detectMetricsFallback(metrics)?.reason).toBe(
+      'android-cutout-unrefined'
+    );
+
+    const report = checkDiagnostics(androidDiagnostics(metrics), { metrics });
+    expect(report.ok).toBe(false);
+    expect(report.reason).toBe('android-cutout-unrefined');
+    expect(report.fallbackToBands).toBe(true);
+    expect(report.failedChecks.map((c) => c.id)).toEqual(['cutout-refinement']);
+    expect(report.device.granularSupported).toBe(false);
+  });
+
+  it("doesn't report a cutout band on a curved edge as unrefined: it stays whole by design", () => {
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.pixel10Landscape,
+      android: {
+        ...fixtures.pixel10Landscape.android!,
+        waterfall: { top: 0, right: 0, bottom: 0, left: 8 },
+      },
+    };
+    expect(detectMetricsFallback(metrics)).toBeNull();
+    const report = checkDiagnostics(androidDiagnostics(metrics), { metrics });
+    expect(report.ok).toBe(true);
+    expect(report.checks.map((check) => check.id)).not.toContain(
+      'cutout-refinement'
+    );
+  });
+
+  it('reports bands, not a verified granular layout, on iOS before 27.1', () => {
+    const metrics: GranularSafeAreaMetrics = {
+      ...fixtures.iPhone18ProPortrait,
+      systemVersion: '18.5',
+      reservedRegionsSupported: false,
+    };
+    expect(detectMetricsFallback(metrics)).toMatchObject({
+      reason: 'os-unsupported',
+      isIssue: false,
+    });
+
+    const report = checkDiagnostics(iosDiagnostics(metrics, false), {
+      metrics,
+    });
+    // An expected limit of the OS: not a failure to report, but nothing is granular either.
+    expect(report.ok).toBe(true);
+    expect(report.reason).toBeNull();
+    expect(report.fallbackToBands).toBe(true);
+    expect(report.device.granularSupported).toBe(false);
+    expect(report.summary).not.toContain('verified');
+    expect(report.summary).toContain('iOS 27.1');
+    expect(report.checks).toContainEqual(
+      expect.objectContaining({ id: 'granular-support', status: 'warn' })
+    );
+  });
+
+  it('checks the live regions against the live metrics when both are passed', () => {
+    const metrics = fixtures.iPhoneDuoOuterPortrait;
+    const diag = duoHeaderItemsDiagnostics();
+    const windowMetrics = diag.windows[0]!.metrics!;
+    const granular = buildRegions(windowMetrics);
+    const bands = buildRegions(windowMetrics, { granular: false });
+    expect(granular).not.toEqual(bands);
+
+    // Refined regions, or whole bands (refine={false}, or falling back), both follow the metrics.
+    for (const regions of [granular, bands]) {
+      const report = checkDiagnostics(diag, {
+        metrics: windowMetrics,
+        regions,
+      });
+      expect(report.checks.find((c) => c.id === 'metrics-sync')).toMatchObject({
+        status: 'pass',
+      });
+    }
+
+    // Regions the metrics don't give: the store's regions no longer follow its metrics.
+    const stale = checkDiagnostics(diag, {
+      metrics: windowMetrics,
+      regions: buildRegions(metrics),
+    });
+    expect(stale.ok).toBe(false);
+    expect(stale.reason).toBe('metrics-out-of-sync');
+    expect(stale.failedChecks.map((c) => c.id)).toEqual(['metrics-sync']);
   });
 });

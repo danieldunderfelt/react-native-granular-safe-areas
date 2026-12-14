@@ -4,7 +4,11 @@
 #import "GSAProviderView.h"
 #import "GSAWindowObserver.h"
 
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
 #import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/EventEmitters.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
@@ -12,9 +16,6 @@
 #include <vector>
 
 using namespace facebook::react;
-
-static void *GSALayerContext = &GSALayerContext;
-static void *GSAScrollContext = &GSAScrollContext;
 
 /// Changes smaller than this are rounding noise from the coordinate conversions, not movement.
 static const CGFloat GSAEpsilon = 0.25;
@@ -46,12 +47,23 @@ enum : int { GSATop = 1, GSARight = 2, GSABottom = 4, GSALeft = 8, GSAAvoidScrol
 enum : int { GSAVertical = 1, GSAHorizontal = 2 };
 } // namespace
 
+/// `value`, or 0 when it isn't a number: props come straight from JS, and a NaN or an infinity would end up in the
+/// layer's transform.
+static CGFloat GSAFinite(CGFloat value)
+{
+  return isfinite(value) ? value : 0;
+}
+
+/// The regions in `source`, leaving out any that can't be placed.
 template <typename T>
 static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
 {
   std::vector<GSARegion> regions;
   regions.reserve(source.size());
   for (const auto &region : source) {
+    if (!isfinite(region.x) || !isfinite(region.y) || !isfinite(region.width) || !isfinite(region.height)) {
+      continue;
+    }
     regions.push_back({
         CGRectMake(region.x, region.y, region.width, region.height),
         region.edge,
@@ -62,6 +74,23 @@ static std::vector<GSARegion> GSARegionsFrom(const std::vector<T> &source)
     });
   }
   return regions;
+}
+
+/// Replaces `regions` with the ones in `source` when they differ, and says whether they did. Animated and Reanimated
+/// update props on every frame with the same regions, and fresh regions don't know yet which of them cover the view.
+template <typename T>
+static BOOL GSAUpdateRegions(std::vector<GSARegion> &regions, const std::vector<T> &source)
+{
+  std::vector<GSARegion> next = GSARegionsFrom(source);
+  BOOL same = next.size() == regions.size();
+  for (size_t i = 0; same && i < next.size(); i++) {
+    same = CGRectEqualToRect(next[i].frame, regions[i].frame) && next[i].edge == regions[i].edge &&
+        next[i].side == regions[i].side && next[i].owner == regions[i].owner && next[i].band == regions[i].band;
+  }
+  if (!same) {
+    regions = std::move(next);
+  }
+  return !same;
 }
 
 /// How far each edge of `element` has to move in to clear the regions that cover it and that it overlaps.
@@ -249,6 +278,12 @@ static std::vector<GSARegion> GSABandsThatCover(
   return covering;
 }
 
+/// The translation that moves a view in by `insets` in offset mode.
+static CGPoint GSAOffsetForInsets(UIEdgeInsets insets)
+{
+  return CGPointMake(insets.left - insets.right, insets.top - insets.bottom);
+}
+
 static BOOL GSAInsetsClose(UIEdgeInsets a, UIEdgeInsets b)
 {
   return fabs(a.top - b.top) < GSAEpsilon && fabs(a.right - b.right) < GSAEpsilon &&
@@ -319,23 +354,7 @@ static BOOL GSAIsBeingPresented(UIView *view)
   return controller.isBeingPresented;
 }
 
-/// Whether `transition` is a window size/rotation/fold transition rather than a navigation push/pop/presentation.
-/// Size transitions have no `from`/`to` view controllers; updating insets during them lets `offset` views move
-/// smoothly alongside rotations and folds instead of snapping once the animation ends.
-static BOOL GSAIsSizeTransition(id<UIViewControllerTransitionCoordinator> transition)
-{
-  return [transition viewControllerForKey:UITransitionContextFromViewControllerKey] == nil &&
-      [transition viewControllerForKey:UITransitionContextToViewControllerKey] == nil;
-}
-
-/// Layer properties that move what's inside a view. Scroll views also move their content through `contentOffset`,
-/// which is observed on the view instead of their layer's `bounds`.
-static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
-{
-  return scrollView ? @[ @"position", @"transform" ] : @[ @"position", @"bounds", @"transform" ];
-}
-
-@interface GSASafeAreaView () <RCTMountingTransactionObserving>
+@interface GSASafeAreaView () <RCTMountingTransactionObserving, GSABeforeCommitUpdating>
 @end
 
 @implementation GSASafeAreaView {
@@ -355,13 +374,17 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   CGRect _reportedAccessoryFrame;
   BOOL _accessoryShown;
 
-  /// The provider the regions are measured in: the nearest `GSAProviderView` above this view, or the one covering
-  /// its window (for content in a sheet or a modal).
-  __weak GSAProviderView *_provider;
-  /// Dynamic views: the views between this one and the provider, whose geometry is observed. Held, so they can always
-  /// be unobserved; released when this view leaves the window, which it does whenever they do.
-  NSArray<UIView *> *_observed;
+  /// The scope the regions are in, which JS took them from: the view measures itself in that space (see
+  /// `+[GSAProviderView spaceForScopeId:surfaceId:window:offset:bounds:]`). 0 for the window.
+  NSInteger _scopeId;
+  /// Dynamic views: observes the views between this one and the provider (or the window). Stopped when this view leaves
+  /// the window.
+  GSAAncestorObserver *_Nullable _ancestors;
+  /// Whether an ancestor moved since the view last measured.
+  BOOL _needsMeasure;
 
+  /// The insets the view has: what JS measured from React Native's layout until the view has measured itself.
+  UIEdgeInsets _insets;
   /// Offset mode: the translation applied, the layer transform it was applied on top of, and the result.
   CGPoint _offset;
   CATransform3D _baseTransform;
@@ -375,12 +398,6 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   __weak id<UIViewControllerTransitionCoordinator> _awaitedTransition;
   /// Whether the view has been in a window before, so coming back to one is told apart from mounting.
   BOOL _wasInWindow;
-}
-
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -402,6 +419,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
     _edges = GSATop | GSARight | GSABottom | GSALeft;
     _baseTransform = CATransform3DIdentity;
     _appliedTransform = CATransform3DIdentity;
+    // Knows where the run loop is by the time an ancestor first moves, which can be while Core Animation commits.
+    GSAObserveRunLoop();
   }
   return self;
 }
@@ -417,33 +436,42 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<const GranularSafeAreaViewProps>(props);
-  _regions = GSARegionsFrom(newProps.regions);
-  _bands = GSARegionsFrom(newProps.bands);
+  BOOL coversChanged = newProps.underlying != _underlying;
+  _underlying = newProps.underlying;
+  coversChanged = GSAUpdateRegions(_regions, newProps.regions) || coversChanged;
+  coversChanged = GSAUpdateRegions(_bands, newProps.bands) || coversChanged;
   _edges = newProps.edges;
   _granular = newProps.granular;
-  _underlying = newProps.underlying;
+  _scopeId = newProps.scopeId;
   if (newProps.ownerId != _ownerId) {
     GSAUnregisterOwner(_ownerId, self);
     _ownerId = newProps.ownerId;
     GSARegisterOwner(_ownerId, self);
     _accessoryShown = NO;
   }
-  _margins = UIEdgeInsetsMake(newProps.margins.top, newProps.margins.left, newProps.margins.bottom, newProps.margins.right);
-  _paddings = UIEdgeInsetsMake(newProps.paddings.top, newProps.paddings.left, newProps.paddings.bottom, newProps.paddings.right);
-  _spacing = MAX(0.0, newProps.spacing);
+  _margins = UIEdgeInsetsMake(
+      GSAFinite(newProps.margins.top),
+      GSAFinite(newProps.margins.left),
+      GSAFinite(newProps.margins.bottom),
+      GSAFinite(newProps.margins.right));
+  _paddings = UIEdgeInsetsMake(
+      GSAFinite(newProps.paddings.top),
+      GSAFinite(newProps.paddings.left),
+      GSAFinite(newProps.paddings.bottom),
+      GSAFinite(newProps.paddings.right));
+  _spacing = MAX(0.0, GSAFinite(newProps.spacing));
   if (newProps.reportInsets != _reportInsets) {
     _reportInsets = newProps.reportInsets;
     _reported = _reported && !_measured;
   }
   _applyOffset = newProps.applyOffset;
-  CGPoint offset = _offset;
   if (!_measured) {
     // Start from what JS measured from React Native's layout, so the first frame is right even before this view can
     // measure itself (in a screen that is still transitioning in).
     const auto &initial = newProps.initialInsets;
-    const UIEdgeInsets insets = UIEdgeInsetsMake(initial.top, initial.left, initial.bottom, initial.right);
-    offset = CGPointMake(insets.left - insets.right, insets.top - insets.bottom);
-    _reportedInsets = insets;
+    _insets = UIEdgeInsetsMake(
+        GSAFinite(initial.top), GSAFinite(initial.left), GSAFinite(initial.bottom), GSAFinite(initial.right));
+    _reportedInsets = _insets;
     _reported = YES;
   }
   if (newProps.dynamic != _dynamic) {
@@ -454,18 +482,23 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 
   [super updateProps:props oldProps:oldProps];
-  // A new `transform` prop (or Animated) replaced the layer's transform: put the translation back on top of it, or
-  // take it off when the view no longer applies one. Everything else is measured once the transaction has mounted,
-  // when every ancestor is in its new place.
-  [self applyOffset:_applyOffset ? offset : CGPointZero];
+  if (coversChanged) {
+    // The view can measure before the transaction has mounted (an ancestor moving), so it never goes without knowing
+    // which app UI covers it. The transaction refreshes this once every view is in place.
+    [self updateCovers:_regions];
+    [self updateCovers:_bands];
+  }
+  // Everything else is measured once the transaction has mounted, when every ancestor is in its new place.
 }
 
-- (void)updateLayoutMetrics:(const LayoutMetrics &)layoutMetrics
-           oldLayoutMetrics:(const LayoutMetrics &)oldLayoutMetrics
+- (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
 {
-  [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
-  // React Native re-resolves a `transform` prop when the size changes.
-  [self applyOffset:_offset];
+  [super finalizeUpdates:updateMask];
+  // Every update ends here: a mounting transaction's, after React Native has applied a new `transform` prop or
+  // re-resolved it for a new size, and the ones Animated and Reanimated make on the UI thread, which write the layer's
+  // transform after `-updateProps:oldProps:`. Put the translation back on top of whatever transform the layer has now,
+  // or take it off when the view no longer applies one.
+  [self applyOffset:_applyOffset ? GSAOffsetForInsets(_insets) : CGPointZero];
 }
 
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
@@ -502,56 +535,79 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       // Coming back (a full-screen modal dismissed, a screen popped back to, a tab selected again) can bring back bars
       // that left the window with it, and nothing else reports those. The views coming back together share one scan.
       // Mounting needs none of this: JS asks for a scan when views mount.
-      [[GSAProviderView providerForView:self] refresh];
+      [[GSAProviderView providerForScopeId:_scopeId surfaceId:[self scopeSurfaceId]] refresh];
       [[GSAWindowObserver shared] refresh];
     }
     _wasInWindow = YES;
     [self refresh];
   } else {
     [self stopObserving];
-    _provider = nil;
     // An accessory out of the window (in a screen navigated away from, another tab, under a full-screen modal) keeps
     // its region: it covers nothing while it's out, because every view checks that it's drawn on top of it, and it's
     // right as soon as it's back.
   }
 }
 
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context
+/// A dynamic view's ancestor moved, scrolled or changed its transform. The view measures once, just before Core
+/// Animation commits, so it's in its new place in the same frame without measuring once per change: a frame being set
+/// changes an ancestor's bounds, then its position, and the geometry in between is neither where it was nor where it's
+/// going. During a mounting transaction, the measurement at its end covers it.
+- (void)ancestorMoved
 {
-  if (context == GSALayerContext || context == GSAScrollContext) {
-    // Synchronous, so the view is in its new place in the same frame. During a mounting transaction, the measurement
-    // at its end covers it.
-    if (!GSAMounting) {
-      [self measure];
-    }
-  } else {
-    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  if (GSAMounting) {
+    return;
+  }
+  if (GSAIsCommitting()) {
+    // Laid out by UIKit while Core Animation commits: only measuring straight away is still in this frame.
+    [self measure];
+    return;
+  }
+  _needsMeasure = YES;
+  GSAUpdateBeforeCommit(self);
+}
+
+- (void)updateBeforeCommit
+{
+  if (_needsMeasure) {
+    [self measure];
   }
 }
 
 #pragma mark - Measuring
 
-/// Finds the provider, works out which app UI is drawn on top of this view, and for a dynamic view observes everything
-/// between it and the provider. Then measures. A walk up the superview chain, cheap enough for every transaction.
+/// The surface this view is in, which tells its scope apart from another React Native instance's with the same id.
+- (NSInteger)scopeSurfaceId
+{
+  return [GSAProviderView surfaceIdForEventEmitter:_eventEmitter];
+}
+
+/// Works out which app UI is drawn on top of this view, and for a dynamic view observes everything between it and the
+/// space it's measured in. Then measures. A walk up the superview chain, cheap enough for every transaction.
 - (void)refresh
 {
-  if (self.window == nil) {
+  UIWindow *window = self.window;
+  if (window == nil) {
     return;
   }
-  GSAProviderView *provider = [GSAProviderView providerForView:self];
-  _provider = provider;
   [self updateCovers:_regions];
   [self updateCovers:_bands];
   if (_dynamic) {
-    // Views above the provider move it along with this one, so they change nothing.
+    // Everything between this view and the space it's measured in can move it there: up to the scope's provider when
+    // it's above this view, and otherwise (no scope, or a portal or a modal out of it) up to the window. Views above
+    // the provider move it along with this one, so they change nothing, and neither does the window.
+    GSAProviderView *provider = [GSAProviderView providerForScopeId:_scopeId surfaceId:[self scopeSurfaceId]];
     NSMutableArray<UIView *> *chain = [NSMutableArray new];
-    for (UIView *view = self.superview; view != nil && view != provider && provider != nil; view = view.superview) {
+    for (UIView *view = self.superview; view != nil && view != provider && view != window; view = view.superview) {
       [chain addObject:view];
     }
-    [self observe:chain];
+    if (_ancestors == nil) {
+      __weak __typeof(self) weakSelf = self;
+      _ancestors = [[GSAAncestorObserver alloc] initWithAppearance:NO
+                                                          onChange:^(BOOL scrolled) {
+                                                            [weakSelf ancestorMoved];
+                                                          }];
+    }
+    [_ancestors observe:chain];
   }
   [self measure];
 }
@@ -571,25 +627,36 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
   }
 }
 
-/// Measures where the view is in the provider and applies the insets it needs there.
+/// Measures where the view is in the space its regions are in and applies the insets it needs there.
 - (void)measure
 {
+  _needsMeasure = NO;
   UIView *superview = self.superview;
   UIWindow *window = self.window;
   if (superview == nil || window == nil) {
     return;
   }
-  // The regions are in the provider's coordinates. A full-screen modal takes the presenting screens out of the window,
-  // provider and all; the root provider fills the window, so the window's coordinates are the same.
-  GSAProviderView *provider = _provider;
-  UIView *space = provider.window == window ? provider : window;
+  // The regions are in the space of the scope JS took them from: measured in `space`, then moved by `offset` into the
+  // scope's coordinates, where it's `spaceBounds`. While that scope can't be placed, the view keeps what it has rather
+  // than measure itself somewhere its regions aren't.
+  CGPoint offset;
+  CGRect spaceBounds;
+  UIView *space = [GSAProviderView spaceForScopeId:_scopeId
+                                         surfaceId:[self scopeSurfaceId]
+                                            window:window
+                                            offset:&offset
+                                            bounds:&spaceBounds];
+  if (space == nil) {
+    return;
+  }
   // A static view is measured as laid out, so where an animation has it for the moment doesn't count. A dynamic view
   // follows what's on screen.
   const BOOL laidOut = !_dynamic;
   // While a screen transitions, things are only where they'll be once it's done, so a static view keeps what it has
   // (on mount, what JS measured from React Native's layout) and measures when it's over. A sheet or modal being
   // presented is the exception: its views are where they'll rest from the start, so it measures straight away, while
-  // the sheet is still sliding in.
+  // the sheet is still sliding in. So is a rotation, fold or window resize, so `offset` views move along with it
+  // instead of snapping once it ends.
   if (!_dynamic) {
     id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(self);
     if (transition != nil) {
@@ -610,17 +677,16 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       position.y - anchor.y * size.height - _margins.top,
       size.width + _margins.left + _margins.right,
       size.height + _margins.top + _margins.bottom);
-  CGRect rect = GSAConvertRect(frame, superview, space, laidOut);
+  CGRect rect = CGRectOffset(GSAConvertRect(frame, superview, space, laidOut), -offset.x, -offset.y);
 
-  // One walk up to the provider: where the view can be seen (inside every clipping ancestor: a scroll view, a sheet,
-  // `overflow: hidden`), and the scroll views around it.
+  // One walk up to the space (the window, for a view outside its scope's provider): where the view can be seen
+  // (inside every clipping ancestor: a scroll view, a sheet, `overflow: hidden`), and the scroll views around it.
   //
   // A static view's position along a scroll axis isn't fixed, and neither is that of a clip that scrolls along with it
   // (a list row, a rounded card). Such a clip is stretched along the axis, so only the scroll view's own bounds count
   // there: otherwise a row would only avoid what's beside wherever it was last laid out. In a pager, the view and the
   // clips that page with it are measured where the page comes to rest. A dynamic view follows what's on screen, so it
   // takes every clip where it is right now.
-  const CGRect spaceBounds = space.bounds;
   CGRect clip = CGRectNull;
   BOOL clipped = NO;
   int axes = 0;
@@ -655,7 +721,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
       }
     }
     if (view.clipsToBounds || view.layer.masksToBounds) {
-      const CGRect bounds = GSAConvertRect(view.bounds, view, space, laidOut);
+      const CGRect bounds = CGRectOffset(GSAConvertRect(view.bounds, view, space, laidOut), -offset.x, -offset.y);
       clip = clipped ? CGRectIntersection(clip, bounds) : bounds;
       clipped = YES;
     }
@@ -704,7 +770,7 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
                         _spacing)];
   if (_ownerId != 0) {
     // Where it's drawn, with its own offset: that's what covers the content beneath it.
-    [self reportAccessoryFrame:[self convertRect:self.bounds toView:space]];
+    [self reportAccessoryFrame:CGRectOffset([self convertRect:self.bounds toView:space], -offset.x, -offset.y)];
   }
 }
 
@@ -777,7 +843,8 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 
 - (void)applyInsets:(UIEdgeInsets)insets
 {
-  [self applyOffset:_applyOffset ? CGPointMake(insets.left - insets.right, insets.top - insets.bottom) : CGPointZero];
+  _insets = insets;
+  [self applyOffset:_applyOffset ? GSAOffsetForInsets(insets) : CGPointZero];
   if (_reportInsets) {
     [self reportInsets:insets];
   }
@@ -825,36 +892,9 @@ static NSArray<NSString *> *GSAObservedLayerKeys(BOOL scrollView)
 
 #pragma mark - Observing (dynamic views)
 
-- (void)observe:(NSArray<UIView *> *)chain
-{
-  if ([chain isEqualToArray:_observed ?: @[]]) {
-    return;
-  }
-  [self stopObserving];
-  for (UIView *view in chain) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAObservedLayerKeys(scrollView)) {
-      [view.layer addObserver:self forKeyPath:key options:0 context:GSALayerContext];
-    }
-    if (scrollView) {
-      [view addObserver:self forKeyPath:@"contentOffset" options:0 context:GSAScrollContext];
-    }
-  }
-  _observed = [chain copy];
-}
-
 - (void)stopObserving
 {
-  for (UIView *view in _observed) {
-    const BOOL scrollView = [view isKindOfClass:UIScrollView.class];
-    for (NSString *key in GSAObservedLayerKeys(scrollView)) {
-      [view.layer removeObserver:self forKeyPath:key context:GSALayerContext];
-    }
-    if (scrollView) {
-      [view removeObserver:self forKeyPath:@"contentOffset" context:GSAScrollContext];
-    }
-  }
-  _observed = nil;
+  [_ancestors stop];
 }
 
 @end

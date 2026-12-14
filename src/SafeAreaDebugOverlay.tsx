@@ -22,7 +22,11 @@ const COLORS: Record<SafeAreaRegionKind, string> = {
  */
 export function SafeAreaDebugOverlay() {
   const store = useGranularSafeAreaStore();
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const snapshot = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot
+  );
   const { regions, metrics } = snapshot;
   return (
     <View style={styles.overlay}>

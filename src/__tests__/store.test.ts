@@ -1,6 +1,12 @@
+import { createBackButtonId } from '../backButtonId';
 import { fixtures } from '../fixtures';
 import { buildRegions, safeAreaViewInsets } from '../geometry';
-import { GranularSafeAreaStore, type BackButtonRegistration } from '../store';
+import {
+  GranularSafeAreaStore,
+  MOUNT_REFRESH_INTERVAL,
+  type BackButtonRegistration,
+} from '../store';
+import type { SafeAreaRegionKind } from '../types';
 
 const duo = fixtures.iPhoneDuoOuterPortraitWithTabBar;
 
@@ -82,6 +88,62 @@ describe('GranularSafeAreaStore', () => {
     expect(measure).toHaveBeenCalledTimes(2);
   });
 
+  it('asks elements to measure again only when what they measure against changes', () => {
+    const { store, measure } = makeStore();
+    store.publish(buildRegions(duo), duo);
+    store.getProviderRect();
+    const { version } = store.getSnapshot();
+    // A camera turning off that no region comes from: new metrics, the same regions and size.
+    const inactive = {
+      ...duo,
+      occlusions: [
+        ...duo.occlusions,
+        { x: 200, y: 300, width: 10, height: 10, active: false },
+      ],
+    };
+    store.publish(buildRegions(inactive), inactive);
+    expect(store.getSnapshot().metrics).toBe(inactive);
+    expect(store.getSnapshot().version).toBe(version);
+    store.getProviderRect();
+    expect(measure).toHaveBeenCalledTimes(1);
+    // The provider resized.
+    const wider = { ...inactive, width: 500 };
+    store.publish(buildRegions(inactive), wider);
+    expect(store.getSnapshot().version).toBe(version + 1);
+  });
+
+  it('works out the device and the system bars once per metrics, not on every accessory frame', () => {
+    const device = jest.requireActual(
+      '../device'
+    ) as typeof import('../device');
+    const geometry = jest.requireActual(
+      '../geometry'
+    ) as typeof import('../geometry');
+    const deviceInfo = jest.spyOn(device, 'getDeviceInfo');
+    const systemBars = jest.spyOn(geometry, 'getSystemBars');
+    const { store } = makeStore();
+    store.publish(buildRegions(duo), duo);
+    const before = {
+      device: deviceInfo.mock.calls.length,
+      bars: systemBars.mock.calls.length,
+    };
+    for (let y = 500; y < 510; y++) {
+      store.setAccessory(-7, {
+        kind: 'accessory',
+        edge: 'bottom',
+        frame: { x: 12, y, width: 200, height: 60 },
+        owner: -7,
+      });
+    }
+    // The same metrics again, as a new object from the platform.
+    const again = JSON.parse(JSON.stringify(duo));
+    store.publish(buildRegions(again), again);
+    expect(deviceInfo.mock.calls.length).toBe(before.device);
+    expect(systemBars.mock.calls.length).toBe(before.bars);
+    deviceInfo.mockRestore();
+    systemBars.mockRestore();
+  });
+
   it('notifies on a layout change even when the regions are the same', () => {
     const { store, listener } = makeStore();
     store.publish(buildRegions(duo), duo);
@@ -97,6 +159,39 @@ describe('GranularSafeAreaStore', () => {
     store.requestRefresh();
     jest.runAllTimers();
     expect(refresh).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
+  });
+
+  it('refreshes for views mounting at most once per interval, the first right away and the rest at its end', () => {
+    jest.useFakeTimers();
+    const { store, refresh } = makeStore();
+    // A screen mounting.
+    store.requestMountRefresh();
+    store.requestMountRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // List rows mounting in batches as it scrolls, or the rest of a transition.
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(50);
+      store.requestMountRefresh();
+    }
+    expect(refresh).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // Nothing more was asked for.
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL * 3);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // After a quiet while, right away again.
+    store.requestMountRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    // An explicit refresh doesn't wait for the interval.
+    store.requestMountRefresh();
+    store.requestRefresh();
+    jest.advanceTimersByTime(0);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    jest.advanceTimersByTime(MOUNT_REFRESH_INTERVAL);
+    expect(refresh).toHaveBeenCalledTimes(4);
     jest.useRealTimers();
   });
 
@@ -118,6 +213,16 @@ describe('GranularSafeAreaStore', () => {
       });
       return { id, onPress };
     };
+
+    it('hands out ids no other store or SystemBackButton has', () => {
+      // A button whose store changes keeps its id, so an id taken from one store must be free in every other one.
+      const ids = [
+        makeStore().store.createBackButtonId(),
+        makeStore().store.createBackButtonId(),
+        createBackButtonId(),
+      ];
+      expect(new Set(ids).size).toBe(ids.length);
+    });
 
     it('shows the button below the status cluster, and adds it as a region', () => {
       const { store } = makeStore();
@@ -255,6 +360,7 @@ describe('GranularSafeAreaStore', () => {
         kind: 'inset',
         edge: 'left',
         frame: { x: 0, y: 0, width: 84, height: 669 },
+        kinds: ['controls'],
       });
 
       // Non-granular views anywhere in the screen align to the 84 pt column, while a sheet above the back button gets 0.
@@ -282,6 +388,22 @@ describe('GranularSafeAreaStore', () => {
           }
         ).left
       ).toBe(0);
+
+      // The column holds only the button: like the one buildRegions adds for UIKit's bars, `avoid` matches it as
+      // controls, not as an inset.
+      const avoiding = (avoid: SafeAreaRegionKind[]) =>
+        safeAreaViewInsets(
+          { x: 0, y: 200, width: 469, height: 100 },
+          {
+            regions: snapshot.regions,
+            bands: snapshot.bands,
+            bounds: splitBounds,
+            edges: ['left'],
+            avoid,
+          }
+        ).left;
+      expect(avoiding(['controls'])).toBe(84);
+      expect(avoiding(['inset'])).toBe(0);
     });
   });
 

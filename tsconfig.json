@@ -12,8 +12,7 @@
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
     "customConditions": [
-      "react-native-granular-safe-areas-source",
-      "react-native-strict-api"
+      "react-native-granular-safe-areas-source"
     ],
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,

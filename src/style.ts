@@ -211,6 +211,33 @@ export function layoutAdjustment(
     : NO_ADJUSTMENT;
 }
 
+/**
+ * Warns, like {@link layoutAdjustment}, when `insets` has to replace the element's own padding or margin on an edge
+ * because it isn't a number, for views that apply the insets some other way (Reanimated).
+ */
+export function warnUnaddable(
+  style: StyleProp<ViewStyle>,
+  insets: EdgeInsets,
+  kind: LayoutKind,
+  modes: Readonly<Record<Edge, EdgeMode>>
+) {
+  if (typeof __DEV__ === 'undefined' || !__DEV__ || warnedPercentage) return;
+  if (EDGES.every((edge) => insets[edge] <= 0)) return;
+  const own = ownEdges(flattenStyle(style), kind);
+  for (const edge of EDGES) {
+    const { value } = own[edge];
+    if (
+      insets[edge] > 0 &&
+      modes[edge] !== 'off' &&
+      value !== undefined &&
+      typeof value !== 'number'
+    ) {
+      warnPercentage(kind, value);
+      return;
+    }
+  }
+}
+
 function warnPercentage(kind: LayoutKind, value: unknown) {
   if (!__DEV__ || warnedPercentage) return;
   warnedPercentage = true;

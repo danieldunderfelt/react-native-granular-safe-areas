@@ -1,4 +1,4 @@
-import { EDGES, edgeModes } from './geometry';
+import { EDGES, edgeModes, normalizeSpacing } from './geometry';
 import type {
   Edge,
   EdgeMode,
@@ -57,7 +57,8 @@ export function resolveSafeAreaProps<P extends SafeAreaDefaultsOptions>(
   }
   const resolved = merged as P;
   const { spacing, edges } = resolved;
-  if (spacing === undefined || spacing <= 0) return resolved;
+  // A spacing that counts as none (below 0, or not a finite number) leaves the edges as they are.
+  if (normalizeSpacing(spacing) === 0) return resolved;
   if (edges !== undefined && !Array.isArray(edges)) return resolved;
   const modes: Record<Edge, EdgeMode> = { ...edgeModes(edges) };
   for (const edge of EDGES) {

@@ -3,20 +3,22 @@ package com.granularsafeareas
 import android.view.View
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.ThemedReactContext
+import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.ReactViewManager
-import java.lang.ref.WeakReference
 
-/** `SafeAreaScope`'s native view: reports its metrics, in its own coordinates, whenever they change. */
+/**
+ * `SafeAreaScope`'s native view: reports its metrics, in its own coordinates, whenever they change. It registers under
+ * the scope's `scopeId`, so the views JS hands the scope's regions measure in it.
+ */
 class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewGroup(reactContext) {
   private val monitor =
       GSAMetricsMonitor(this, { reactContext.currentActivity }) { payload ->
         GSAEvent.dispatch(this, GSAEvent.METRICS_CHANGE) { putString("payload", payload) }
       }
 
-  init {
-    providers.add(WeakReference(this))
-  }
+  /** The id this provider is registered under, or 0. */
+  private var scopeId = 0
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
@@ -34,35 +36,25 @@ class GSAProviderView(private val reactContext: ThemedReactContext) : ReactViewG
   /** [refresh], once, for everything coming back to the window together. */
   fun scheduleRefresh() = monitor.scheduleRefresh()
 
-  companion object {
-    /** Every provider, so content outside any of them (a Modal's window) can find the one it's measured in. */
-    private val providers = ArrayList<WeakReference<GSAProviderView>>()
+  /** Registers under `value`, for the views JS gives the scope's regions. The latest registration for an id wins. */
+  internal fun setScopeId(value: Int) {
+    if (value == scopeId) return
+    scopes.unregister(scopeId, this)
+    scopeId = value
+    scopes.register(value, this)
+  }
 
-    private fun isOutermost(provider: GSAProviderView): Boolean {
-      var ancestor = provider.parent
-      while (ancestor != null) {
-        if (ancestor is GSAProviderView) return false
-        ancestor = ancestor.parent
-      }
-      return true
-    }
+  companion object {
+    /** Every mounted provider, by the scope id JS gave it. */
+    private val scopes = GSARegistry<GSAProviderView>()
 
     /**
-     * The provider `view`'s regions are in: the nearest one above it, or else the outermost one in its window, or in
-     * any window: JS hands a Modal's content without a provider of its own the regions of the one around the Modal.
+     * The provider registered under `scopeId` in `view`'s React instance, while it's mounted: the space the views JS
+     * hands that scope's regions measure in, wherever they are. JS picks the regions from React context, and only it
+     * knows which scope that is: a Modal's content is in a window of its own, and a scope around part of the app isn't
+     * where views outside it are. `null` for 0.
      */
-    fun providerFor(view: View): GSAProviderView? {
-      var ancestor = view.parent
-      while (ancestor != null) {
-        if (ancestor is GSAProviderView) return ancestor
-        ancestor = ancestor.parent
-      }
-      providers.removeAll { it.get() == null }
-      val outermost =
-          providers.mapNotNull { it.get() }.filter { it.isAttachedToWindow && isOutermost(it) }
-      val root = view.rootView
-      return outermost.firstOrNull { it.rootView === root } ?: outermost.firstOrNull()
-    }
+    fun forScope(view: View, scopeId: Int): GSAProviderView? = scopes[view, scopeId]
   }
 }
 
@@ -70,6 +62,16 @@ class GSAProviderViewManager : ReactViewManager() {
   override fun getName() = NAME
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup = GSAProviderView(context)
+
+  @ReactProp(name = "scopeId", defaultInt = 0)
+  fun setScopeId(view: ReactViewGroup, value: Int) {
+    (view as? GSAProviderView)?.setScopeId(value)
+  }
+
+  override fun onDropViewInstance(view: ReactViewGroup) {
+    (view as? GSAProviderView)?.setScopeId(0)
+    super.onDropViewInstance(view)
+  }
 
   override fun receiveCommand(root: ReactViewGroup, commandId: String, args: ReadableArray?) {
     if (commandId == "refresh") (root as? GSAProviderView)?.refresh()

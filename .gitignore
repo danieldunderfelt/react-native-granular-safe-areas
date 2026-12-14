@@ -63,3 +63,5 @@ lib/
 ios/generated
 android/generated
 
+# Jest
+coverage/

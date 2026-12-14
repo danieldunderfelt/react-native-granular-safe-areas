@@ -14,6 +14,11 @@ export type MetricsChangeEvent = Readonly<{
 
 export interface NativeProps extends ViewProps {
   onMetricsChange?: CodegenTypes.DirectEventHandler<MetricsChangeEvent>;
+  /**
+   * The scope's id, which the view registers under. Native views given the same `scopeId` measure in this view's
+   * coordinates, wherever they are. Positive; 0 registers nothing.
+   */
+  scopeId?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;
 }
 
 type ComponentType = HostComponent<NativeProps>;

@@ -1,9 +1,11 @@
+import { layOutStrip, SYSTEM_CONTROL_ITEM_GAP } from './controls';
 import {
   getTabBarEdge,
   getTabBarFrame,
   getVerticalBar,
   VERTICAL_BAR_ITEM_SIZE,
 } from './geometry';
+import { expand } from './rect';
 import type { GranularSafeAreaMetrics } from './types';
 
 /** Customizes the overflow menu item created when `maxVerticalItems` collapses excess vertical-bar items. */
@@ -18,6 +20,11 @@ export type OverflowMenuOptions = {
  * Computes the stable number of vertical-bar slots available for header items from the column height, status cluster,
  * back button, and any vertical tab bar — intentionally independent of the header items currently rendered, so
  * collapsing or expanding items never oscillates.
+ *
+ * Items only fit in a stretch of the column the tab bar leaves free (with the system's gap next to it), so two short
+ * stretches on either side of it don't add up to a slot. `0` when there's no room for a single item, not even an
+ * overflow menu button: then {@link collapseVerticalHeaderItems} leaves only the items that can't go into a menu, so
+ * nothing lands on the tab bar. `null` where UIKit doesn't put bars in a vertical bar.
  */
 export function verticalHeaderSlotBudget(
   metrics: GranularSafeAreaMetrics,
@@ -25,20 +32,25 @@ export function verticalHeaderSlotBudget(
 ): number | null {
   const bar = getVerticalBar(metrics);
   if (!bar || !bar.acceptsControls) return null;
-  let availableHeight = bar.bottom - bar.top;
+  const { column } = bar;
+  const items = {
+    x: column.x,
+    y: bar.top,
+    width: column.width,
+    height: Math.max(0, bar.bottom - bar.top),
+  };
   const tabBar = getTabBarFrame(metrics);
-  if (tabBar && getTabBarEdge(metrics) === bar.edge) {
-    const tabTop = Math.max(bar.top, tabBar.y);
-    const tabBottom = Math.min(bar.bottom, tabBar.y + tabBar.height);
-    if (tabBottom > tabTop) {
-      availableHeight -= tabBottom - tabTop + 8;
-    }
-  }
-  const totalSlots =
-    availableHeight >= VERTICAL_BAR_ITEM_SIZE
-      ? Math.floor((availableHeight + 8) / (VERTICAL_BAR_ITEM_SIZE + 8))
-      : 0;
-  return Math.max(1, totalSlots - (headerBackVisible ? 1 : 0));
+  const taken =
+    tabBar && getTabBarEdge(metrics) === bar.edge
+      ? [expand(tabBar, SYSTEM_CONTROL_ITEM_GAP)]
+      : [];
+  const { availableSlots } = layOutStrip(
+    bar.edge,
+    items,
+    taken.map((frame) => ({ ...frame, x: column.x, width: column.width })),
+    VERTICAL_BAR_ITEM_SIZE
+  );
+  return Math.max(0, availableSlots - (headerBackVisible ? 1 : 0));
 }
 
 type GenericHeaderItem = Record<string, unknown>;
@@ -49,12 +61,6 @@ export function isSpacingHeaderItem(item: unknown): boolean {
     item !== null &&
     (item as GenericHeaderItem).type === 'spacing'
   );
-}
-
-function isCollapsibleItem(item: unknown): boolean {
-  if (typeof item !== 'object' || item === null) return false;
-  const type = (item as GenericHeaderItem).type;
-  return type === 'button' || type === 'menu';
 }
 
 function toOverflowMenuEntry(
@@ -100,10 +106,19 @@ function toOverflowMenuEntry(
   return null;
 }
 
+/** The entry an item becomes in the overflow menu, or `null` for one that can't live in a native `UIMenu`. */
+function overflowEntryOf(item: unknown): GenericHeaderItem | null {
+  if (typeof item !== 'object' || item === null) return null;
+  return toOverflowMenuEntry(item as GenericHeaderItem);
+}
+
 /**
  * Collapses excess vertical-bar header items into a trailing ellipsis `menu` item when the number of interactive items
- * exceeds `maxItems`. Spacers before the cut are preserved; custom element items cannot live inside a native `UIMenu`
- * and remain visible.
+ * exceeds `maxItems`. Spacers before the cut are preserved; items that can't live inside a native `UIMenu` (custom
+ * elements, or a `menu` item without its `menu`) remain visible.
+ *
+ * `maxItems` of `0`, which {@link verticalHeaderSlotBudget} gives when there's no room for a single item, leaves only
+ * the items that can't go into a menu: an overflow menu button would land on the tab bar too.
  */
 export function collapseVerticalHeaderItems<Item>(
   items: readonly Item[] | undefined,
@@ -112,11 +127,16 @@ export function collapseVerticalHeaderItems<Item>(
 ): Item[] | undefined {
   if (!items) return undefined;
   if (maxItems == null || !Number.isFinite(maxItems)) return [...items];
-  const cap = Math.max(1, Math.floor(maxItems));
+  const cap = Math.max(0, Math.floor(maxItems));
   const interactiveCount = items.filter(
     (item) => !isSpacingHeaderItem(item)
   ).length;
   if (interactiveCount <= cap) return [...items];
+  if (cap === 0) {
+    return items.filter(
+      (item) => !isSpacingHeaderItem(item) && overflowEntryOf(item) === null
+    );
+  }
 
   const keepSlots = Math.max(0, cap - 1);
   const kept: Item[] = [];
@@ -136,12 +156,9 @@ export function collapseVerticalHeaderItems<Item>(
       keptInteractive += 1;
       continue;
     }
-    if (isCollapsibleItem(item)) {
-      const entry = toOverflowMenuEntry(item as GenericHeaderItem);
-      if (entry) overflowEntries.push(entry);
-    } else {
-      uncollapsibleOverflow.push(item);
-    }
+    const entry = overflowEntryOf(item);
+    if (entry) overflowEntries.push(entry);
+    else uncollapsibleOverflow.push(item);
   }
 
   if (overflowEntries.length === 0) {

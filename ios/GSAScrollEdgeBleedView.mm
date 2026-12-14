@@ -1,5 +1,10 @@
 #import "GSAScrollEdgeBleedView.h"
 
+// React Native's mounting headers have doc comments that warn under -Wdocumentation.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-deprecated-sync"
+#import <React/RCTMountingTransactionObserving.h>
+#pragma clang diagnostic pop
 #import <react/renderer/components/GranularSafeAreasSpec/ComponentDescriptors.h>
 #import <react/renderer/components/GranularSafeAreasSpec/Props.h>
 
@@ -11,9 +16,13 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   GSABleedSideRight = 2,
 };
 
+@interface GSAScrollEdgeBleedView () <RCTMountingTransactionObserving>
+@end
+
 @implementation GSAScrollEdgeBleedView {
   BOOL _enabled;
-  // Fabric recycles scroll views, so every modification is undone before this view leaves the window or unmounts.
+  // Fabric recycles scroll views, and doesn't reset any of this, so every modification is undone before the scroll
+  // view leaves this view, or this view leaves the window or unmounts.
   __weak UIScrollView *_scrollView;
   __weak UIView *_container;
   /// React Native's plain `UIView` content wrapper inside the `UIScrollView`, which every child lives in.
@@ -27,13 +36,8 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   /// The bar's side is read from the root view controller, whose traits can settle after this view's own during a
   /// fold; observing the window ensures layout re-runs even without a subsequent size change.
   __weak UIWindow *_observedWindow;
-  id<UITraitChangeRegistration> _windowTraitRegistration;
-}
-
-// Keeps the class from being stripped: it is only looked up by name. See react-native#37274.
-+ (void)load
-{
-  [super load];
+  /// An `id<UITraitChangeRegistration>` (iOS 17+), untyped so it can be declared at the deployment target.
+  id _windowTraitRegistration;
 }
 
 + (BOOL)shouldBeRecycled
@@ -53,7 +57,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
     _props = defaultProps;
     _enabled = YES;
     _bleed = UIEdgeInsetsZero;
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
       [self registerForTraitChanges:UITraitCollection.systemTraitsAffectingVerticalBarEdge
                          withAction:@selector(setNeedsLayout)];
@@ -122,6 +126,34 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   [super willRemoveSubview:subview];
 }
 
+/// A transaction can unmount the scroll view from deeper inside this view (`cond ? <ScrollA /> : <ScrollB />` inside a
+/// nested view), which `-willRemoveSubview:` doesn't hear about, and Fabric recycles it straight away: it's put back as
+/// it was once the transaction has mounted. One mounted in its place is picked up the same way.
+- (void)mountingTransactionDidMount:(const MountingTransaction &)transaction
+               withSurfaceTelemetry:(const SurfaceTelemetry &)surfaceTelemetry
+{
+  UIScrollView *scrollView = _scrollView;
+  if (scrollView != nil && ![scrollView isDescendantOfView:self]) {
+    [self detach];
+  }
+  if (_enabled && self.window != nil && [self findScrollView] != _scrollView) {
+    [self setNeedsLayout];
+  }
+}
+
+- (void)prepareForRecycle
+{
+  [super prepareForRecycle];
+  [self detach];
+}
+
+/// Fabric deletes this view (it's never recycled): the scroll view inside it is recycled.
+- (void)invalidate
+{
+  [super invalidate];
+  [self detach];
+}
+
 - (void)observeWindowTraits
 {
   if (_observedWindow == self.window) {
@@ -130,7 +162,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
   [self stopObservingWindowTraits];
   UIWindow *window = self.window;
   _observedWindow = window;
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
   if (@available(iOS 27.1, *)) {
     if (window != nil) {
       __weak __typeof(self) weakSelf = self;
@@ -149,8 +181,10 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
 
 - (void)stopObservingWindowTraits
 {
-  if (_observedWindow != nil && _windowTraitRegistration != nil) {
-    [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+  if (@available(iOS 17.0, *)) {
+    if (_observedWindow != nil && _windowTraitRegistration != nil) {
+      [_observedWindow unregisterForTraitChanges:_windowTraitRegistration];
+    }
   }
   _observedWindow = nil;
   _windowTraitRegistration = nil;
@@ -214,7 +248,7 @@ typedef NS_ENUM(NSInteger, GSABleedSide) {
 
 - (GSABleedSide)verticalBarSide
 {
-#if defined(__IPHONE_27_1)
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
   if (@available(iOS 27.1, *)) {
     // UIKit leaves `verticalBarEdge` unset in a split view's inspector column even though the bar overlaps it; the
     // flush check in `verticalBarBleed` still verifies that this view sits right against the bar's inset.

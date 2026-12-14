@@ -5,9 +5,9 @@ Everything the package exports, by entry point. The [README](../README.md) expla
 | Entry point | For |
 | --- | --- |
 | `react-native-granular-safe-areas` | Apps: components, hooks, and drop-in re-exports from `react-native-safe-area-context` |
-| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4 and `react-native-worklets` |
+| `react-native-granular-safe-areas/reanimated` | `AnimatedSafeAreaView`. Needs `react-native-reanimated` 4.1+ and `react-native-worklets` 0.5+ |
 | `react-native-granular-safe-areas/diagnostics` | Runtime checks, native diagnostics, and `SafeAreaDebugOverlay` |
-| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests |
+| `react-native-granular-safe-areas/jest` | A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Also ships as CommonJS |
 | `react-native-granular-safe-areas/testing` | The geometry, metrics, fixtures, and store behind the components, for tests, previews, and tools |
 
 ## Main entry
@@ -29,10 +29,10 @@ A granular drop-in for `react-native-safe-area-context`'s `SafeAreaView`. Takes 
 | `edges` | `Edges` | all four, additive | Edges the view may be pushed in from: a list, or `{ top: 'additive' \| 'maximum' \| 'off', ... }` |
 | `mode` | `'padding' \| 'margin' \| 'offset' \| 'none'` | `'padding'` | How the insets are applied |
 | `granular` | `boolean \| 'dynamic'` | `false` | `false`: avoid whole inset bands. `true`: avoid only overlapping regions where laid out (acts like default in a scroll view). `'dynamic'`: follow the view as it moves, avoiding only what it overlaps right now (in a scroll view, requesting only edges on the scrolling axis keeps those edges) |
-| `spacing` | `number` | `0` | Minimum clearance (in points) from what the view avoids. With `edges` omitted or a list, each edge gets the larger of its own padding/margin and the overlap plus `spacing` (`'maximum'`); explicit object edge modes (such as `{ right: 'additive' }`) are kept as given |
+| `spacing` | `number` | `0` | Minimum clearance (in points) from what the view avoids. With `edges` omitted or a list, each edge gets the larger of its own padding/margin and the overlap plus `spacing` (`'maximum'`); explicit object edge modes (such as `{ right: 'additive' }`) are kept as given. A negative or non-finite value counts as `0`, and leaves the edges as they are |
 | `accessory` | `boolean \| Edge` | `false` | Marks the view as floating app UI that other views avoid where it's drawn on top of them (sheets/modals above it ignore it). `true` attaches to the nearest screen edge; pass an `Edge` to choose one |
-| `avoid` | `readonly SafeAreaRegionKind[]` | all but `'fold'` | Region kinds to avoid. `[]` avoids nothing |
-| `avoidScrollingEdges` | `boolean` | `false` | Also avoid regions on edges a scroll view scrolls towards (e.g. a horizontal carousel avoiding the side column) |
+| `avoid` | `readonly SafeAreaRegionKind[]` | all but `'fold'` | Region kinds to avoid. A whole `inset` band is avoided when this includes any of its `kinds` (only `'inset'` when it has none). `[]` avoids nothing |
+| `avoidScrollingEdges` | `boolean` | `false` | Also avoid regions on edges a scroll view scrolls towards (e.g. a horizontal carousel avoiding the side column). A view that isn't dynamic keeps clear of the regions on both scrolling edges, wherever it could scroll to |
 | `avoidUnderlying` | `boolean` | `false` | Also avoid app UI drawn beneath the view (e.g. a transparent toast above a tab bar) |
 | `onInsetsChange` | `(insets: EdgeInsets) => void` | | Called with the view's insets, once measured and whenever they change |
 | `children` | `ReactNode \| ((context: SafeAreaRenderContext) => ReactNode)` | | Plain children, or a function receiving `{ insets, style }` for content that applies insets itself |
@@ -40,7 +40,7 @@ A granular drop-in for `react-native-safe-area-context`'s `SafeAreaView`. Takes 
 
 | `mode` | What happens | Applied by |
 | --- | --- | --- |
-| `padding` | The children move in; the view's box and background stay | React Native layout |
+| `padding` | The children move in; the view's box and background stay. A view sized by its content that grows by exactly its padding keeps that padding rather than chasing it, and warns in development | React Native layout |
 | `margin` | The view's box moves in, and so does what's laid out next to it | React Native layout |
 | `offset` | The whole view moves, with a transform on top of its own | Natively, in the same frame (iOS, Android) |
 | `none` | Nothing; read the insets with `onInsetsChange`, `useParentSafeArea`, or function `children` | |
@@ -51,7 +51,7 @@ type SafeAreaRenderContext = {
   style: (
     baseStyle?: StyleProp<ViewStyle>,
     options?: ParentSafeAreaStyleOptions
-  ) => ViewStyle | null;
+  ) => ViewStyle | null; // null in 'padding' and 'margin' modes, where the view applied the insets itself
 };
 ```
 
@@ -77,8 +77,10 @@ enclosing view's `spacing`, `'maximum'` / `'additive'` edge modes, shorthands (`
 - `style?: StyleProp<ViewStyle>`: the content's own style (e.g. `styles.content`).
 - `options?: ParentSafeAreaStyleOptions`: optional `edges` (override the enclosing view's edge modes) and `mode`
   (`'padding'` default, or `'margin'`).
-- Returns `ParentSafeArea`: `{ insets: EdgeInsets; style: ViewStyle | null }`. `insets` is zero and `style` is `null`
-  outside a `SafeAreaView`, and inside one in `offset` mode.
+- Returns `ParentSafeArea`: `{ insets: EdgeInsets; style: ViewStyle | null }`. Only a view in `mode="none"` gives a
+  `style`. Inside one in `padding` or `margin` mode, which applied its insets itself, `insets` says what it applied and
+  `style` is `null`, so a component that pads itself with them doesn't pad twice. Outside a `SafeAreaView`, and inside
+  one in `offset` mode, `insets` is zero and `style` is `null`.
 
 ### `SafeAreaDefaults`
 
@@ -95,11 +97,14 @@ window's. Never needed at the app root or in native modals. Takes `ViewProps`, p
 | --- | --- | --- | --- |
 | `mock` | `GranularSafeAreaMetrics \| null` | | Recorded metrics to use instead of the platform's (see `fixtures` in `/testing`). Also updates `react-native-safe-area-context`'s `useSafeAreaInsets()` and `useSafeAreaFrame()` inside the scope to match the mock |
 | `refine` | `boolean` | `true` | `false` keeps every inset band whole, so every view inside behaves like a regular safe area (for comparing) |
-| `active` | `boolean` | `true` | `false` pauses incoming native metric updates (keeping the last active metrics) for hidden screens or background tabs, refreshing when set back to `true` |
+| `active` | `boolean` | `true` | `false` pauses incoming native metric updates (keeping the last active metrics) for hidden screens or background tabs. Set back to `true`, the scope takes what its view reported meanwhile and refreshes. A mocked scope ignores native metrics likewise, and takes the latest once `mock` is removed |
 | `debug` | `boolean` | `false` | Draw `SafeAreaDebugOverlay` over the scope |
 | `defaults` | `SafeAreaDefaultsOptions` | | `SafeAreaDefaults` for every view inside the scope |
 
-Views and hooks inside measure relative to the scope.
+Views and hooks inside it in React measure relative to the scope, even where a portal or a modal presented from inside
+it takes them. Views outside it, including other views in the same window, keep using the window. Where the scope's
+view can't be found (unmounted, or in another window on iOS), views keep their last insets; on iOS, while a full-screen
+modal has taken the scope's view out of the window, they measure from where it last was.
 
 ### `useSafeAreaInsetsFor(placement?, options?): EdgeInsets`
 
@@ -120,10 +125,18 @@ type SafeAreaRegion = {
   kind: SafeAreaRegionKind; // 'inset' | 'status' | 'cutout' | 'controls' | 'accessory' | 'fold'
   edge: Edge | null; // the edge it hugs; null for a floating one (a fold)
   side?: Edge; // for a corner region (iPad window controls, Duo corner status cluster), the other edge it hugs
-  frame: Rect;
+  frame: Rect; // cameras and folds are clipped to the scope
+  orientation?: 'vertical' | 'horizontal'; // for a fold: which way the whole fold runs, not just the part in the scope
+  kinds?: readonly SafeAreaRegionKind[]; // for an `inset` band: what's known to be in it, which `avoid` matches; absent, only 'inset'
   owner?: number; // the view drawing app UI; absent for system UI, which covers everything
 };
 ```
+
+A `fold` region exists only while the fold divides the app (on the iPhone Duo, while the hinge is partly open), as
+`useSafeAreaDevice()`'s `fold.active` and `'half-opened'` posture say. Where the platform breaks a band down, the
+display's rounded corners at its ends are `cutout` regions, as far as UIKit keeps its bars from them: at the ends of the
+Duo's column, and at the far end of the Duo inner display's top band in portrait (16 pt). A band the library adds for
+UIKit's bars in a column without a safe-area inset (the Duo inner display in left Split View) has `kinds: ['controls']`.
 
 A region with a `side` sits in a corner. An element moves away from its `edge` when its own padding or position already
 clears the region there or moving away from `edge` takes at most half of its size along that axis; otherwise (or when
@@ -148,8 +161,8 @@ type SafeAreaDeviceInfo = {
   platform: 'ios' | 'android' | 'web' | 'unknown';
   granularSupported: boolean;
   verticalBarEdge: 'left' | 'right' | null; // physical side edge where the system puts navigation/tab bar controls (closed Duo, inner Split View); null elsewhere (including Duo open landscape)
-  fold: SafeAreaFold | null; // primary fold or hinge dividing or bordering the scope
-  isSplitView: boolean; // true in a compact Split View pane bordering a fold division
+  fold: SafeAreaFold | null; // primary fold or hinge dividing or bordering the scope, Android's seamless (zero-width) ones too
+  isSplitView: boolean; // true in a Split View pane: a window cut at the hinge, not a scope that only borders or reaches it
   model: string | null; // e.g. 'iPhone19,4', 'Google Pixel 10'
   systemVersion: string | null; // e.g. '27.2' (iOS), '37' (Android API level)
 };
@@ -157,7 +170,7 @@ type SafeAreaDeviceInfo = {
 type SafeAreaFold = {
   frame: Rect; // fold/hinge rect clipped to scope bounds
   orientation: 'vertical' | 'horizontal'; // book hinge vs tabletop hinge
-  active: boolean; // agrees with posture === 'half-opened'
+  active: boolean; // agrees with posture === 'half-opened': a closed hinge never is, a partly open one always is
   placement: 'interior' | Edge; // 'interior' when crossing the window, or 'left' | 'right' | 'top' | 'bottom' (e.g. Split View)
 };
 ```
@@ -183,7 +196,7 @@ type SystemBars = {
 
 type SystemTabBar = {
   edge: Edge; // where the system puts a tab bar here (visible tab bar edge, vertical bar edge on closed Duo / Split View, 'top' on regular-width iPad, 'bottom' elsewhere)
-  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible
+  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
 };
 
 type SharedTopBand = {
@@ -196,14 +209,14 @@ type SharedTopBand = {
 type SystemControls = {
   edge: Edge; // the edge the strip runs along
   strip: Rect; // the whole strip: the inset band on that edge
-  occupied: Rect[]; // the status cluster, the system's controls, the system back button, and the end beyond where controls go
+  occupied: Rect[]; // the status cluster, the system's controls, the system back button, and the end beyond where controls go; ones that overlap are merged, ones that only touch kept apart
   free: Rect[]; // stretches nothing occupies, from start to end
   itemSize: number; // the size of the system's own controls in the strip
   availableSlots: number; // how many `itemSize` buttons fit across `free` (assuming 8 pt inter-item spacing)
   center: number; // the line the system centers its controls on: an x for a vertical strip, a y for a horizontal one
   status: Rect | null; // the status/camera cluster across the strip's width, or null when there's none
   statusEdge: 'start' | 'end' | null; // which end of the strip `status` sits at ('start' = top, 'end' = bottom in closed Duo landscape-right)
-  start: number; // where the system's controls start along the strip (top of the back button's slot on the Duo)
+  start: number; // where the system's controls start along the strip (top of the back button's slot on the Duo; on Android, where its first window button starts)
   cameras: Rect[]; // active camera housings in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
   hasBars: boolean; // true when the system puts navigation/tab bar controls here (false in full-screen Duo open landscape)
 };
@@ -250,6 +263,13 @@ transparent, empty native header with your items, and UIKit draws its back butto
 `shown` is `true`. Elsewhere (including the Duo open full-screen in landscape, where the navigation bar sits at the top)
 it gets `fallback`, and so does the screen when the component that calls it unmounts while the screen stays.
 
+Where the screen has never had the system's header, `fallback` is set as given, on top of the screen's own options, and
+no other key is touched. When it switches from the system's header to `fallback` (or the component unmounts while the
+system's header shows), each option the system's header set that `fallback` leaves out goes back to native-stack's
+default, and `headerShown` to `false`. React Navigation can't bring back a screen's own value once `setOptions` set it,
+so header options that matter there belong in `fallback`. A custom item (`type: 'custom'`) sets the header again when
+its element's props change, not its handlers or `ref`.
+
 Only a native-stack screen turns the options into a header. Elsewhere (the root of a tab rendered through `<Slot />`, a
 JS stack, a tab navigator's own screens) nothing draws them: render the screen in a native stack, or pass
 `enabled: false`.
@@ -259,9 +279,9 @@ JS stack, a tab navigator's own screens) nothing draws them: render the screen i
 | `headerRightItems` | `readonly Item[]` | | As for `unstable_headerRightItems` |
 | `headerLeftItems` | `readonly Item[]` | | As for `unstable_headerLeftItems` |
 | `headerBackVisible` | `boolean` | `true` | Show UIKit's back button |
-| `maxVerticalItems` | `number \| 'auto'` | | Maximum interactive items before collapsing excess items into an overflow `menu`. `'auto'` computes the stable column capacity from column height, status cluster, back button, and vertical tab bar |
+| `maxVerticalItems` | `number \| 'auto'` | | Maximum interactive items before collapsing excess items into an overflow `menu`. `'auto'` computes the stable column capacity from column height, status cluster, back button, and vertical tab bar; where the column has no room left, it leaves out the items that can go into a menu rather than add an overflow button over the tab bar (a number keeps the overflow button). Items that can't go into a menu (custom elements, a `menu` item without its `menu`) always stay |
 | `overflowMenu` | `OverflowMenuOptions` | `{ label: 'More', icon: { type: 'sfSymbol', name: 'ellipsis' } }` | Customizes the collapsed overflow menu button when `maxVerticalItems` triggers |
-| `fallback` | `Partial<Options>` | `{ headerShown: false }` | Header options where the system has no place for its controls |
+| `fallback` | `Partial<Options>` | `{ headerShown: false }` | Header options where the system has no place for its controls, set as given on top of the screen's own |
 | `enabled` | `boolean` | `true` | `false` always uses `fallback` |
 
 Returns `{ shown: boolean }`.
@@ -277,7 +297,10 @@ Returns `{ shown: boolean }`.
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
 `GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaGranularMode`, `GranularPlacement`, `SafeAreaRegion`,
-`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics`, `AndroidInsetSources`, `ReservedRegionFrame`,
+`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side always reports `tabBarFrame`: `null`
+without a tab bar, and always on Android; metrics without it have no tab bar. iOS reports frames and insets to 0.01 pt),
+`AndroidInsetSources` (`bars`, `caption`, `cutout`, `waterfall`, the part of the cutout that's a curved display edge,
+in which a band stays whole; zeros before API 30 and from older native sides), `ReservedRegionFrame`,
 `SystemBarFrame`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`,
 `SystemTabBar`, `SharedTopBand`, `SystemControls`, `ScrollEdgeBleedProps`, `SystemBackButtonProps`,
 `SystemBackButtonIcon`, `HeaderNavigation`, `HeaderItemOf`, `NavigationOptionsOf`, `OverflowMenuOptions`,
@@ -296,6 +319,9 @@ A `SafeAreaView` whose insets Reanimated applies on the UI thread. Takes every p
 | `transition` | `(toValue: number) => number` | A worklet returning the animation to each new inset: `(to) => { 'worklet'; return withSpring(to); }`. Applies to `offset` and `padding`; `margin` changes without animating |
 | `insets` | `SharedValue<EdgeInsets>` | A shared value the view writes its insets to on the UI thread. Use with `mode="none"` |
 
+In `padding` mode, a padding of its own that isn't a number (a percentage) stays while its inset is 0, and is replaced,
+with a development warning, once the inset isn't.
+
 Types: `AnimatedSafeAreaViewProps`.
 
 ## `/diagnostics`
@@ -304,8 +330,14 @@ Types: `AnimatedSafeAreaViewProps`.
 
 Opt-in runtime check and external logging hook (e.g. for Datadog or Sentry). Verifies that the native module, metrics
 observer, and visible system bar controls registered properly after mount, structural metrics changes, and app
-foregrounding. When a check fails, it logs a warning in `__DEV__`, automatically switches the store to whole-band
-avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
+foregrounding. When a check fails, it logs a warning in `__DEV__`, automatically switches every view in the window to
+whole-band avoidance (unless `fallbackToBands: false`): outside any scope and in every `SafeAreaScope` except mocked
+ones, including scopes that mount while it fails. Then it calls `onIssue(report)`. While falling back it checks again whenever
+the store's metrics change, and up to 5 more times at doubling intervals (capped at 30 s), restoring granular regions
+when a check passes. A check that fails only because the store hasn't caught up with the window yet (`metrics-sync`)
+is repeated twice, a second apart, before it falls back. Several hooks on one store don't undo each other: the store
+falls back while any of them fails, and a fallback something else forced is left alone. A callback that throws is
+logged with `console.error` and doesn't stop the check.
 
 | Option | Type | Default | |
 | --- | --- | --- | --- |
@@ -315,10 +347,13 @@ avoidance (unless `fallbackToBands: false`), and calls `onIssue(report)`.
 | `fallbackToBands` | `boolean` | `true` | Fall back to whole-band avoidance while failing, and restore granular regions on recovery |
 | `delayMs` | `number` | `1500` | Settle delay after mount, structural metrics changes, or foregrounding |
 | `checkOnForeground` | `boolean` | `true` | Re-check when `AppState` returns to `'active'` |
-| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature while mounted |
+| `deduplicate` | `boolean` | `true` | Only invoke `onIssue` once per distinct failure signature, until a check passes |
 | `includeDiagnostics` | `boolean` | `false` | Attach the full raw `getDiagnostics()` payload on `report.diagnostics` |
 
 Returns `{ report: SafeAreaDiagnosticReport | null; fallbackActive: boolean; checkNow: () => Promise<SafeAreaDiagnosticReport> }`.
+`fallbackActive` is `true` while views avoid whole bands: fallback is forced on the hook's store (the nearest
+`SafeAreaScope`'s, or else the window's), or the platform only has bands (the web, iOS before 27.1), as
+`report.fallbackToBands` says.
 
 ### `getDiagnostics(): Promise<Record<string, unknown> | null>`
 
@@ -328,9 +363,13 @@ UIKit/Android views, for bug reports. Resolves to `null` on platforms without a 
 ### `checkDiagnostics(diagnostics, options?): SafeAreaDiagnosticReport`
 
 Checks a diagnostics payload from `getDiagnostics()` (or a Probe dump `{ providerMetrics, regions, native }`) to verify
-that bands are refined, visible UIKit bar controls are covered, and the store matches the key window.
+that bands are refined, visible UIKit bar controls are covered, and the store matches the key window. It fails whatever
+`detectMetricsFallback` would fall back on. Where the platform only has bands (iOS before 27.1), it passes with a
+`granular-support` warning and `fallbackToBands: true`, and its summary says so instead of "verified".
 
 - `options?: CheckDiagnosticsOptions`: `{ metrics?: GranularSafeAreaMetrics | null; regions?: readonly SafeAreaRegion[] }`.
+  `metrics` is compared with the key window's. `regions` is compared with the key window's without `metrics`, and with
+  the regions `metrics` give (refined, or whole bands) with it.
 - Returns `SafeAreaDiagnosticReport`:
 
 ```ts
@@ -362,25 +401,29 @@ it last in the app's root view (and inside native sheets/modals if needed). Take
 
 ## `/jest`
 
-A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default there's nothing to avoid, so
+A stand-in for `.`, `/reanimated`, `/diagnostics`, and `/testing` in Jest tests. Unlike the other entry points, which
+are ES modules only, it also ships as CommonJS (the `require` condition), so Jest with React Native's preset loads it
+without transforming it. By default there's nothing to avoid, so
 `SafeAreaView` and `AnimatedSafeAreaView` render plain `View`s with no insets. With `<SafeAreaScope mock={...}>` or
 `mockSafeAreaMetrics(metrics | null)`:
 
 - `SafeAreaView`, `AnimatedSafeAreaView`, `SafeAreaDefaults`, `useSafeAreaStyle`, and `useParentSafeArea` apply the
   mocked metrics' band insets (`padding`, `margin`, `offset`, `none`, `spacing`, function `children`, and
   `onInsetsChange`; `accessory` adds no region in the mock, and `AnimatedSafeAreaView` writes its insets to `insets`
-  without animating).
+  without animating). `useParentSafeArea` and a function child's `style()` are the real ones: only a view in
+  `mode="none"` gives a style.
 - Inside `<SafeAreaScope mock={...}>`, `react-native-safe-area-context`'s `useSafeAreaInsets()` and
   `useSafeAreaFrame()` follow the mock too.
 - The hooks compute what they would on that device (`useSafeAreaRegions`, `useSystemBars`, `useSafeAreaDevice`,
   `useSafeAreaInsetsFor`, and `useSystemHeaderItems`, which leaves `navigation` alone and applies `maxVerticalItems`
   overflow collapsing). `useSafeAreaDiagnostics` is a lightweight stand-in whose `checkNow()` resolves to a passing
-  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders `null`.
+  report for the mocked device. `ScrollEdgeBleed` renders a plain `View`; `SafeAreaDebugOverlay` renders nothing.
 - `SystemBackButton` renders a pressable stand-in with `testID="SystemBackButton"` where the system would show its
   button, carrying `icon` and `systemImage` (the SF Symbol the system draws), and supports both element and
   `(shown) => ReactNode` children.
-- `getSystemHeaderItems()` tracks rendered screens synchronously, so it keeps working even after synchronous `act`
-  calls.
+- `SafeAreaScope` renders a `View` that fills its parent (`flex: 1`) with the other view props, like the real one.
+- `getSystemHeaderItems()` sees a screen once its render is committed. An item's `onPress` returns what the handler
+  returns, so an async one can be awaited: `await act(() => item.onPress())`; call a synchronous one in a block.
 
 `react-native-safe-area-context` comes through as is, so mock it too:
 
@@ -388,17 +431,19 @@ A stand-in for `.`, `/reanimated`, and `/diagnostics` in Jest tests. By default 
 jest.mock('react-native-granular-safe-areas', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/reanimated', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-granular-safe-areas/diagnostics', () => require('react-native-granular-safe-areas/jest'));
+jest.mock('react-native-granular-safe-areas/testing', () => require('react-native-granular-safe-areas/jest'));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 ```
 
 | Test-helper export | |
 | --- | --- |
 | `fixtures` | Recorded device metrics (same as `/testing`) |
-| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach` |
+| `mockSafeAreaMetrics(metrics \| null)` | Lay out everything outside a `SafeAreaScope` for these metrics; call with `null` in `afterEach`, which also forgets every screen's header items |
 | `getSystemHeaderItems()` | `{ headerRightItems, headerLeftItems, headerBackVisible } \| null`: what the system would show for the most recently mounted screen whose `useSystemHeaderItems` items are shown, with its latest handlers |
 
-Mirrors every value and type from `.`, `/reanimated`, and `/diagnostics`, plus `FixtureName`, `MockSystemHeaderItems`,
-and `MockSystemHeaderItem`.
+Mirrors every value and type from `.`, `/reanimated`, `/diagnostics`, and `/testing` (whose geometry, metrics, and
+fixtures it has as they are; `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the mock's store),
+plus `FixtureName`, `MockSystemHeaderItems`, and `MockSystemHeaderItem`.
 
 ## `/testing`
 
@@ -412,12 +457,12 @@ and `MockSystemHeaderItem`.
 | `getDeviceInfo(metrics, options?)` | Classify device type, posture, fold, vertical bar edge, hardware/OS metadata, and granular capability |
 | `detectMetricsFallback(metrics)` | Check metrics for synchronous fallback conditions |
 | `checkDiagnostics(diagnostics, options?)` | Verify that a diagnostics payload reports and refines safe areas as expected |
-| `parseMetrics(json)` | Metrics from the native side's JSON |
+| `parseMetrics(json)` | Metrics from the native side's JSON. Leaves out rects without a size (a fold may be a line), reads a division without `active` as inactive, and gives a platform it doesn't know bands only (as `'web'`); a missing platform is read as iOS |
 | `placementToRect(placement, { width, height })` | A `GranularPlacement` as a rect |
 | `metricsFromInsets(width, height, insets, platform?)` | Metrics for a plain safe area |
 | `metricsForSubrect(metrics, rect)` | Metrics relative to a part of the screen |
 | `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoOuterLandscapeCameraAtBottom`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerSplitLeft`, `iPhoneDuoInnerSplitLeftWithTabBar`, `iPhoneDuoInnerSplitRight`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
-| `useGranularSafeAreaMetrics()`, `useGranularSafeAreaStore()` | The raw metrics and the store the hooks read |
+| `useGranularSafeAreaMetrics()`, `useGranularSafeAreaStore()` | The raw metrics and the store the hooks read (its `scopeId` is its `SafeAreaScope`'s, `0` for the window's) |
 
 Types: `BuildRegionsOptions`, `ElementInsetsOptions`, `GranularPlacement`, `SafeAreaFold`, `SafeAreaViewInsetsOptions`,
 `SharedTopBand`, `SystemBars`, `SystemControls`, `SystemTabBar`, `GetDeviceInfoOptions`, `SafeAreaDeviceInfo`,

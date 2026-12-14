@@ -1,0 +1,9 @@
+{
+  // The Android files, as Metro resolves them (an `.android` one, else a `.native` one such as
+  // `nativeBridge.native.tsx`), so the code that imports them is checked against their types too. The plain
+  // tsconfig.json resolves the files for the web and other platforms.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "moduleSuffixes": [".android", ".native", ""]
+  }
+}
