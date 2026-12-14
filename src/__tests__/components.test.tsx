@@ -1010,3 +1010,44 @@ test('logical padding follows the direction inherited from safe-area scopes and 
     paddingEnd: 96,
   });
 });
+
+test('a web scope without a safe-area-context provider projects the live browser insets', () => {
+  const browser = globalThis as { window?: unknown; document?: unknown };
+  const previous = { window: browser.window, document: browser.document };
+  let resize!: () => void;
+  let top = 40;
+  const remove = jest.fn();
+  browser.window = {
+    innerWidth: 466,
+    innerHeight: 678,
+    addEventListener: (_: string, cb: () => void) => {
+      resize = cb;
+    },
+    removeEventListener: jest.fn(),
+    getComputedStyle: () => ({ paddingTop: top + 'px' }),
+  };
+  browser.document = {
+    body: { appendChild: jest.fn(), removeChild: remove },
+    createElement: () => ({ style: {} }),
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+  };
+  try {
+    rects.scope = { x: 0, y: 10, width: 466, height: 640 };
+    rects.row = { x: 0, y: 10, width: 466, height: 640 };
+    const tree = render(
+      <SafeAreaScope testID="scope">
+        <SafeAreaView testID="row" edges={['top']} />
+      </SafeAreaScope>
+    );
+    const padding = () => hostByTestId(tree, 'row').props.style[1].paddingTop;
+    expect(padding()).toBe(30);
+    top = 24;
+    act(() => resize());
+    expect(padding()).toBe(14);
+    act(() => tree.unmount());
+    expect(remove).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.assign(browser, previous);
+  }
+});

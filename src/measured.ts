@@ -36,7 +36,7 @@ import {
 } from './nativeBridge';
 import type { trackingPolicy } from './resolveProps';
 import { useLayoutStyle } from './direction';
-import { useAvoidList } from './nativeRegions';
+import { useAvoidList } from './viewHooks';
 import { measureProviderNow, type GranularSafeAreaStore } from './store';
 import { observeAccessory, visibleAccessory } from './webAccessory';
 import { translate } from './rect';

@@ -1,7 +1,6 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { Platform } from 'react-native';
 import {
-  DEFAULT_AVOID,
   normalizeSpacing,
   trackedRegions,
   trackedCoverage,
@@ -44,15 +43,6 @@ function payload(
   if (cache.size >= 16) cache.clear();
   cache.set(key, result);
   return result;
-}
-
-export function useAvoidList(
-  avoid: readonly SafeAreaRegionKind[] = DEFAULT_AVOID
-) {
-  const key = avoid.join(',');
-  // Inline lists are common. Keep the actual list, including an explicit empty one.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => avoid, [key]);
 }
 
 export function useNativeRegions(

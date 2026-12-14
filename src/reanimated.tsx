@@ -19,15 +19,14 @@ import { LayoutDirection, useDirection, useLayoutStyle } from './direction';
 import { useInsetsCallback } from './insetsCallback';
 import { NativeSafeAreaView } from './nativeBridge';
 import { ChildInsets, useEdgeModes, useStableInsets } from './childInsets';
+import { SafeAreaViewImpl, type SafeAreaViewProps } from './SafeAreaView';
+import { useResolvedProps } from './defaults';
+import { useNativeSafeArea } from './nativeMeasurement';
 import {
-  SafeAreaViewImpl,
-  useAccessoryOption,
-  useNativeSafeArea,
-  offsetCorrection,
   useOwnPadding,
-  useResolvedProps,
-  type SafeAreaViewProps,
-} from './SafeAreaView';
+  useAccessoryOption,
+  offsetCorrection,
+} from './viewHooks';
 import type {
   InsetsChangeEvent,
   NativeProps,
@@ -226,7 +225,7 @@ function NativeAnimatedSafeAreaView({
     padding: ownPadding,
     offsetMode: mode === 'offset',
     holdContentSize: mode === 'padding',
-    marginStyle: mode === 'margin' ? layoutStyle : undefined,
+    marginStyle: mode === 'margin' ? (layoutStyle ?? null) : undefined,
     ref,
     // Reanimated applies an offset on the UI thread: JS only passes the insets on.
     keepInsets: mode !== 'offset',
