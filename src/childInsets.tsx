@@ -1,6 +1,7 @@
 // How a safe-area view hands its insets to what's inside it: `useParentSafeArea`, a function child, and the layout
 // change that tells a view inside to measure again. Nothing here touches the native side, so the Jest mock shares it.
 import {
+  memo,
   createContext,
   useContext,
   useLayoutEffect,
@@ -11,6 +12,7 @@ import {
 } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { EDGES, edgeModes, ZERO_INSETS } from './geometry';
+import { LayoutDirection, directionalStyle } from './direction';
 import { shallowEqual } from './selector';
 import { layoutAdjustment } from './style';
 import type { Edge, EdgeInsets, EdgeMode, Edges } from './types';
@@ -134,18 +136,19 @@ export function useParentSafeArea(
   options?: ParentSafeAreaStyleOptions
 ): ParentSafeArea {
   const { insets, modes, applied } = useContext(SafeAreaViewInsetsContext);
-  const nextStyle = applied ? null : parentStyle(insets, modes, style, options);
+  const direction = useContext(LayoutDirection);
+  const nextStyle = applied
+    ? null
+    : parentStyle(insets, modes, directionalStyle(style, direction), options);
   const cacheRef = useRef<ParentSafeArea | null>(null);
   const cached = cacheRef.current;
-  if (
-    cached &&
-    cached.insets === insets &&
-    shallowEqual(cached.style, nextStyle)
-  ) {
-    return cached;
-  }
-  const result: ParentSafeArea = { insets, style: nextStyle };
-  cacheRef.current = result;
+  const result =
+    cached && cached.insets === insets && shallowEqual(cached.style, nextStyle)
+      ? cached
+      : { insets, style: nextStyle };
+  useLayoutEffect(() => {
+    cacheRef.current = result;
+  });
   return result;
 }
 
@@ -167,7 +170,7 @@ function parentStyle(
 }
 
 /** Hands a view's insets to its children: through `useParentSafeArea`, and to a function child. */
-export function ChildInsets({
+export const ChildInsets = memo(function ChildInsetsProvider({
   insets,
   modes = DEFAULT_INSETS_CONTEXT.modes,
   applied = false,
@@ -183,13 +186,21 @@ export function ChildInsets({
     () => ({ insets, modes, applied }),
     [insets, modes, applied]
   );
+  const direction = useContext(LayoutDirection);
   const render = useMemo(
     (): SafeAreaRenderContext => ({
       insets,
       style: (baseStyle, options) =>
-        applied ? null : parentStyle(insets, modes, baseStyle, options),
+        applied
+          ? null
+          : parentStyle(
+              insets,
+              modes,
+              directionalStyle(baseStyle, direction),
+              options
+            ),
     }),
-    [insets, modes, applied]
+    [insets, modes, applied, direction]
   );
   // What moves the content: the views around this one, and the padding or margin this one applies. Layout effects run
   // inside out, so the views inside have subscribed by the time this one tells them.
@@ -213,7 +224,7 @@ export function ChildInsets({
       </SafeAreaViewInsetsContext.Provider>
     </EnclosingLayoutContext.Provider>
   );
-}
+});
 
 /** The edge modes for `edges`, the same object for as long as they don't change. */
 export function useEdgeModes(edges: Edges | undefined) {

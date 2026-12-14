@@ -320,3 +320,23 @@ describe('AnimatedSafeAreaView on iOS and Android', () => {
     warn.mockRestore();
   });
 });
+
+test('padding is guarded before the worklet and no animated override survives a mode or edge change', () => {
+  const { tree, update } = render(
+    <AnimatedSafeAreaView
+      testID="subject"
+      edges={['right']}
+      style={{ paddingEnd: 12 }}
+    />
+  );
+  const props = () => nativeView(tree, 'subject').props;
+  expect(props().guardPadding).toBe(true);
+  update(
+    <AnimatedSafeAreaView testID="subject" mode="offset" edges={['right']} />
+  );
+  expect(props().guardPadding).toBe(false);
+  expect(props().offsetMode).toBe(true);
+  expect(props().style[2]).toHaveProperty('paddingEnd', undefined);
+  update(<AnimatedSafeAreaView testID="subject" mode="none" />);
+  expect(props().style[2]).toHaveProperty('transform', undefined);
+});

@@ -19,6 +19,7 @@ function isOrdered(node: unknown): node is OrderedNode {
  * Assumed to be when there's no way to tell.
  */
 export function isDrawnAbove(view: HostInstance, other: HostInstance): boolean {
+  if (view === other) return false;
   if (!isOrdered(view) || !isOrdered(other)) return true;
   const position = other.compareDocumentPosition(view);
   return (position & FOLLOWING) !== 0 && (position & RELATED) === 0;
@@ -26,7 +27,27 @@ export function isDrawnAbove(view: HostInstance, other: HostInstance): boolean {
 
 /** Whether one of the two contains the other. Assumed not to when there's no way to tell. */
 export function areRelated(view: HostInstance, other: HostInstance): boolean {
+  if (view === other) return true;
   if (!isOrdered(view) || !isOrdered(other)) return false;
   return (other.compareDocumentPosition(view) & RELATED) !== 0;
 }
 /* eslint-enable no-bitwise */
+
+/** Accessories must have an acyclic order even when both opt into avoidUnderlying. */
+export function accessoryCovers(
+  other: HostInstance | undefined,
+  node: HostInstance,
+  owner: number,
+  self: number | undefined,
+  underlying: boolean
+): boolean {
+  if (self === owner) return false;
+  if (!other) return true;
+  if (self !== undefined) {
+    // When the platform cannot compare the hosts, use their stable creation order.
+    return isOrdered(other) && isOrdered(node)
+      ? isDrawnAbove(other, node)
+      : owner < self;
+  }
+  return underlying ? !areRelated(other, node) : isDrawnAbove(other, node);
+}

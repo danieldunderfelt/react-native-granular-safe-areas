@@ -117,7 +117,11 @@ function transformedRect(base: Rect, style: unknown): Rect {
   };
 }
 
-function renderWithRect(element: ReactElement, badgeRect: Rect) {
+function renderWithRect(
+  element: ReactElement,
+  badgeRect: Rect,
+  readPadding?: () => number
+) {
   let latestStyle: unknown;
   let renderer!: ReactTestRenderer;
   act(() => {
@@ -127,6 +131,18 @@ function renderWithRect(element: ReactElement, badgeRect: Rect) {
         if (props.testID === 'badge') {
           latestStyle = props.style;
           return {
+            ownerDocument: readPadding
+              ? {
+                  defaultView: {
+                    getComputedStyle: () => ({
+                      paddingRight: readPadding() + 'px',
+                      paddingTop: '0px',
+                      paddingBottom: '0px',
+                      paddingLeft: '0px',
+                    }),
+                  },
+                }
+              : undefined,
             getBoundingClientRect: () =>
               transformedRect(badgeRect, latestStyle),
           };
@@ -267,4 +283,87 @@ describe('AnimatedSafeAreaView (JS-measured path)', () => {
       left: 0,
     });
   });
+});
+
+test('swap external shared value after layout', () => {
+  const a = { value: { top: 0, right: 0, left: 0, bottom: 0 } },
+    b = { value: { top: 0, right: 0, left: 0, bottom: 0 } };
+  const el = (value: typeof a) => (
+    <SafeAreaScope mock={duo}>
+      <AnimatedSafeAreaView
+        mode="none"
+        insets={value as never}
+        testID="badge"
+        granular
+        edges={['right']}
+      />
+    </SafeAreaScope>
+  );
+  const { renderer } = renderWithRect(el(a), {
+    x: 390,
+    y: 20,
+    width: 60,
+    height: 30,
+  });
+  expect(a.value.right).toBe(68);
+  act(() => renderer.update(el(b)));
+  expect(b.value).toEqual(a.value);
+});
+
+test('a measured animated pill holds its padding when growing towards a region', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const badge = { x: 330, y: 40, width: 60, height: 30 };
+    const onInsetsChange = jest.fn();
+    const { triggerLayout } = renderWithRect(
+      <SafeAreaScope mock={duo}>
+        <AnimatedSafeAreaView
+          testID="badge"
+          edges={['right']}
+          granular
+          onInsetsChange={onInsetsChange}
+        />
+      </SafeAreaScope>,
+      badge
+    );
+    expect(onInsetsChange.mock.lastCall[0].right).toBe(8);
+    badge.width += 8;
+    triggerLayout();
+    triggerLayout();
+    expect(onInsetsChange.mock.lastCall[0].right).toBe(8);
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('intermediate CSS padding and spring overshoot keep the original target', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const badge = { x: 330, y: 40, width: 60, height: 30 };
+    const onInsetsChange = jest.fn();
+    const { triggerLayout } = renderWithRect(
+      <SafeAreaScope mock={duo}>
+        <AnimatedSafeAreaView
+          testID="badge"
+          edges={['right']}
+          granular
+          onInsetsChange={onInsetsChange}
+        />
+      </SafeAreaScope>,
+      badge,
+      () => badge.width - 60
+    );
+    for (const amount of [2, 6, 9, 8, 8]) {
+      badge.width = 60 + amount;
+      triggerLayout();
+      expect(onInsetsChange.mock.lastCall[0].right).toBe(8);
+    }
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+    badge.x -= 50;
+    triggerLayout();
+    expect(onInsetsChange.mock.lastCall[0].right).toBe(0);
+  } finally {
+    warn.mockRestore();
+  }
 });

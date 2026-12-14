@@ -30,6 +30,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
+import { observeWindowMetrics, scrollAxesOf } from '../nativeBridge';
+import { visibleAccessory } from '../webAccessory';
 import { SafeAreaView } from '../SafeAreaView';
 import { GranularSafeAreaStore } from '../store';
 import type { Rect } from '../types';
@@ -152,4 +154,88 @@ describe('dynamic SafeAreaView on the web', () => {
     expect(getComputedStyle.mock.calls.length).toBeGreaterThan(reads);
     act(() => renderer.unmount());
   });
+});
+
+test('cached scroll axes follow changes to content dimensions without a row layout', () => {
+  const parentElement = {
+    parentElement: null,
+    clientHeight: 100,
+    scrollHeight: 100,
+  };
+  const axes = scrollAxesOf({ parentElement } as never, null);
+  expect(axes?.vertical).toBe(false);
+  parentElement.scrollHeight = 120;
+  expect(axes?.vertical).toBe(true);
+  parentElement.scrollHeight = 80;
+  expect(axes?.vertical).toBe(false);
+});
+
+test('CSS inset values are read while attached and the observer removes the probe and listeners', () => {
+  let attached = false;
+  let top = 42;
+  let changed!: () => void;
+  const remove = jest.fn();
+  const probe = {
+    style: {},
+    addEventListener: (_: string, fn: () => void) => {
+      changed = fn;
+    },
+    removeEventListener: remove,
+  };
+  globals.document = {
+    createElement: () => probe,
+    body: {
+      appendChild() {
+        attached = true;
+      },
+      removeChild() {
+        attached = false;
+      },
+    },
+  };
+  globals.window = {
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener: jest.fn(),
+    removeEventListener: remove,
+    getComputedStyle: () => ({
+      get paddingTop() {
+        return attached ? top + 'px' : '';
+      },
+    }),
+  };
+  const listener = jest.fn();
+  const stop = observeWindowMetrics(listener);
+  expect(listener.mock.lastCall[0].insets.top).toBe(42);
+  top = 27;
+  changed();
+  expect(listener.mock.lastCall[0].insets.top).toBe(27);
+  stop();
+  expect(attached).toBe(false);
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(() =>
+    observeWindowMetrics(() => {
+      throw new Error('failure');
+    })
+  ).toThrow('failure');
+  expect(attached).toBe(false);
+});
+
+test('web accessory regions honor ancestor opacity, partial clipping and provider origin', () => {
+  const style = { overflowX: 'hidden', overflowY: 'hidden', opacity: '1' };
+  const node = {
+    ownerDocument: { defaultView: { getComputedStyle: () => style } },
+    parentElement: {
+      getBoundingClientRect: () => ({ x: 100, y: 100, width: 80, height: 80 }),
+    },
+  };
+  const frame = { x: 10, y: 15, width: 30, height: 40 };
+  const provider = { x: 80, y: 90, width: 180, height: 240 };
+  expect(visibleAccessory(node as never, frame, provider)).toEqual({
+    ...frame,
+    x: 20,
+    width: 20,
+  });
+  style.opacity = '0';
+  expect(visibleAccessory(node as never, frame, provider)).toBeNull();
 });

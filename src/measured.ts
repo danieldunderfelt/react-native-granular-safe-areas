@@ -15,26 +15,32 @@ import type {
 } from 'react-native';
 import {
   activeEdges,
-  DEFAULT_AVOID,
   insetsEqual,
   NO_SCROLL,
   removeOffset,
   safeAreaViewInsets,
+  safeAreaViewOffset,
   withoutMargins,
   ZERO_INSETS,
 } from './geometry';
-import { measureRect } from './measure';
-import { useGranularSafeAreaStore } from './hooks';
+import { measureRect, renderedPadding } from './measure';
+
 import { useContentSizeGuard } from './contentSize';
 import { useInsetsCallback } from './insetsCallback';
 import { accessoryRegion, type AccessoryOptions } from './accessory';
-import { areRelated, isDrawnAbove } from './drawOrder';
+import { accessoryCovers } from './drawOrder';
 import {
   canTrackScrollFromJS,
   scrollAxesOf,
   subscribeToScroll,
 } from './nativeBridge';
-import { layoutAdjustment, offsetStyle } from './style';
+import type { trackingPolicy } from './resolveProps';
+import { useLayoutStyle } from './direction';
+import { useAvoidList } from './nativeRegions';
+import { measureProviderNow, type GranularSafeAreaStore } from './store';
+import { observeAccessory, visibleAccessory } from './webAccessory';
+import { translate } from './rect';
+import { marginCorrection, layoutAdjustment, offsetStyle } from './style';
 import type {
   Edge,
   EdgeInsets,
@@ -42,15 +48,12 @@ import type {
   GranularInsetsOptions,
   Rect,
   SafeAreaMode,
-  SafeAreaRegionKind,
   ScrollAxes,
 } from './types';
 
 export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
-  /** Avoid only the regions the element overlaps, instead of whole bands. */
-  granular: boolean;
-  /** Follow the element as it moves. Implies `granular`. */
-  dynamic: boolean;
+  store: GranularSafeAreaStore;
+  policy: ReturnType<typeof trackingPolicy>;
   /** Also avoid app UI drawn beneath the element. */
   avoidUnderlying?: boolean;
   /** An accessory (`<SafeAreaView accessory>`): it reports where it's drawn, for the region it takes. */
@@ -58,6 +61,7 @@ export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
   /** Memoized: a new object measures again. */
   modes: Readonly<Record<Edge, EdgeMode>>;
   mode: SafeAreaMode;
+  offsetMode?: boolean;
   /** From `ScrollView.Context`, where the platform has it. */
   scroll: ScrollAxes | null;
   style: StyleProp<ViewStyle>;
@@ -68,7 +72,7 @@ export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
   /** The view's own numeric padding (`mode="padding"`), so corner regions skip sideways exit once cleared. */
   padding?: EdgeInsets;
   /** Whether the insets pad what it measures though it isn't in `mode="padding"` (`useSafeAreaStyle`'s probe). */
-  holdContentSize?: boolean;
+  holdContentSize?: boolean | 'animated';
 };
 
 export type MeasuredSafeArea = {
@@ -85,12 +89,13 @@ export type MeasuredSafeArea = {
  * Elsewhere a dynamic element behaves like a granular one.
  */
 export function useMeasuredSafeArea({
+  store,
   modes,
   mode,
+  offsetMode = mode === 'offset',
   avoid,
   spacing = 0,
-  granular,
-  dynamic,
+  policy,
   avoidScrollingEdges = false,
   avoidUnderlying = false,
   scroll,
@@ -102,14 +107,18 @@ export function useMeasuredSafeArea({
   padding = ZERO_INSETS,
   holdContentSize = false,
 }: MeasuredSafeAreaOptions): MeasuredSafeArea {
-  const store = useGranularSafeAreaStore();
   const ref = useRef<HostInstance | null>(null);
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const tracking = dynamic && canTrackScrollFromJS;
+  const tracking = policy === 'dynamic' && canTrackScrollFromJS;
 
+  const layoutStyle = useLayoutStyle(style);
   const margins =
     mode === 'margin'
-      ? layoutAdjustment(style, insets, 'margin', modes).added
+      ? marginCorrection(
+          layoutStyle,
+          layoutAdjustment(layoutStyle, insets, 'margin', modes).added,
+          modes
+        )
       : ZERO_INSETS;
   // What the element shows right now, so its own adjustment can be taken out before measuring.
   const applied = useRef({ insets, margins, correction });
@@ -119,8 +128,7 @@ export function useMeasuredSafeArea({
   const notify = useInsetsCallback(onInsetsChange);
   const guardContentSize = useContentSizeGuard();
 
-  // A string, so callers can pass an inline list without measuring again on every render.
-  const avoidKey = (avoid ?? DEFAULT_AVOID).join(',');
+  const kinds = useAvoidList(avoid);
   // Which way the elements around it scroll, read from the DOM on the web (a computed style per ancestor). Scrolling
   // doesn't change that, so measuring on a scroll frame reuses what the last measurement read.
   const scrollAxes = useRef<{ axes: ScrollAxes | null } | null>(null);
@@ -131,7 +139,7 @@ export function useMeasuredSafeArea({
     const { metrics, regions, bands, version } = store.getSnapshot();
     if (!metrics) return;
     const element = measureRect(ref.current);
-    const provider = store.getProviderRect();
+    const provider = measureProviderNow(store);
     if (!element || !provider) return;
 
     const current = applied.current;
@@ -155,23 +163,26 @@ export function useMeasuredSafeArea({
     const node = ref.current;
     // App UI covers the element only when it's drawn on top of it. JS can tell that for accessories, from the order of
     // the tree; anything else is assumed to.
-    const covers = (owner: number) => {
-      const other = store.getAccessoryNode(owner);
-      if (!other || !node) return true;
-      return avoidUnderlying
-        ? !areRelated(other, node)
-        : isDrawnAbove(other, node);
-    };
-    const computed = safeAreaViewInsets(rect, {
+    const covers = (owner: number) =>
+      !node ||
+      accessoryCovers(
+        store.getAccessoryNode(owner),
+        node,
+        owner,
+        accessory?.owner,
+        avoidUnderlying
+      );
+    const compute = offsetMode ? safeAreaViewOffset : safeAreaViewInsets;
+    const computed = compute(rect, {
       regions,
       bands,
-      granular: granular || dynamic,
+      granular: policy !== 'bands',
       dynamic: tracking,
       avoidScrollingEdges,
       scroll: axes,
       covers,
       edges: activeEdges(modes),
-      avoid: avoidKey.split(',') as SafeAreaRegionKind[],
+      avoid: kinds,
       spacing,
       padding,
       bounds: metrics,
@@ -182,7 +193,9 @@ export function useMeasuredSafeArea({
       version,
       current.insets,
       computed,
-      mode === 'padding' || holdContentSize
+      mode === 'padding' || !!holdContentSize,
+      // During a spring, a content-sized host grows by the padding actually drawn this frame.
+      holdContentSize === 'animated' && node ? renderedPadding(node) : undefined
     );
 
     notify(next);
@@ -191,18 +204,22 @@ export function useMeasuredSafeArea({
     if (accessory) {
       // Where it's drawn, with its own offset: that's what covers the content beneath it.
       store.setAccessoryNode(accessory.owner, node);
+      const frame = offsetMode
+        ? translate(rect, next.left - next.right, next.top - next.bottom)
+        : measured;
+      const visible = visibleAccessory(node, frame, provider);
       store.setAccessory(
         accessory.owner,
-        accessoryRegion(store, accessory, measured)
+        visible ? accessoryRegion(store, accessory, visible) : null
       );
     }
   }, [
     store,
     modes,
-    avoidKey,
+    kinds,
+    offsetMode,
     spacing,
-    granular,
-    dynamic,
+    policy,
     avoidScrollingEdges,
     tracking,
     mode,
@@ -228,9 +245,13 @@ export function useMeasuredSafeArea({
     });
   }, [store, measure]);
 
-  // A dynamic element also measures again as things scroll, where JS can see that.
+  // Clipping and visibility can change without a layout event, even for static accessories.
+  useEffect(
+    () => (accessory ? observeAccessory(ref.current, measure) : undefined),
+    [accessory, measure]
+  );
   useEffect(() => {
-    if (!tracking) return undefined;
+    if (!tracking && !(accessory && canTrackScrollFromJS)) return undefined;
     return subscribeToScroll(() => {
       scrolling.current = true;
       try {
@@ -239,7 +260,7 @@ export function useMeasuredSafeArea({
         scrolling.current = false;
       }
     });
-  }, [tracking, measure]);
+  }, [tracking, measure, accessory]);
 
   // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
   // they're mostly list rows mounting as it scrolls.
@@ -260,13 +281,13 @@ export function useMeasuredSafeArea({
     switch (mode) {
       case 'padding':
       case 'margin':
-        return layoutAdjustment(style, insets, mode, modes).style;
+        return layoutAdjustment(layoutStyle, insets, mode, modes).style;
       case 'offset':
         return offsetStyle(style, insets);
       case 'none':
         return null;
     }
-  }, [style, insets, mode, modes]);
+  }, [style, layoutStyle, insets, mode, modes]);
 
   return {
     ref,

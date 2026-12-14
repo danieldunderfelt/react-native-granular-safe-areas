@@ -36,16 +36,22 @@ import {
   nativeHostsBackButton,
   NativeProviderView,
   refreshNativeProvider,
+  subscribeToScroll,
 } from './nativeBridge';
 import { SafeAreaDebugOverlay } from './SafeAreaDebugOverlay';
 import { GranularSafeAreaContext } from './context';
-import { getWindowMetrics } from './defaultStore';
+import {
+  followWindow,
+  getDefaultStore,
+  getWindowMetrics,
+} from './defaultStore';
 import { measureRect } from './measure';
 import { MockSafeAreaContext } from './mockContext';
 import { registerStore } from './refresh';
 import type { SafeAreaDefaultsOptions } from './resolveProps';
 import { createScopeId } from './scopeId';
-import { SafeAreaDefaults } from './SafeAreaView';
+import { SafeAreaDefaults } from './defaults';
+import { LayoutDirection, useDirection } from './direction';
 import type { MetricsChangeEvent } from './specs/GranularSafeAreaProviderViewNativeComponent';
 import { GranularSafeAreaStore } from './store';
 import type { GranularSafeAreaMetrics, Rect } from './types';
@@ -67,7 +73,7 @@ export type SafeAreaScopeProps = ViewProps & {
   /**
    * When `false`, pauses incoming native metric updates (keeping the last active metrics) so hidden screens or
    * background tabs don't recompute layouts from detached or obscured view hierarchies. When `active` becomes `true`
-   * again, takes what the native view reported meanwhile and refreshes. Defaults to `true`.
+   * again, resumes the monitor and refreshes. Defaults to `true`.
    */
   active?: boolean;
   /** Draw the regions over the scope, to see what views avoid. Defaults to `false`. */
@@ -103,7 +109,7 @@ export function SafeAreaScope({
   // Kept in step in a layout effect rather than while rendering, so a render React throws away can't leave them wrong.
   const activeRef = useRef(active);
   const followingRef = useRef(active && !mock);
-  const wasActiveRef = useRef(active);
+
   const [store] = useState(
     () =>
       new GranularSafeAreaStore(
@@ -115,8 +121,8 @@ export function SafeAreaScope({
   );
   const [nativeMetrics, setNativeMetrics] =
     useState<GranularSafeAreaMetrics | null>(null);
-  // What the native view reported last, also while paused or mocked: it only reports changes, so this is where it is.
-  const reportedRef = useRef<GranularSafeAreaMetrics | null>(null);
+  // A final event may already be queued when the provider pauses.
+  const pending = useRef<string | null>(null);
   const [layout, setLayout] = useState<Rect | null>(null);
   const safeAreaInsets = useContext(SafeAreaInsetsContext);
   const safeAreaFrame = useContext(SafeAreaFrameContext);
@@ -124,17 +130,20 @@ export function SafeAreaScope({
   // frame.
   const isNested = useContext(GranularSafeAreaContext) !== null;
   useEffect(() => registerStore(store), [store]);
-
-  // Native metrics are followed while active and not mocked. Following again picks up what the native view reported
-  // meanwhile, which a refresh doesn't send again unless something changed since.
-  useLayoutEffect(() => {
-    activeRef.current = active;
-    const following = active && !mock;
-    if (following && !followingRef.current && reportedRef.current) {
-      setNativeMetrics(reportedRef.current);
-    }
-    followingRef.current = following;
-  }, [active, mock]);
+  const webStore =
+    Platform.OS === 'web' && !mock && !(safeAreaInsets && safeAreaFrame)
+      ? getDefaultStore()
+      : null;
+  const getWebMetrics = () => webStore?.getSnapshot().metrics ?? null;
+  const webMetrics = useSyncExternalStore(
+    active && webStore ? webStore.subscribe : noSubscription,
+    getWebMetrics,
+    getWebMetrics
+  );
+  useLayoutEffect(
+    () => (active && webStore ? followWindow() : undefined),
+    [active, webStore]
+  );
 
   const measureSelf = useCallback(() => {
     const rect = measureRect(providerRef.current);
@@ -143,14 +152,28 @@ export function SafeAreaScope({
   useLayoutEffect(measureSelf, [measureSelf]);
 
   useLayoutEffect(() => {
-    const wasActive = wasActiveRef.current;
-    wasActiveRef.current = active;
-    if (active && !wasActive) {
+    activeRef.current = active;
+    const following = active && !mock;
+    const resumed = following && !followingRef.current;
+    followingRef.current = following;
+    if (resumed) {
+      if (pending.current) {
+        const next = parseMetrics(pending.current);
+        if (next) setNativeMetrics(next);
+        pending.current = null;
+      }
       measureSelf();
       store.invalidateLayout();
       refreshNativeProvider(providerRef.current);
     }
-  }, [active, measureSelf, store]);
+  }, [active, mock, measureSelf, store]);
+  useEffect(
+    () =>
+      Platform.OS === 'web' && active && !mock
+        ? subscribeToScroll(measureSelf)
+        : undefined,
+    [measureSelf, active, mock]
+  );
 
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -165,11 +188,13 @@ export function SafeAreaScope({
 
   const handleMetricsChange = useCallback(
     (event: NativeSyntheticEvent<MetricsChangeEvent>) => {
+      if (!followingRef.current) {
+        pending.current = event.nativeEvent.payload;
+        return;
+      }
       const next = parseMetrics(event.nativeEvent.payload);
       if (!next) return;
-      reportedRef.current = next;
-      // Paused (a hidden screen) or mocked: nothing to lay out again for, so nothing re-renders.
-      if (followingRef.current) setNativeMetrics(next);
+      setNativeMetrics(next);
     },
     []
   );
@@ -179,6 +204,8 @@ export function SafeAreaScope({
     // Reported by the provider's own native view, already in its coordinates.
     if (nativeMetrics) return nativeMetrics;
     if (!layout) return null;
+    if (webMetrics && webMetrics.width > 0 && webMetrics.height > 0)
+      return metricsForSubrect(webMetrics, layout);
     // Until the native view reports, use the window's metrics as they are now (after rotating or folding too), so the
     // first frame is already right. Reading them doesn't start following the window. This assumes the root view sits
     // at the window's origin, which holds for the main app view.
@@ -209,7 +236,15 @@ export function SafeAreaScope({
       ZERO_INSETS,
       fallbackPlatform
     );
-  }, [mock, nativeMetrics, layout, isNested, safeAreaInsets, safeAreaFrame]);
+  }, [
+    mock,
+    nativeMetrics,
+    layout,
+    webMetrics,
+    isNested,
+    safeAreaInsets,
+    safeAreaFrame,
+  ]);
 
   const regions = useMemo(
     () => (metrics ? buildRegions(metrics, { granular: refine }) : []),
@@ -245,11 +280,8 @@ export function SafeAreaScope({
     if (fallback) warnGranularUnavailable(fallback.reason, fallback.message);
   }, [mock, metrics]);
 
-  const content = defaults ? (
-    <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
-  ) : (
-    children
-  );
+  const resolvedDirection = useDirection(style, mock?.layoutDirection);
+  const content = <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>;
 
   return (
     <GranularSafeAreaContext.Provider value={store}>
@@ -259,12 +291,17 @@ export function SafeAreaScope({
         // Views inside are measured in this view because they're given this id, not because they're inside it: a
         // portal or a modal can take them anywhere.
         scopeId={store.scopeId}
+        paused={!active || !!mock}
         style={[styles.fill, style]}
         onLayout={handleLayout}
         onMetricsChange={handleMetricsChange}
       >
-        <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
-        {nativeHostsBackButton ? null : <BackButtonStandInHost store={store} />}
+        <LayoutDirection.Provider value={resolvedDirection}>
+          <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+        </LayoutDirection.Provider>
+        {nativeHostsBackButton ? null : (
+          <BackButtonStandInHost store={store} direction={resolvedDirection} />
+        )}
         {debug ? <SafeAreaDebugOverlay /> : null}
       </NativeProviderView>
     </GranularSafeAreaContext.Provider>
@@ -275,7 +312,13 @@ export function SafeAreaScope({
  * Where the system back button isn't drawn natively (mocked layouts on the web), draws a stand-in for the one a screen
  * offers with `SystemBackButton`, over everything else.
  */
-function BackButtonStandInHost({ store }: { store: GranularSafeAreaStore }) {
+function BackButtonStandInHost({
+  store,
+  direction,
+}: {
+  store: GranularSafeAreaStore;
+  direction?: 'ltr' | 'rtl';
+}) {
   const getButton = () => store.getSnapshot().backButton;
   const button = useSyncExternalStore(store.subscribe, getButton, getButton);
   if (!button) return null;
@@ -283,6 +326,7 @@ function BackButtonStandInHost({ store }: { store: GranularSafeAreaStore }) {
     <BackButtonStandIn
       systemImage={button.icon === 'close' ? 'xmark' : 'chevron.backward'}
       label={button.accessibilityLabel}
+      direction={direction}
       onPress={store.pressBackButton}
       style={[
         styles.barButton,
@@ -301,3 +345,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   barButton: { position: 'absolute' },
 });
+
+function noSubscription() {
+  return () => {};
+}

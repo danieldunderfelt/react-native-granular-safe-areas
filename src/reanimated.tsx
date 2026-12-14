@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { insetsEqual, ZERO_INSETS } from './geometry';
+import { LayoutDirection, useDirection, useLayoutStyle } from './direction';
 import { useInsetsCallback } from './insetsCallback';
 import { NativeSafeAreaView } from './nativeBridge';
 import { ChildInsets, useEdgeModes, useStableInsets } from './childInsets';
@@ -33,7 +34,12 @@ import type {
 } from './specs/GranularSafeAreaViewNativeComponent';
 
 type NativeInsetsHandler = NonNullable<NativeProps['onInsetsChange']>;
-import { layoutAdjustment, ownEdges, warnUnaddable } from './style';
+import {
+  marginCorrection,
+  layoutAdjustment,
+  ownEdges,
+  warnUnaddable,
+} from './style';
 import type { Edge, EdgeInsets, EdgeMode } from './types';
 
 /**
@@ -73,10 +79,14 @@ const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaViewImpl);
  */
 export function AnimatedSafeAreaView(props: AnimatedSafeAreaViewProps) {
   const resolved = useResolvedProps(props);
-  return AnimatedNativeView ? (
-    <NativeAnimatedSafeAreaView {...resolved} />
-  ) : (
-    <MeasuredAnimatedSafeAreaView {...resolved} />
+  return (
+    <LayoutDirection.Provider value={useDirection(props.style)}>
+      {AnimatedNativeView ? (
+        <NativeAnimatedSafeAreaView {...resolved} />
+      ) : (
+        <MeasuredAnimatedSafeAreaView {...resolved} />
+      )}
+    </LayoutDirection.Provider>
   );
 }
 
@@ -103,6 +113,7 @@ function useOwnStyle(style: SafeAreaViewProps['style']) {
         left: side('left'),
       },
       transform: Array.isArray(flat.transform) ? flat.transform : [],
+      unsupported: typeof flat.transform === 'string',
     };
   }, [style]);
 }
@@ -116,11 +127,40 @@ function useInsetsStyle(
   style: SafeAreaViewProps['style']
 ) {
   const own = useOwnStyle(style);
+  useEffect(() => {
+    if (
+      typeof __DEV__ !== 'undefined' &&
+      __DEV__ &&
+      mode === 'offset' &&
+      own.unsupported
+    )
+      console.warn(
+        'react-native-granular-safe-areas: mode="offset" cannot combine with a string transform. Use the array form.'
+      );
+  }, [mode, own.unsupported]);
+  // Reanimated keeps properties that disappear from the worklet result. Explicitly
+  // relinquish the previous keys when the mode or a logical padding key changes.
+  const written = useMemo(() => {
+    if (mode === 'offset') return own.unsupported ? [] : ['transform'];
+    if (mode !== 'padding' && mode !== undefined) return [];
+    return (['top', 'right', 'bottom', 'left'] as const)
+      .filter((edge) => modes[edge] !== 'off')
+      .map((edge) => own.padding[edge].key);
+  }, [own, mode, modes]);
+  const committed = useRef<string[]>([]);
+  const reset = committed.current.filter((key) => !written.includes(key));
+  useLayoutEffect(() => {
+    committed.current = written;
+  }, [written]);
   return useAnimatedStyle(() => {
+    const cleared: Record<string, undefined> = {};
+    for (const key of reset) cleared[key] = undefined;
     const current = insets.value;
     const animate = (value: number) => (transition ? transition(value) : value);
     if (mode === 'offset') {
+      if (own.unsupported) return cleared;
       return {
+        ...cleared,
         transform: [
           { translateX: animate(current.left - current.right) },
           { translateY: animate(current.top - current.bottom) },
@@ -129,7 +169,7 @@ function useInsetsStyle(
       } as ViewStyle;
     }
     if (mode === 'padding' || mode === undefined) {
-      const out: Record<string, ViewStyle['padding']> = {};
+      const out: Record<string, ViewStyle['padding']> = cleared;
       const edges = ['top', 'right', 'bottom', 'left'] as const;
       for (const edge of edges) {
         const edgeMode = modes[edge];
@@ -149,7 +189,7 @@ function useInsetsStyle(
       }
       return out as ViewStyle;
     }
-    return {};
+    return cleared;
   });
 }
 
@@ -172,7 +212,8 @@ function NativeAnimatedSafeAreaView({
   ...rest
 }: AnimatedSafeAreaViewProps) {
   const NativeView = AnimatedNativeView!;
-  const ownPadding = useOwnPadding(style, mode === 'padding');
+  const layoutStyle = useLayoutStyle(style);
+  const ownPadding = useOwnPadding(layoutStyle, mode === 'padding');
   const native = useNativeSafeArea({
     edges,
     avoid,
@@ -183,6 +224,9 @@ function NativeAnimatedSafeAreaView({
     onInsetsChange,
     accessory: useAccessoryOption(accessory),
     padding: ownPadding,
+    offsetMode: mode === 'offset',
+    holdContentSize: mode === 'padding',
+    marginStyle: mode === 'margin' ? layoutStyle : undefined,
     ref,
     // Reanimated applies an offset on the UI thread: JS only passes the insets on.
     keepInsets: mode !== 'offset',
@@ -248,11 +292,11 @@ function NativeAnimatedSafeAreaView({
     animatedMode,
     native.modes,
     transition,
-    style
+    layoutStyle
   );
   const margin =
     mode === 'margin'
-      ? layoutAdjustment(style, native.insets, 'margin', native.modes)
+      ? layoutAdjustment(layoutStyle, native.insets, 'margin', native.modes)
       : null;
 
   return (
@@ -260,8 +304,13 @@ function NativeAnimatedSafeAreaView({
       {...rest}
       {...native.props}
       applyOffset={false}
+      guardPadding={mode === 'padding'}
       reportInsets
-      margins={margin?.added ?? ZERO_INSETS}
+      margins={
+        margin
+          ? marginCorrection(layoutStyle, margin.added, native.modes)
+          : ZERO_INSETS
+      }
       // Reanimated's worklet handler poses as a plain function; it registers it on the UI thread.
       onInsetsChange={handleInsetsChange as unknown as NativeInsetsHandler}
       style={[style, margin?.style, animatedStyle]}
@@ -320,8 +369,14 @@ function MeasuredAnimatedSafeAreaView({
   const accessoryOption = useAccessoryOption(accessory);
   const [measuredInsets, setMeasuredInsets] = useState<EdgeInsets>(ZERO_INSETS);
   const notify = useInsetsCallback(onInsetsChange);
+  // A replacement value needs the last measurement even when the host rectangle is unchanged.
+  const latest = useRef<EdgeInsets>(ZERO_INSETS);
+  useLayoutEffect(() => {
+    insets.value = latest.current;
+  }, [insets]);
   const handleInsetsChange = useCallback(
     (next: EdgeInsets) => {
+      latest.current = next;
       insets.value = next;
       setMeasuredInsets((prev) => (insetsEqual(prev, next) ? prev : next));
       notify(next);
@@ -335,13 +390,14 @@ function MeasuredAnimatedSafeAreaView({
     mode === 'offset' ? offsetCorrection(measuredInsets) : ZERO_INSETS
   );
 
-  const ownPadding = useOwnPadding(style, mode === 'padding');
+  const layoutStyle = useLayoutStyle(style);
+  const ownPadding = useOwnPadding(layoutStyle, mode === 'padding');
   const animatedStyle = useInsetsStyle(
     insets,
     mode === 'margin' ? 'none' : mode,
     modes,
     transition,
-    style
+    layoutStyle
   );
   useUnaddablePaddingWarning(style, measuredInsets, mode, modes);
   // The view inside applies margin itself, and leaves the rest to this one: in offset mode, the view moves as a whole;
@@ -365,6 +421,8 @@ function MeasuredAnimatedSafeAreaView({
       granular={granular}
       accessory={accessoryOption}
       correction={correction}
+      offsetMode={mode === 'offset'}
+      holdContentSize={mode === 'padding' ? 'animated' : false}
       padding={ownPadding}
       mode={mode === 'margin' ? 'margin' : 'none'}
       onInsetsChange={handleInsetsChange}

@@ -99,7 +99,7 @@ import {
   type Context,
   type ReactElement,
 } from 'react';
-import { ScrollView } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 import {
   act,
   create,
@@ -107,7 +107,7 @@ import {
   type ReactTestRenderer,
 } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
-import { getDefaultStore } from '../defaultStore';
+import { followWindow } from '../defaultStore';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import { useSafeAreaInsetsFor, useSafeAreaRegions } from '../hooks';
@@ -932,6 +932,10 @@ describe('regions on iOS and Android', () => {
         <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
       </SafeAreaScope>
     );
+    // Finish the initial JS measurements. A native report may change insets, a new payload alone must not.
+    reportFromNative(tree, 'plain', ZERO);
+    reportFromNative(tree, 'avoiding', ZERO);
+    const originalHost = mockRendered.plain;
     const regions = nativeView(tree, 'plain').props.regions;
     const counts = {
       plain: plain.mock.calls.length,
@@ -947,9 +951,10 @@ describe('regions on iOS and Android', () => {
       );
     }
     expect(plain).toHaveBeenCalledTimes(counts.plain);
+    expect(mockRendered.plain).toBe(originalHost);
     expect(nativeView(tree, 'plain').props.regions).toBe(regions);
-    // A view that avoids accessories gets every new frame.
-    expect(avoiding).toHaveBeenCalledTimes(counts.avoiding + 10);
+    // The native host gets every frame, while the child sees unchanged insets.
+    expect(avoiding).toHaveBeenCalledTimes(counts.avoiding);
     expect(nativeView(tree, 'avoiding').props.regions).toContainEqual(
       expect.objectContaining({ y: 509, owner: expect.any(Number) })
     );
@@ -1082,7 +1087,7 @@ describe('SafeAreaScope on iOS and Android', () => {
 
   it('starts from the window as it is now, after a rotation', () => {
     const landscape = fixtures.iPhoneDuoOuterLandscape;
-    getDefaultStore();
+    const stop = followWindow();
     act(() => native.windowListener!(landscape));
     try {
       rects = {
@@ -1097,6 +1102,7 @@ describe('SafeAreaScope on iOS and Android', () => {
       expect(seen).toHaveBeenLastCalledWith(buildRegions(landscape));
     } finally {
       act(() => native.windowListener!(duo));
+      stop();
     }
   });
 
@@ -1111,11 +1117,13 @@ describe('SafeAreaScope on iOS and Android', () => {
     const pro = fixtures.iPhone18ProPortrait;
     reportMetrics(tree, 'scope', pro);
     act(() => tree.update(scope(false)));
+    expect(mockRendered.scope?.paused).toBe(true);
     const refreshes = native.providerRefreshes;
     reportMetrics(tree, 'scope', duo);
     expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
     act(() => tree.update(scope(true)));
     expect(native.providerRefreshes).toBe(refreshes + 1);
+    expect(mockRendered.scope?.paused).toBe(false);
     // The native view only reports changes: what it reported while paused is where it is.
     expect(seen).toHaveBeenLastCalledWith(buildRegions(duo));
   });
@@ -1141,4 +1149,158 @@ describe('SafeAreaScope on iOS and Android', () => {
     act(() => tree.update(scope(null)));
     expect(seen).toHaveBeenLastCalledWith(buildRegions(pro));
   });
+});
+
+test('inset-only view sends enough data for native band coverage', () => {
+  const store = storeWith(duo);
+  const tree = render(
+    <GranularSafeAreaContext.Provider value={store}>
+      <SafeAreaView testID="subject" avoid={['inset']} />
+    </GranularSafeAreaContext.Provider>
+  );
+  const p = nativeView(tree, 'subject').props;
+  const b = p.bands.find(
+    (r: import('../geometry').TrackedRegion) => r.edge === 2
+  );
+  expect(p.initialInsets.right).toBe(84);
+
+  expect(
+    p.coverage.some(
+      (r: Rect) =>
+        r.x >= b.x - 0.5 &&
+        r.x + r.width <= b.x + b.width + 0.5 &&
+        r.y >= b.y - 0.5 &&
+        r.y + r.height <= b.y + b.height + 0.5
+    )
+  ).toBe(true);
+});
+test('auto accessory reselects new closest edge when window resizes', () => {
+  const store = storeWith(duo);
+  const tree = render(
+    <GranularSafeAreaContext.Provider value={store}>
+      <SafeAreaView testID="fab" accessory mode="none" edges={[]} />
+    </GranularSafeAreaContext.Provider>
+  );
+  act(() =>
+    nativeView(tree, 'fab').props.onAccessoryChange({
+      nativeEvent: { visible: true, x: 380, y: 240, width: 44, height: 44 },
+    })
+  );
+  const edge = () =>
+    store.getSnapshot().regions.find((r) => r.kind === 'accessory')?.edge;
+  expect(edge()).toBe('right');
+  act(() => store.publish([], { ...duo, width: 1000 }));
+  expect(edge()).toBe('top');
+});
+test('one moving accessory leaves 100 unchanged function children alone', () => {
+  const store = storeWith(duo);
+  for (let i = 0; i < 100; i++) {
+    rects['r' + i] = { x: 120, y: 200, width: 60, height: 48 };
+  }
+  const renders = jest.fn(() => null);
+  render(
+    <GranularSafeAreaContext.Provider value={store}>
+      {Array.from({ length: 100 }, (_, i) => (
+        <SafeAreaView key={i} testID={'r' + i} mode="none">
+          {renders}
+        </SafeAreaView>
+      ))}
+    </GranularSafeAreaContext.Provider>
+  );
+  const move = (y: number) =>
+    act(() =>
+      store.setAccessory(-9999, {
+        owner: -9999,
+        kind: 'accessory',
+        frame: { x: 10, y, width: 60, height: 50 },
+        edge: 'bottom',
+      })
+    );
+  move(550);
+  renders.mockClear();
+  move(551);
+
+  expect(renders).not.toHaveBeenCalled();
+});
+test('placement reads the new value on the first render after changing', () => {
+  const store = storeWith(duo);
+  const reads: number[] = [];
+  function Header({ top }: { top: number }) {
+    reads.push(
+      useSafeAreaInsetsFor({ top, height: 44 }, { granular: true }).right
+    );
+    return null;
+  }
+  const el = (top: number) => (
+    <GranularSafeAreaContext.Provider value={store}>
+      <Header top={top} />
+    </GranularSafeAreaContext.Provider>
+  );
+  const tree = render(el(0));
+  reads.length = 0;
+  act(() => tree.update(el(250)));
+  expect(reads[0]).toBe(0);
+});
+
+test.each(['additive', 'maximum'] as const)(
+  'margin %s corrects for the appropriate base on the first frame and on native updates',
+  (mode) => {
+    rects.box = { x: 0, y: 0, width: duo.width - 16, height: duo.height };
+    const tree = render(
+      <SafeAreaScope mock={duo}>
+        <SafeAreaView
+          testID="box"
+          mode="margin"
+          edges={{ right: mode }}
+          style={{ marginRight: 16 }}
+        />
+      </SafeAreaScope>
+    );
+    const props = nativeView(tree, 'box').props;
+    const expected = mode === 'additive' ? 100 : 84;
+    expect(props.initialInsets.right).toBe(expected - 16);
+    expect(props.style[1].marginRight).toBe(expected);
+    expect(props.margins.right).toBe(mode === 'additive' ? 100 : 68);
+  }
+);
+
+test('the Android mock back button is a visible overlay without a native owner', () => {
+  const original = Platform.OS;
+  try {
+    Object.assign(Platform, { OS: 'android' });
+    const store = storeWith(duo);
+    const button = {
+      kind: 'controls' as const,
+      edge: 'right' as const,
+      frame: { x: 390, y: 200, width: 40, height: 40 },
+      owner: store.backButtonOwnerId,
+    };
+    store.publish([button], duo, [button]);
+    const tree = render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <SafeAreaView testID="subject" granular />
+      </GranularSafeAreaContext.Provider>
+    );
+    const props = nativeView(tree, 'subject').props;
+    expect(props.regions[0].owner).toBe(0);
+    expect(props.bands[0].owner).toBe(0);
+    expect(store.getSnapshot().regions[0]?.owner).toBeLessThan(0);
+  } finally {
+    Object.assign(Platform, { OS: original });
+  }
+});
+
+test('native siblings share serialized lists, including unexpanded coverage', () => {
+  const tree = render(
+    <SafeAreaScope mock={duo}>
+      <SafeAreaView testID="a" spacing={10} />
+      <SafeAreaView testID="b" spacing={10} />
+    </SafeAreaScope>
+  );
+  const a = nativeView(tree, 'a').props;
+  const b = nativeView(tree, 'b').props;
+  expect(a.regions).toBe(b.regions);
+  expect(a.bands).toBe(b.bands);
+  expect(a.coverage).toBe(b.coverage);
+  expect(a.coverage[0].width).toBe(a.regions[0].width - 20);
 });

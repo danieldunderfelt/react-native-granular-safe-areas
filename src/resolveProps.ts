@@ -66,3 +66,8 @@ export function resolveSafeAreaProps<P extends SafeAreaDefaultsOptions>(
   }
   return { ...resolved, edges: modes };
 }
+
+/** Keep the three tracking policies distinct until the native or pure geometry boundary. */
+export function trackingPolicy(granular: SafeAreaGranularMode | undefined) {
+  return granular === 'dynamic' ? 'dynamic' : granular ? 'stationary' : 'bands';
+}

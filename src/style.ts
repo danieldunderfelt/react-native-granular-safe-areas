@@ -174,10 +174,8 @@ let warnedPercentage = false;
  * value is read the way React Native lays it out, `start`/`end` and right-to-left included, and the result goes in the
  * key that decides that edge.
  *
- * For `margin`, the element's own margin is outside its laid-out box, so `insets` was already measured from inside it
- * (the overlap remaining after the view's own margin). Adding `insets[edge]` to `base` therefore already implements
- * `maximum` semantics (`base + max(0, needed - base) === max(base, needed)`): taking `Math.max(base, insets[edge])`
- * would subtract `base` twice and leave the box `base` pt too close to the region.
+ * For maximum margins the box already sits inside the base margin, so only residual overlap is added.
+ * Additive margins use the outer edge instead, see marginCorrection.
  */
 export function layoutAdjustment(
   style: StyleProp<ViewStyle>,
@@ -269,4 +267,18 @@ export function offsetStyle(
   return {
     transform: [{ translateX: dx }, { translateY: dy }, ...(own ?? [])],
   };
+}
+
+/** Undo our adjustment on every edge, and the original margin only on additive edges. */
+export function marginCorrection(
+  style: StyleProp<ViewStyle>,
+  added: EdgeInsets,
+  modes: Readonly<Record<Edge, EdgeMode>>
+): EdgeInsets {
+  const base = ownEdgeNumbers(style, 'margin');
+  if (base === ZERO_INSETS) return added;
+  const correction = { ...added };
+  for (const edge of EDGES)
+    if (modes[edge] === 'additive') correction[edge] += base[edge];
+  return correction;
 }

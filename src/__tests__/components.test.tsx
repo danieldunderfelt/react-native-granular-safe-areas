@@ -897,3 +897,116 @@ declare global {
     }
   }
 }
+
+test('scope adding defaults should preserve child state', () => {
+  let mounts = 0;
+  function Child() {
+    useState(() => ++mounts);
+    return null;
+  }
+  const el = (set: boolean) => (
+    <SafeAreaScope mock={duo} defaults={set ? { granular: true } : undefined}>
+      <Child />
+    </SafeAreaScope>
+  );
+  const tree = render(el(false));
+  act(() => tree.update(el(true)));
+  expect(mounts).toBe(1);
+});
+test('web avoidUnderlying does not collide with self', () => {
+  const store = new GranularSafeAreaStore(
+    () => SCREEN,
+    () => {}
+  );
+  store.publish(buildRegions(duo), duo);
+  const cb = jest.fn();
+  let tree!: ReactTestRenderer;
+  const node = {
+    getBoundingClientRect: () => ({ x: 100, y: 300, width: 44, height: 44 }),
+    compareDocumentPosition: () => 0,
+  };
+  act(() => {
+    tree = create(
+      <GranularSafeAreaContext.Provider value={store}>
+        <SafeAreaView
+          accessory="bottom"
+          avoidUnderlying
+          mode="none"
+          onInsetsChange={cb}
+        />
+      </GranularSafeAreaContext.Provider>,
+      { createNodeMock: () => node }
+    );
+  });
+  mounted.push(tree);
+  act(() => store.invalidateLayout());
+  expect(cb.mock.lastCall[0].bottom).toBe(0);
+});
+test('moving a scope and a dynamic element together leaves relative position unchanged', () => {
+  const provider = { x: 0, y: 0, width: 466, height: 678 };
+  const store = new GranularSafeAreaStore(
+    () => ({ ...provider }),
+    () => {}
+  );
+  store.publish(buildRegions(duo), duo);
+  const cb = jest.fn();
+  rects.row = { x: 380, y: 240, width: 60, height: 40 };
+  const tree = render(
+    <GranularSafeAreaContext.Provider value={store}>
+      <SafeAreaView
+        testID="row"
+        granular="dynamic"
+        edges={['right']}
+        onInsetsChange={cb}
+      />
+    </GranularSafeAreaContext.Provider>
+  );
+  provider.y -= 150;
+  rects.row.y -= 150;
+  act(() => hostByTestId(tree, 'row').props.onLayout({}));
+  expect(cb.mock.lastCall[0].right).toBe(0);
+});
+test('accessory reports final web offset without extraneous layout', () => {
+  const store = new GranularSafeAreaStore(
+    () => SCREEN,
+    () => {}
+  );
+  store.publish(buildRegions(duo), duo);
+  rects.pill = { x: 390, y: 20, width: 60, height: 40 };
+  const tree = render(
+    <GranularSafeAreaContext.Provider value={store}>
+      <SafeAreaView testID="pill" mode="offset" accessory="right" granular />
+    </GranularSafeAreaContext.Provider>
+  );
+  expect(
+    hostByTestId(tree, 'pill').props.style[1].transform[0].translateX
+  ).toBe(-68);
+  expect(
+    store.getSnapshot().regions.find((r) => r.kind === 'accessory')?.frame.x
+  ).toBe(322);
+});
+
+test('logical padding follows the direction inherited from safe-area scopes and views', () => {
+  const tree = render(
+    <SafeAreaScope mock={duo} style={{ direction: 'rtl' }}>
+      <SafeAreaView
+        testID="outer"
+        style={{ paddingStart: 16 }}
+        edges={['right']}
+      />
+      <SafeAreaView mode="none" style={{ direction: 'ltr' }}>
+        <SafeAreaView
+          testID="inner"
+          style={{ paddingEnd: 12 }}
+          edges={['right']}
+        />
+      </SafeAreaView>
+    </SafeAreaScope>
+  );
+  expect(hostByTestId(tree, 'outer').props.style[1]).toEqual({
+    paddingStart: 100,
+  });
+  expect(hostByTestId(tree, 'inner').props.style[1]).toEqual({
+    paddingEnd: 96,
+  });
+});
