@@ -6,6 +6,7 @@ import {
   VERTICAL_BAR_ITEM_SIZE,
 } from './geometry';
 import { expand } from './rect';
+import type { UseSystemHeaderItemsOptions } from './systemHeader';
 import type { GranularSafeAreaMetrics } from './types';
 
 /** Customizes the overflow menu item created when `maxVerticalItems` collapses excess vertical-bar items. */
@@ -55,22 +56,38 @@ export function verticalHeaderSlotBudget(
 
 type GenericHeaderItem = Record<string, unknown>;
 
-export function isSpacingHeaderItem(item: unknown): boolean {
+function isRecord(item: unknown): item is GenericHeaderItem {
+  return typeof item === 'object' && item !== null;
+}
+
+function isSpacing(item: unknown): boolean {
+  return isRecord(item) && item.type === 'spacing';
+}
+
+function canCollapse(item: unknown): item is GenericHeaderItem {
   return (
-    typeof item === 'object' &&
-    item !== null &&
-    (item as GenericHeaderItem).type === 'spacing'
+    isRecord(item) &&
+    (item.type === 'button' || (item.type === 'menu' && isRecord(item.menu)))
   );
 }
 
-function toOverflowMenuEntry(
-  item: GenericHeaderItem
-): GenericHeaderItem | null {
+// Native-stack has no disabled submenu. Every leaf must carry the disabled flag,
+// including actions inside submenus. A previously captured press must also be harmless.
+function disabledEntry(item: unknown): unknown {
+  if (!isRecord(item)) return item;
+  if (Array.isArray(item.items))
+    return { ...item, items: item.items.map(disabledEntry) };
+  return { ...item, disabled: true, onPress: ignorePress };
+}
+
+function ignorePress() {}
+
+function toOverflowMenuEntry(item: GenericHeaderItem): GenericHeaderItem {
   if (item.type === 'button') {
     const entry: GenericHeaderItem = {
       type: 'action',
       label: typeof item.label === 'string' ? item.label : '',
-      onPress: item.onPress,
+      onPress: item.disabled === true ? ignorePress : item.onPress,
     };
     if (item.icon !== undefined) entry.icon = item.icon;
     if (item.disabled !== undefined) entry.disabled = item.disabled;
@@ -80,36 +97,35 @@ function toOverflowMenuEntry(
     if (item.state !== undefined) entry.state = item.state;
     return entry;
   }
-  if (
-    item.type === 'menu' &&
-    typeof item.menu === 'object' &&
-    item.menu !== null
-  ) {
-    const menu = item.menu as GenericHeaderItem;
-    const entry: GenericHeaderItem = {
-      type: 'submenu',
-      label:
-        typeof item.label === 'string'
-          ? item.label
-          : typeof menu.title === 'string'
-            ? menu.title
-            : '',
-      items: Array.isArray(menu.items) ? menu.items : [],
-    };
-    if (item.icon !== undefined) entry.icon = item.icon;
-    if (menu.layout !== undefined) entry.layout = menu.layout;
-    if (menu.multiselectable !== undefined) {
-      entry.multiselectable = menu.multiselectable;
-    }
-    return entry;
+  const menu = isRecord(item.menu) ? item.menu : {};
+  const actions: unknown[] = Array.isArray(menu.items) ? menu.items : [];
+  const entry: GenericHeaderItem = {
+    type: 'submenu',
+    label:
+      typeof item.label === 'string'
+        ? item.label
+        : typeof menu.title === 'string'
+          ? menu.title
+          : '',
+    items: item.disabled === true ? actions.map(disabledEntry) : actions,
+  };
+  if (item.icon !== undefined) entry.icon = item.icon;
+  if (menu.layout !== undefined) entry.layout = menu.layout;
+  if (menu.multiselectable !== undefined) {
+    entry.multiselectable = menu.multiselectable;
   }
-  return null;
+  return entry;
 }
 
-/** The entry an item becomes in the overflow menu, or `null` for one that can't live in a native `UIMenu`. */
-function overflowEntryOf(item: unknown): GenericHeaderItem | null {
-  if (typeof item !== 'object' || item === null) return null;
-  return toOverflowMenuEntry(item as GenericHeaderItem);
+function countSlots(items: readonly unknown[] = []) {
+  let fixed = 0;
+  let flexible = 0;
+  for (const item of items) {
+    if (isSpacing(item)) continue;
+    if (canCollapse(item)) flexible++;
+    else fixed++;
+  }
+  return { fixed, flexible };
 }
 
 /**
@@ -128,41 +144,27 @@ export function collapseVerticalHeaderItems<Item>(
   if (!items) return undefined;
   if (maxItems == null || !Number.isFinite(maxItems)) return [...items];
   const cap = Math.max(0, Math.floor(maxItems));
-  const interactiveCount = items.filter(
-    (item) => !isSpacingHeaderItem(item)
-  ).length;
-  if (interactiveCount <= cap) return [...items];
-  if (cap === 0) {
-    return items.filter(
-      (item) => !isSpacingHeaderItem(item) && overflowEntryOf(item) === null
-    );
-  }
+  const { fixed, flexible } = countSlots(items);
+  if (cap === 0)
+    return items.filter((item) => !isSpacing(item) && !canCollapse(item));
+  if (fixed + flexible <= cap || flexible === 0) return [...items];
 
-  const keepSlots = Math.max(0, cap - 1);
+  // Reserve every custom element first, even those after the last visible button.
+  let remaining = Math.max(0, cap - fixed - 1);
   const kept: Item[] = [];
   const overflowEntries: GenericHeaderItem[] = [];
-  const uncollapsibleOverflow: Item[] = [];
-  let keptInteractive = 0;
-
   for (const item of items) {
-    if (isSpacingHeaderItem(item)) {
-      if (keptInteractive > 0 && keptInteractive < keepSlots) {
+    if (isSpacing(item)) {
+      if (kept.length > 0 && overflowEntries.length === 0 && remaining > 0)
         kept.push(item);
-      }
-      continue;
-    }
-    if (keptInteractive < keepSlots) {
+    } else if (!canCollapse(item)) {
       kept.push(item);
-      keptInteractive += 1;
-      continue;
+    } else if (remaining > 0) {
+      kept.push(item);
+      remaining--;
+    } else {
+      overflowEntries.push(toOverflowMenuEntry(item));
     }
-    const entry = overflowEntryOf(item);
-    if (entry) overflowEntries.push(entry);
-    else uncollapsibleOverflow.push(item);
-  }
-
-  if (overflowEntries.length === 0) {
-    return [...items];
   }
 
   const menuButton: GenericHeaderItem = {
@@ -172,5 +174,48 @@ export function collapseVerticalHeaderItems<Item>(
     menu: { items: overflowEntries },
   };
 
-  return [...kept, ...uncollapsibleOverflow, menuButton as Item];
+  return [...kept, menuButton as Item];
+}
+
+/** Allocate one shared column. Fixed items on either side take priority over buttons. */
+export function selectHeaderItems<Item>(
+  {
+    headerLeftItems,
+    headerRightItems,
+    maxVerticalItems,
+    overflowMenu,
+  }: UseSystemHeaderItemsOptions<Item>,
+  autoBudget: number | null
+) {
+  const auto = maxVerticalItems === 'auto';
+  const budget = auto
+    ? autoBudget
+    : maxVerticalItems === undefined
+      ? null
+      : Math.max(1, Math.floor(maxVerticalItems));
+  if (budget === null || !Number.isFinite(budget))
+    return { headerLeftItems, headerRightItems };
+
+  const left = countSlots(headerLeftItems);
+  const right = countSlots(headerRightItems);
+  const available = Math.max(0, budget - left.fixed - right.fixed);
+  // When just one flexible slot is available, the left side gets it. A numeric
+  // cap promises an overflow button on each side even when it can't all fit.
+  const leftSlots = Math.min(
+    left.flexible,
+    available - (available > 1 && right.flexible > 0 ? 1 : 0)
+  );
+  const rightSlots = available - leftSlots;
+  function collapse(
+    items: readonly Item[] | undefined,
+    fixed: number,
+    slots: number
+  ) {
+    const cap = auto && slots === 0 ? 0 : fixed + Math.max(1, slots);
+    return collapseVerticalHeaderItems(items, cap, overflowMenu);
+  }
+  return {
+    headerLeftItems: collapse(headerLeftItems, left.fixed, leftSlots),
+    headerRightItems: collapse(headerRightItems, right.fixed, rightSlots),
+  };
 }

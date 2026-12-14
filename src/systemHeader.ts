@@ -1,6 +1,6 @@
 import {
   useLayoutEffect,
-  useRef,
+  useMemo,
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
@@ -8,12 +8,13 @@ import { Platform } from 'react-native';
 import { getVerticalBar } from './geometry';
 import {
   collapseVerticalHeaderItems,
-  isSpacingHeaderItem,
   verticalHeaderSlotBudget,
   type OverflowMenuOptions,
 } from './headerOverflow';
 import { useGranularSafeAreaStore } from './hooks';
 import { useHeldShown } from './useHeldShown';
+import { createHeaderHandlers, shapeKey } from './headerHandlers';
+export { shapeKey, withLatestHandlers } from './headerHandlers';
 
 export {
   collapseVerticalHeaderItems,
@@ -157,14 +158,14 @@ type Applied = {
   native: boolean;
   /** The keys the hook set, so it can reset them when it stops setting them. */
   keys: ReadonlySet<string>;
-  /** The `shapeKey` of the fallback set, while the fallback is set. */
-  fallbackKey: string | null;
+  /** The shape of the installed items or fallback, ignoring handler identity. */
+  key: string | null;
 };
 
 const NOTHING_APPLIED: Applied = {
   native: false,
   keys: new Set(),
-  fallbackKey: null,
+  key: null,
 };
 
 /**
@@ -235,20 +236,17 @@ type FocusAwareNavigation = HeaderNavigation & {
  */
 export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   navigation: Nav,
-  {
-    headerRightItems,
-    headerLeftItems,
-    headerBackVisible = true,
-    maxVerticalItems,
-    overflowMenu,
-    fallback,
-    enabled = true,
-  }: UseSystemHeaderItemsOptions<
+  options: UseSystemHeaderItemsOptions<
     HeaderItemOf<NavigationOptionsOf<Nav>>,
     NavigationOptionsOf<Nav>
   > = {}
 ): UseSystemHeaderItemsResult {
   const store = useGranularSafeAreaStore();
+  const {
+    enabled = true,
+    headerBackVisible = true,
+    maxVerticalItems,
+  } = options;
   const hasVerticalBar = useHasVerticalBar();
   const nav = navigation as FocusAwareNavigation;
   const isFocused =
@@ -281,110 +279,82 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     getAutoBudget
   );
 
-  const budget =
-    typeof maxVerticalItems === 'number'
-      ? Math.max(1, Math.floor(maxVerticalItems))
-      : maxVerticalItems === 'auto'
-        ? autoBudget
-        : null;
-  const hasRight =
-    headerRightItems !== undefined &&
-    headerRightItems.some((item) => !isSpacingHeaderItem(item));
-  const leftBudget =
-    budget != null && hasRight && budget > 1 ? budget - 1 : budget;
-  const effectiveLeftItems = shown
-    ? collapseVerticalHeaderItems(headerLeftItems, leftBudget, overflowMenu)
-    : headerLeftItems;
-  const leftUsed = effectiveLeftItems
-    ? effectiveLeftItems.filter((item) => !isSpacingHeaderItem(item)).length
-    : 0;
-  // Under 'auto' the budget is the room in the column, so what the left side used is gone: an overflow button on the
-  // right would land on the tab bar. A number you pass keeps at least the overflow button.
-  const rightBudget =
-    budget != null && leftUsed > 0
-      ? Math.max(
-          typeof maxVerticalItems === 'number' ? 1 : 0,
-          budget - leftUsed
-        )
-      : budget;
-  const effectiveRightItems = shown
-    ? collapseVerticalHeaderItems(headerRightItems, rightBudget, overflowMenu)
-    : headerRightItems;
-
-  // The latest items and fallback, for handlers called after they were set. The header is only set again when what
-  // it shows changes, so inline items and handlers don't set it on every render.
-  const latest = useRef({
-    headerRightItems: effectiveRightItems,
-    headerLeftItems: effectiveLeftItems,
-    fallback,
-  });
-  useLayoutEffect(() => {
-    latest.current = {
-      headerRightItems: effectiveRightItems,
-      headerLeftItems: effectiveLeftItems,
-      fallback,
-    };
-  });
-  const rightKey = shapeKey(effectiveRightItems);
-  const leftKey = shapeKey(effectiveLeftItems);
-  const fallbackKey = shapeKey(fallback);
-
-  // What the hook has set on the screen, so it can be taken off when the hook goes away.
-  const applied = useRef(NOTHING_APPLIED);
-
-  // In a layout effect, so the header is right before the screen is first drawn.
-  useLayoutEffect(() => {
-    const items = (key: 'headerRightItems' | 'headerLeftItems') => {
-      if (!latest.current[key]) return undefined;
-      const current = withLatestHandlers(
-        latest.current[key] as readonly unknown[],
-        () => latest.current[key] as readonly unknown[] | undefined
-      );
-      return () => current;
-    };
-    if (shown) {
-      const options = {
-        ...NATIVE_HEADER,
-        headerBackVisible,
-        unstable_headerRightItems: items('headerRightItems'),
-        unstable_headerLeftItems: items('headerLeftItems'),
-      };
-      setOptions(navigation, options);
-      applied.current = {
-        native: true,
-        keys: new Set([...applied.current.keys, ...Object.keys(options)]),
-        fallbackKey: null,
-      };
-    } else {
-      // The items don't show in the fallback, so a change to them doesn't set it again.
-      const { native, fallbackKey: setKey } = applied.current;
-      if (!native && setKey === fallbackKey) return;
-      const { fallback: given } = latest.current;
-      setOptions(navigation, fallbackOptions(given, applied.current));
-      applied.current = {
-        native: false,
-        keys: new Set(Object.keys(given ?? DEFAULT_FALLBACK)),
-        fallbackKey,
-      };
-    }
-  }, [navigation, shown, headerBackVisible, rightKey, leftKey, fallbackKey]);
-
-  // When the component unmounts while its screen stays (it's behind a feature flag, say), or the navigation object
-  // changes, the screen goes back to the fallback, so the system's controls don't outlive the hook. The hook can't
-  // tell that from its whole screen going, so it sets the fallback then too; React Navigation deletes a route's
-  // options when its screen unmounts, so that only costs the navigator a render at most.
-  useLayoutEffect(
-    () => () => {
-      const set = applied.current;
-      applied.current = NOTHING_APPLIED;
-      if (set.native) {
-        setOptions(navigation, fallbackOptions(latest.current.fallback, set));
-      }
-    },
+  const adapter = useMemo(
+    () => createNavigationAdapter(navigation),
     [navigation]
   );
-
+  useLayoutEffect(() => {
+    adapter.commit(options, shown, autoBudget);
+  });
+  useLayoutEffect(() => adapter.dispose, [adapter]);
   return { shown };
+}
+
+/** Keep the options and live callbacks of each navigation object independent. */
+function createNavigationAdapter(navigation: HeaderNavigation) {
+  let applied = NOTHING_APPLIED;
+  const handlers = createHeaderHandlers();
+  return {
+    commit(
+      options: UseSystemHeaderItemsOptions<unknown, object>,
+      shown: boolean,
+      autoBudget: number | null
+    ) {
+      handlers.commit(options, shown && (options.enabled ?? true));
+      const {
+        headerBackVisible = true,
+        headerLeftItems,
+        headerRightItems,
+        maxVerticalItems,
+        overflowMenu,
+        fallback,
+      } = options;
+      // Use the source items here. Collapsing a button drops its identifier,
+      // which still distinguishes otherwise identical actions in an open menu.
+      const key = shown
+        ? shapeKey([
+            headerBackVisible,
+            headerLeftItems,
+            headerRightItems,
+            maxVerticalItems,
+            overflowMenu,
+            autoBudget,
+          ])
+        : shapeKey(fallback);
+      if (applied.native === shown && applied.key === key) return;
+      if (shown) {
+        const { headerLeftItems: left, headerRightItems: right } =
+          handlers.items(autoBudget);
+        const installed = {
+          ...NATIVE_HEADER,
+          headerBackVisible,
+          unstable_headerRightItems: right ? () => right : undefined,
+          unstable_headerLeftItems: left ? () => left : undefined,
+        };
+        setOptions(navigation, installed);
+        applied = {
+          native: true,
+          keys: new Set([...applied.keys, ...Object.keys(installed)]),
+          key,
+        };
+      } else {
+        const given = handlers.fallback();
+        setOptions(navigation, fallbackOptions(given, applied));
+        applied = {
+          native: false,
+          keys: new Set(Object.keys(given ?? DEFAULT_FALLBACK)),
+          key,
+        };
+      }
+    },
+    // The screen can outlive the hook. Leave it on its fallback.
+    dispose() {
+      handlers.deactivate();
+      if (applied.native)
+        setOptions(navigation, fallbackOptions(handlers.fallback(), applied));
+      applied = NOTHING_APPLIED;
+    },
+  };
 }
 
 /** Sets options on any navigation object: its own option types are only for callers. */
@@ -392,114 +362,4 @@ function setOptions(navigation: HeaderNavigation, options: object) {
   (navigation as unknown as { setOptions(options: object): void }).setOptions(
     options
   );
-}
-
-/**
- * What items or options show, as a string: everything but their functions (handlers), which are called through to
- * the latest ones instead. React elements count by their type, key and props, so an element in a custom item that
- * gets new props (a badge's count, say) sets the header again, and an inline one whose props are the same doesn't.
- */
-export function shapeKey(value: unknown): string {
-  const elements = new Map<unknown, number>();
-  return (
-    JSON.stringify(value ?? null, (_key, v: unknown) => {
-      if (typeof v === 'function') return '[function]';
-      if (typeof v === 'bigint') return `${v}n`;
-      if (isElement(v)) {
-        const type = v.type as { displayName?: string; name?: string } | string;
-        let id = elements.get(v.type);
-        if (id === undefined) elements.set(v.type, (id = elements.size));
-        // Nested elements in the props (children) are described in turn by this replacer.
-        return [
-          `[element ${typeof type === 'string' ? type : (type?.displayName ?? type?.name ?? id)} ${String(v.key)}]`,
-          elementProps(v.props),
-        ];
-      }
-      return v;
-    }) ?? ''
-  );
-}
-
-function isElement(
-  value: unknown
-): value is { type: unknown; key: unknown; props?: unknown } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    '$$typeof' in value &&
-    'type' in value
-  );
-}
-
-/**
- * An element's props as data `shapeKey` can describe: arrays and plain objects copied, elements and primitives kept,
- * and anything else (an instance of a class, such as an animated value or a native view) standing for itself by its
- * class's name. Leaves out `ref`, whose `current` changes once mounted without changing what shows, and cuts cycles.
- */
-function elementProps(props: unknown): unknown {
-  const ancestors = new Set<object>();
-  const copy = (value: unknown): unknown => {
-    if (typeof value !== 'object' || value === null || isElement(value)) {
-      return value;
-    }
-    if (ancestors.has(value)) return '[circular]';
-    if (!Array.isArray(value) && !isPlainObject(value)) {
-      return `[object ${value.constructor?.name ?? 'Object'}]`;
-    }
-    ancestors.add(value);
-    const out = Array.isArray(value)
-      ? value.map(copy)
-      : Object.fromEntries(
-          Object.entries(value).map(([key, item]) => [key, copy(item)])
-        );
-    ancestors.delete(value);
-    return out;
-  };
-  if (!isPlainObject(props)) return copy(props);
-  const { ref: _ref, ...rest } = props;
-  return copy(rest);
-}
-
-/**
- * A copy of `items` whose functions call the function at the same place in `latest()`, so a handler set once still
- * runs the most recent code. Falls back to the original where the latest items no longer have one there.
- */
-export function withLatestHandlers<T>(
-  items: readonly T[],
-  latest: () => readonly unknown[] | undefined
-): T[] {
-  const copy = (value: unknown, path: (string | number)[]): unknown => {
-    if (typeof value === 'function') {
-      const original = value as (...args: unknown[]) => unknown;
-      return (...args: unknown[]) => {
-        let current: unknown = latest();
-        for (const step of path) {
-          current =
-            current != null
-              ? (current as Record<string | number, unknown>)[step]
-              : undefined;
-        }
-        return (typeof current === 'function' ? current : original)(...args);
-      };
-    }
-    if (Array.isArray(value)) {
-      return value.map((item, index) => copy(item, [...path, index]));
-    }
-    if (isPlainObject(value)) {
-      const out: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(value)) {
-        out[key] = copy(item, [...path, key]);
-      }
-      return out;
-    }
-    return value;
-  };
-  return items.map((item, index) => copy(item, [index]) as T);
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || isElement(value))
-    return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }

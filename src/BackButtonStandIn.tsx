@@ -1,4 +1,5 @@
 import {
+  I18nManager,
   Pressable,
   StyleSheet,
   View,
@@ -13,15 +14,18 @@ import {
 export function BackButtonStandIn({
   systemImage,
   label,
+  direction,
   onPress,
   style,
 }: {
   systemImage: string;
   label?: string;
+  direction?: 'ltr' | 'rtl';
   onPress: () => unknown;
   style?: StyleProp<ViewStyle>;
 }) {
   const close = systemImage === 'xmark';
+  const rtl = direction ? direction === 'rtl' : I18nManager?.isRTL;
   return (
     <Pressable
       accessibilityRole="button"
@@ -35,7 +39,7 @@ export function BackButtonStandIn({
           <View style={[styles.line, styles.lineB]} />
         </>
       ) : (
-        <View style={styles.chevron} />
+        <View style={[styles.chevron, rtl ? styles.rtl : styles.ltr]} />
       )}
     </Pressable>
   );
@@ -59,12 +63,13 @@ const styles = StyleSheet.create({
   chevron: {
     width: 12,
     height: 12,
-    marginLeft: 5,
-    borderLeftWidth: 2.5,
+    marginStart: 5,
+    borderStartWidth: 2.5,
     borderBottomWidth: 2.5,
     borderColor: '#1c1c1e',
-    transform: [{ rotate: '45deg' }],
   },
+  ltr: { direction: 'ltr', transform: [{ rotate: '45deg' }] },
+  rtl: { direction: 'rtl', transform: [{ rotate: '-45deg' }] },
   line: {
     position: 'absolute',
     width: 16,

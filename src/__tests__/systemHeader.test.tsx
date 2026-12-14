@@ -1,5 +1,10 @@
-import { StrictMode, type ReactElement, type ReactNode } from 'react';
-import { View } from 'react-native';
+import {
+  StrictMode,
+  createRef,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { View, type HostInstance } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
@@ -63,13 +68,10 @@ function Screen({
   onResult,
 }: {
   navigation: { setOptions: jest.Mock };
-  options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>>;
+  options: UseSystemHeaderItemsOptions;
   onResult: (shown: boolean) => void;
 }) {
-  onResult(
-    useSystemHeaderItems(navigation, options as UseSystemHeaderItemsOptions)
-      .shown
-  );
+  onResult(useSystemHeaderItems(navigation, options).shown);
   return null;
 }
 
@@ -80,9 +82,7 @@ function setup(
   const store = storeFor(metrics);
   const shown = jest.fn();
   let renderer!: ReturnType<typeof create>;
-  const render = (
-    options: UseSystemHeaderItemsOptions<Item, Record<string, unknown>> | null
-  ) =>
+  const render = (options: UseSystemHeaderItemsOptions | null) =>
     act(() => {
       const element = (
         <GranularSafeAreaContext.Provider value={store}>
@@ -138,6 +138,106 @@ function publish(
 }
 
 describe('useSystemHeaderItems', () => {
+  it('uses the screen fallback while floating controls are unrecognized', () => {
+    const { navigation, render, shown } = setup({
+      ...fixtures.iPhoneDuoOuterPortrait,
+      barContainersVisible: true,
+      barItemsKnown: false,
+      systemBars: [],
+    });
+    render({
+      maxVerticalItems: 'auto',
+      headerRightItems: [{ type: 'button', label: 'A', onPress() {} }],
+    });
+    expect(shown).toHaveBeenLastCalledWith(false);
+    expect(lastOptions(navigation)).toEqual({ headerShown: false });
+  });
+
+  it('keeps installed custom element callbacks live without installing inline options again', () => {
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    const update = (selected: string) =>
+      render({
+        headerRightItems: [
+          { type: 'custom', element: <View onTouchStart={() => selected} /> },
+        ],
+      });
+    update('a');
+    const installed =
+      navigation.setOptions.mock.lastCall![0].unstable_headerRightItems()[0]
+        .element;
+    update('b');
+    expect(installed.props.onTouchStart()).toBe('b');
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('transfers a mounted custom item to the new ref', () => {
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    const first = createRef<HostInstance>();
+    const second = createRef<HostInstance>();
+    const update = (ref: typeof first) =>
+      render({
+        headerRightItems: [{ type: 'custom', element: <View ref={ref} /> }],
+      });
+    update(first);
+    const installed =
+      navigation.setOptions.mock.lastCall![0].unstable_headerRightItems()[0]
+        .element;
+    let tree!: ReturnType<typeof create>;
+    const host = {};
+    act(() => {
+      tree = create(installed, { createNodeMock: () => host });
+    });
+    expect(first.current).toBe(host);
+    update(second);
+    expect(first.current).toBeNull();
+    expect(second.current).toBe(host);
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
+  it('rerenders mounted fallback content and calls the latest fallback function', () => {
+    const { navigation, render } = setup(fixtures.iPhone18ProPortrait);
+    const update = (selected: string) =>
+      render({
+        fallback: {
+          headerRight: () => <View onTouchStart={() => selected} />,
+          headerTitle: () => selected,
+        },
+      });
+    update('a');
+    const installed = navigation.setOptions.mock.lastCall![0];
+    let tree!: ReturnType<typeof create>;
+    act(() => {
+      tree = create(installed.headerRight());
+    });
+    update('b');
+    expect(installed.headerTitle()).toBe('b');
+    expect(tree.root.findByType(View).props.onTouchStart()).toBe('b');
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
+  it('dispatches the same action after reordering or expanding overflow and ignores disabled or removed actions', () => {
+    const { navigation, render } = setup(fixtures.iPhoneDuoOuterPortrait);
+    const first = jest.fn();
+    const next = jest.fn();
+    const other = jest.fn();
+    const a = { type: 'button' as const, label: 'A', onPress: first };
+    const b = { type: 'button' as const, label: 'B', onPress: other };
+    render({ maxVerticalItems: 1, headerRightItems: [a, b] });
+    const press =
+      navigation.setOptions.mock.lastCall![0].unstable_headerRightItems()[0]
+        .menu.items[0].onPress;
+    render({ headerRightItems: [b, { ...a, onPress: next }] });
+    press();
+    render({ headerRightItems: [b, { ...a, disabled: true, onPress: next }] });
+    press();
+    render({ headerRightItems: [b] });
+    press();
+    expect(first).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  });
   it('gives the screen a transparent, empty native header with the items on the iPhone Duo', () => {
     const onPress = jest.fn();
     const { navigation, shown, render } = setup(

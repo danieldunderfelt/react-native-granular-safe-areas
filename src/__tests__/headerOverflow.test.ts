@@ -2,6 +2,7 @@ import { fixtures } from '../fixtures';
 import { getSystemControls } from '../geometry';
 import {
   collapseVerticalHeaderItems,
+  selectHeaderItems,
   verticalHeaderSlotBudget,
 } from '../headerOverflow';
 import type { GranularSafeAreaMetrics } from '../types';
@@ -68,13 +69,71 @@ describe('collapseVerticalHeaderItems', () => {
       [button('One'), button('Two'), broken],
       2
     ) as Record<string, unknown>[];
-    expect(collapsed).toHaveLength(3);
-    expect(collapsed[0]).toEqual(button('One'));
-    expect(collapsed[1]).toBe(broken);
-    expect(collapsed[2]).toMatchObject({
+    expect(collapsed).toHaveLength(2);
+    expect(collapsed[0]).toBe(broken);
+    expect(collapsed[1]).toMatchObject({
       type: 'menu',
       label: 'More',
-      menu: { items: [{ type: 'action', label: 'Two' }] },
+      menu: {
+        items: [
+          { type: 'action', label: 'One' },
+          { type: 'action', label: 'Two' },
+        ],
+      },
     });
+  });
+
+  it('reserves slots for custom items at the end and across both sides', () => {
+    expect(
+      collapseVerticalHeaderItems([button('A'), button('B'), custom], 2)
+    ).toMatchObject([
+      custom,
+      { type: 'menu', menu: { items: [{ label: 'A' }, { label: 'B' }] } },
+    ]);
+    const items = selectHeaderItems<unknown>(
+      {
+        maxVerticalItems: 'auto',
+        headerLeftItems: [button('A'), button('B')],
+        headerRightItems: [custom, custom],
+      },
+      3
+    );
+    expect(items.headerLeftItems).toMatchObject([{ type: 'menu' }]);
+    expect(items.headerRightItems).toEqual([custom, custom]);
+  });
+
+  it('disables every descendant when a disabled menu becomes a submenu', () => {
+    const press = jest.fn();
+    const action = {
+      type: 'action',
+      label: 'Open',
+      onPress: press,
+      disabled: false,
+    };
+    const entries = collapseVerticalHeaderItems(
+      [
+        {
+          type: 'menu',
+          label: 'Private',
+          disabled: true,
+          menu: {
+            items: [{ type: 'submenu', label: 'Nested', items: [action] }],
+          },
+        },
+        button('Other'),
+      ],
+      1
+    );
+    const entry = entries?.[0];
+    if (!entry || !('menu' in entry)) throw new Error('Expected overflow menu');
+    const submenu = entry.menu.items[0]!;
+    const nested = submenu.items[0]!;
+    if (!('items' in nested) || !Array.isArray(nested.items))
+      throw new Error('Expected nested actions');
+    const disabled = nested.items[0];
+    expect(disabled.disabled).toBe(true);
+    disabled.onPress();
+    expect(press).not.toHaveBeenCalled();
+    expect(action.disabled).toBe(false);
   });
 });

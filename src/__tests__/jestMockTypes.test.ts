@@ -32,12 +32,6 @@ type DifferentTypes =
       ? never
       : 'SafeAreaScopeProps')
   | (Equal<
-      JestEntry.AnimatedSafeAreaViewProps,
-      Reanimated.AnimatedSafeAreaViewProps
-    > extends true
-      ? never
-      : 'AnimatedSafeAreaViewProps')
-  | (Equal<
       JestEntry.SafeAreaDiagnosticReport,
       Diagnostics.SafeAreaDiagnosticReport
     > extends true
@@ -60,6 +54,27 @@ type DifferentTypes =
       : 'SystemBars');
 
 describe('the Jest entry types', () => {
+  it('accepts both real shared values and plain writable values without importing the peer', () => {
+    assertType<
+      Reanimated.AnimatedSafeAreaViewProps extends JestEntry.AnimatedSafeAreaViewProps
+        ? true
+        : false
+    >();
+    assertType<
+      { value: Main.EdgeInsets } extends NonNullable<
+        JestEntry.AnimatedSafeAreaViewProps['insets']
+      >
+        ? true
+        : false
+    >();
+    assertType<
+      Equal<
+        Omit<JestEntry.AnimatedSafeAreaViewProps, 'insets'>,
+        Omit<Reanimated.AnimatedSafeAreaViewProps, 'insets'>
+      >
+    >();
+  });
+
   it('has every value of the main entry, with a compatible type', () => {
     assertType<Equal<Missing<typeof Main>, never>>();
     assertType<Equal<Incompatible<typeof Main>, never>>();

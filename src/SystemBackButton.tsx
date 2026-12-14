@@ -1,14 +1,6 @@
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
-import { StyleSheet, View } from 'react-native';
-import { createBackButtonId } from './backButtonId';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { StyleSheet } from 'react-native';
+import { renderBackButton, useBackButtonRegistration } from './backButton';
 import { useGranularSafeAreaStore } from './hooks';
 import { AnchorView, nativeHostsBackButton } from './nativeBridge';
 import { backButtonSystemImage, type BackButtonIcon } from './store';
@@ -23,7 +15,7 @@ export type SystemBackButtonProps = {
   enabled?: boolean;
   /** `back` (default) shows a chevron, `close` a cross, for modals. */
   icon?: SystemBackButtonIcon;
-  /** Read by VoiceOver. Defaults to "Back", or "Close" with the `close` icon. */
+  /** Read by VoiceOver. Inherits a child button’s accessibility label, then defaults to Back or Close. */
   accessibilityLabel?: string;
   /**
    * Your own back button. It's shown where the system has no place for one, and hidden while the system shows it.
@@ -41,68 +33,17 @@ export type SystemBackButtonProps = {
   keepSpace?: boolean;
 };
 
-type BackButtonOptions = Pick<
-  SystemBackButtonProps,
-  'onPress' | 'enabled' | 'icon' | 'accessibilityLabel'
->;
-
-type BackButtonResult = {
-  shown: boolean;
-  button: ReactElement;
-};
-
-/**
- * Registers a back button with the store and anchors the native glass button inside the screen.
- * Internal helper powering {@link SystemBackButton}.
- */
-function useSystemBackButton({
-  onPress,
-  enabled = true,
-  icon = 'back',
-  accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
-}: BackButtonOptions): BackButtonResult {
+function useSystemBackButton(props: SystemBackButtonProps) {
   const store = useGranularSafeAreaStore();
-  // Unique across stores rather than taken from this one, as the button keeps it when its store changes.
-  const [id] = useState(createBackButtonId);
-  const onPressRef = useRef(onPress);
-  useLayoutEffect(() => {
-    onPressRef.current = onPress;
-  });
-
+  const { id, enabled, icon, localLabel, primaryButton } =
+    useBackButtonRegistration(store, props, nativeHostsBackButton);
   const [slotOccupied, setSlotOccupied] = useState(false);
 
-  // Registered in a layout effect, so the first frame already shows the system's button instead of the app's own.
-  const initial = useRef({ enabled, icon, accessibilityLabel });
-  useLayoutEffect(() => {
-    store.registerBackButton(id, {
-      ...initial.current,
-      onPress: () => onPressRef.current(),
-      inWindow: true,
-      ...(nativeHostsBackButton ? { slotOccupied: false } : {}),
-    });
-    return () => store.unregisterBackButton(id);
-  }, [store, id]);
-  useLayoutEffect(() => {
-    store.updateBackButton(id, { enabled, icon, accessibilityLabel });
-  }, [store, id, enabled, icon, accessibilityLabel]);
-
-  // Each getter is the server snapshot too: without one, React throws while rendering on the server or for a static
-  // export.
   const slot = useSyncExternalStore(
     store.subscribe,
     store.getBackButtonSlot,
     store.getBackButtonSlot
   );
-  const getPrimaryButton = () => {
-    const button = store.getSnapshot().backButton;
-    return button?.owner === id ? button : null;
-  };
-  const primaryButton = useSyncExternalStore(
-    store.subscribe,
-    getPrimaryButton,
-    getPrimaryButton
-  );
-
   // On native hosts (iOS), each screen's anchor draws its own glass button inside its own screen view and checks only
   // whether *this* screen's navigation bar occupies the slot. That keeps a blurred, transitioning, or modal-covered
   // screen's button below the status cluster until the user no longer sees it, instead of jumping back to its normal
@@ -124,8 +65,8 @@ function useSystemBackButton({
     ? icon
     : (primaryButton?.icon ?? icon);
   const buttonLabel = nativeHostsBackButton
-    ? accessibilityLabel
-    : (primaryButton?.accessibilityLabel ?? accessibilityLabel);
+    ? localLabel
+    : primaryButton?.accessibilityLabel;
   const buttonOwnerId = primaryButton !== null ? store.backButtonOwnerId : 0;
 
   const button = useMemo(
@@ -193,45 +134,11 @@ function useSystemBackButton({
  * </SystemBackButton>
  * ```
  */
-export function SystemBackButton({
-  children,
-  keepSpace = false,
-  ...options
-}: SystemBackButtonProps) {
-  const { shown, button } = useSystemBackButton(options);
-  if (typeof children === 'function') {
-    return (
-      <>
-        {button}
-        {children(shown)}
-      </>
-    );
-  }
-  if (keepSpace) {
-    return (
-      <>
-        {button}
-        <View
-          style={shown ? styles.keptSpace : undefined}
-          pointerEvents={shown ? 'none' : 'auto'}
-          accessibilityElementsHidden={shown}
-          importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}
-        >
-          {children}
-        </View>
-      </>
-    );
-  }
-  return (
-    <>
-      {button}
-      {shown ? null : children}
-    </>
-  );
+export function SystemBackButton(props: SystemBackButtonProps) {
+  return renderBackButton(props, useSystemBackButton(props));
 }
 
 const styles = StyleSheet.create({
-  keptSpace: { opacity: 0 },
   // 1 pt rather than 0: a zero-size view can be culled, which would take it out of the window.
   anchor: {
     position: 'absolute',

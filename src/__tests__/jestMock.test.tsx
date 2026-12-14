@@ -18,6 +18,7 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 
+import { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as jestEntry from '../jest';
 import {
@@ -409,6 +410,12 @@ describe('the Jest mock', () => {
           mode="margin"
           style={{ marginRight: 120 }}
         />
+        <SafeAreaView
+          testID="margin-additive"
+          mode="margin"
+          edges={{ right: 'additive' }}
+          style={{ marginRight: 16 }}
+        />
         <SafeAreaView testID="offset" mode="offset" spacing={0} />
         <SafeAreaView
           testID="additive"
@@ -443,6 +450,10 @@ describe('the Jest mock', () => {
     expect(hostByTestId(tree, 'margin-clear').props.style).toEqual({
       marginRight: 120,
     });
+    expect(hostByTestId(tree, 'margin-additive').props.style).toEqual([
+      { marginRight: 16 },
+      { marginRight: 116 },
+    ]);
     expect(hostByTestId(tree, 'offset').props.style).toEqual([
       undefined,
       { transform: [{ translateX: -84 }, { translateY: 0 }] },
@@ -788,6 +799,25 @@ describe('selectors in the Jest mock', () => {
 });
 
 describe('SafeAreaScope in the Jest mock', () => {
+  it('keeps state mounted when adding and removing defaults', () => {
+    const initialize = jest.fn(() => 'draft');
+    function Editor() {
+      useState(initialize);
+      return <SafeAreaView testID="editor" />;
+    }
+    const screen = (defaults?: { spacing: number }) => (
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterPortrait} defaults={defaults}>
+        <Editor />
+      </SafeAreaScope>
+    );
+    const tree = render(screen());
+    act(() => tree.update(screen({ spacing: 8 })));
+    expect(hostByTestId(tree, 'editor').props.style[1].paddingRight).toBe(92);
+    act(() => tree.update(screen()));
+    expect(hostByTestId(tree, 'editor').props.style[1].paddingRight).toBe(84);
+    expect(initialize).toHaveBeenCalledTimes(1);
+  });
+
   it('is a view that fills its parent and takes the view props, like the real one', () => {
     const onLayout = jest.fn();
     const tree = render(
@@ -964,6 +994,24 @@ describe('SafeAreaScope in the Jest mock', () => {
 });
 
 describe('AnimatedSafeAreaView in the Jest mock', () => {
+  it('immediately seeds a replacement shared value without repeating onInsetsChange', () => {
+    mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+    const onInsetsChange = jest.fn();
+    const first = { value: { left: 0, top: 0, right: 0, bottom: 0 } };
+    const second = { value: first.value };
+    const view = (insets: typeof first) => (
+      <AnimatedSafeAreaView
+        edges={['right']}
+        insets={insets}
+        onInsetsChange={onInsetsChange}
+      />
+    );
+    const tree = render(view(first));
+    act(() => tree.update(view(second)));
+    expect(second.value).toEqual({ left: 0, top: 0, right: 84, bottom: 0 });
+    expect(onInsetsChange).toHaveBeenCalledTimes(1);
+  });
+
   it('applies the insets like SafeAreaView and writes them to the insets shared value', () => {
     mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
     const insets = { value: { top: 0, right: 0, bottom: 0, left: 0 } };
@@ -975,7 +1023,7 @@ describe('AnimatedSafeAreaView in the Jest mock', () => {
         edges={['right']}
         granular="dynamic"
         accessory
-        insets={insets as never}
+        insets={insets}
         transition={transition}
         onInsetsChange={onInsetsChange}
       >
@@ -1056,8 +1104,8 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     const first = jest.fn();
     const second = jest.fn();
     const tree = render(<HeaderScreen onShare={first} />);
-    act(() => tree.update(<HeaderScreen onShare={second} />));
     const items = getSystemHeaderItems();
+    act(() => tree.update(<HeaderScreen onShare={second} />));
     expect(items).toMatchObject({
       headerRightItems: [{ type: 'button', label: 'Share' }],
       headerLeftItems: [],

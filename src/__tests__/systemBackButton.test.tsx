@@ -54,6 +54,7 @@ import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import { GranularSafeAreaStore } from '../store';
 import { SystemBackButton } from '../SystemBackButton';
+import { BackButtonStandIn } from '../BackButtonStandIn';
 import type { GranularSafeAreaMetrics } from '../types';
 
 const consoleError = console.error;
@@ -104,6 +105,38 @@ afterEach(() => {
 });
 
 describe('SystemBackButton (native iOS host)', () => {
+  it('inherits the child accessibility label unless the caller overrides it', () => {
+    const store = storeWith();
+    const view = (label?: string) => (
+      <GranularSafeAreaContext.Provider value={store}>
+        <SystemBackButton accessibilityLabel={label} onPress={() => {}}>
+          <View accessibilityLabel="Takaisin" />
+        </SystemBackButton>
+      </GranularSafeAreaContext.Provider>
+    );
+    const tree = render(view());
+    const anchor = tree.root.findByType('NativeAnchor' as never);
+    expect(anchor.props.button.label).toBe('Takaisin');
+    act(() => tree.update(view('Sulje')));
+    expect(anchor.props.button.label).toBe('Sulje');
+  });
+
+  it('mirrors the stand-in chevron for a right-to-left scope', () => {
+    const tree = render(
+      <BackButtonStandIn
+        direction="rtl"
+        systemImage="chevron.backward"
+        onPress={() => {}}
+      />
+    );
+    expect(tree.root.findByType(View).props.style).toEqual([
+      expect.objectContaining({ borderStartWidth: 2.5 }),
+      expect.objectContaining({
+        direction: 'rtl',
+        transform: [{ rotate: '-45deg' }],
+      }),
+    ]);
+  });
   it('keeps the blurred route back button in place when another route or modal mounts its own SystemBackButton', () => {
     const store = storeWith(duo);
     const onMainBack = jest.fn();

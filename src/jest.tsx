@@ -31,12 +31,10 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
-  type ReactNode,
 } from 'react';
 import {
   Pressable,
@@ -69,11 +67,11 @@ import { fixtures, type FixtureName } from './fixtures';
 import {
   activeEdges,
   buildRegions,
-  edgeModes,
   getVerticalBar,
   insetsEqual,
   placementToRect,
   safeAreaViewInsets,
+  safeAreaViewOffset,
   ZERO_INSETS,
   type GranularPlacement,
   type SafeAreaFold,
@@ -83,15 +81,17 @@ import {
   type SystemTabBar,
 } from './geometry';
 import type { SafeAreaInsetsForOptions } from './hooks';
-import { createBackButtonId } from './backButtonId';
+import { renderBackButton, useBackButtonRegistration } from './backButton';
 import { ChildInsets, useEdgeModes, useStableInsets } from './childInsets';
 import { MockSafeAreaContext } from './mockContext';
-import type { AnimatedSafeAreaViewProps } from './reanimated';
 import {
-  mergeDefaults,
-  resolveSafeAreaProps,
+  SafeAreaDefaults,
+  useResolvedProps,
   type SafeAreaDefaultsOptions,
-} from './resolveProps';
+} from './defaults';
+import { placementInsets } from './placement';
+import { useInsetsCallback } from './insetsCallback';
+import { createHeaderHandlers } from './headerHandlers';
 import type {
   ParentSafeArea,
   ParentSafeAreaStyleOptions,
@@ -106,8 +106,6 @@ import { useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import {
-  collapseVerticalHeaderItems,
-  isSpacingHeaderItem,
   verticalHeaderSlotBudget,
   type OverflowMenuOptions,
 } from './headerOverflow';
@@ -151,7 +149,7 @@ export {
   type Rect,
   type SafeAreaProviderProps,
 } from 'react-native-safe-area-context';
-export { fixtures };
+export { fixtures, SafeAreaDefaults };
 // The real one: it reads what the mock's views hand their content, as the real views do.
 export { useParentSafeArea } from './childInsets';
 // What `/testing` has, as it is: none of it touches the native side.
@@ -193,15 +191,16 @@ function publish(
 
 const defaultStore = createStore(null);
 
-const KEPT_SPACE = { opacity: 0 };
-
 /**
  * Lays out every hook and component outside a `SafeAreaScope` for these metrics, such as one of `fixtures`,
  * until it's called again. `null` goes back to a device with nothing to avoid, and forgets the header items of every
  * screen, in a scope or not, so a tree a test left mounted can't show its items in later tests; call it in `afterEach`.
  */
 export function mockSafeAreaMetrics(metrics: GranularSafeAreaMetrics | null) {
-  if (metrics === null) headerEntries.length = 0;
+  if (metrics === null) {
+    for (const entry of headerEntries) entry.handlers.deactivate();
+    headerEntries.length = 0;
+  }
   publish(defaultStore, metrics);
 }
 
@@ -221,38 +220,18 @@ function useSnapshot() {
   );
 }
 
-const SafeAreaDefaultsContext = createContext<SafeAreaDefaultsOptions>({});
-
-export function SafeAreaDefaults({
-  children,
-  ...defaults
-}: SafeAreaDefaultsOptions & { children?: ReactNode }) {
-  const parent = useContext(SafeAreaDefaultsContext);
-  const key = JSON.stringify(defaults);
-  const value = useMemo(
-    () => mergeDefaults(parent, defaults),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [parent, key]
-  );
-  return (
-    <SafeAreaDefaultsContext.Provider value={value}>
-      {children}
-    </SafeAreaDefaultsContext.Provider>
-  );
-}
-
 function computeBandInsets(
   metrics: GranularSafeAreaMetrics | null,
   regions: readonly SafeAreaRegion[],
   bands: readonly SafeAreaRegion[],
   {
-    edges,
+    modes,
     avoid,
     spacing = 0,
     mode = 'padding',
     style,
   }: {
-    edges: readonly Edge[];
+    modes: Readonly<Record<Edge, EdgeMode>>;
     avoid?: readonly SafeAreaRegionKind[];
     spacing?: number;
     mode?: SafeAreaMode;
@@ -262,9 +241,14 @@ function computeBandInsets(
   if (!metrics) return ZERO_INSETS;
   let rect = placementToRect({}, metrics);
   if (mode === 'margin' && style) {
-    // On device, a view's own margin sits outside its laid-out box, so the overlap is measured from inside it.
-    // Shrinking the simulated box by the view's own margin gives the exact same result here (including `spacing`).
-    const { left, top, right, bottom } = ownEdgeNumbers(style, 'margin');
+    // Maximum needs only the overlap left after the app's own margin.
+    // Additive measures from the outer edge so the full inset is added.
+    const own = ownEdgeNumbers(style, 'margin');
+    const margin = (edge: Edge) => (modes[edge] === 'additive' ? 0 : own[edge]);
+    const left = margin('left');
+    const right = margin('right');
+    const top = margin('top');
+    const bottom = margin('bottom');
     rect = {
       x: left,
       y: top,
@@ -272,50 +256,51 @@ function computeBandInsets(
       height: Math.max(0, metrics.height - top - bottom),
     };
   }
-  return safeAreaViewInsets(rect, {
+  const compute = mode === 'offset' ? safeAreaViewOffset : safeAreaViewInsets;
+  return compute(rect, {
     regions,
     bands,
     granular: false,
-    edges,
+    edges: activeEdges(modes),
     ...(avoid !== undefined && { avoid }),
     spacing,
     bounds: metrics,
   });
 }
 
-function useMockBandStyle({
-  edges,
-  mode = 'padding',
-  avoid,
-  spacing = 0,
-  style,
-  onInsetsChange,
-}: Pick<
-  SafeAreaViewProps,
-  'edges' | 'mode' | 'avoid' | 'spacing' | 'style' | 'onInsetsChange'
->) {
+function useMockBandStyle(
+  {
+    edges,
+    mode = 'padding',
+    avoid,
+    spacing = 0,
+    style,
+    onInsetsChange,
+  }: Pick<
+    SafeAreaViewProps,
+    'edges' | 'mode' | 'avoid' | 'spacing' | 'style' | 'onInsetsChange'
+  >,
+  shared?: AnimatedSafeAreaViewProps['insets']
+) {
   const { metrics, regions, bands } = useSnapshot();
   const modes = useEdgeModes(edges);
   const insets = useStableInsets(
     computeBandInsets(metrics, regions, bands, {
-      edges: activeEdges(modes),
+      modes,
       avoid,
       spacing,
       mode,
       style,
     })
   );
-  const reported = useRef<EdgeInsets | null>(null);
-  const onInsetsChangeRef = useRef(onInsetsChange);
+  const notify = useInsetsCallback(onInsetsChange);
+  const measured = useRef(false);
   useLayoutEffect(() => {
-    onInsetsChangeRef.current = onInsetsChange;
-  });
-  useLayoutEffect(() => {
-    if (!metrics && !reported.current) return;
-    if (reported.current && insetsEqual(reported.current, insets)) return;
-    reported.current = insets;
-    onInsetsChangeRef.current?.(insets);
-  }, [metrics, insets]);
+    if (!metrics && !measured.current) return;
+    measured.current = true;
+    if (shared) shared.value = insets;
+    notify(insets);
+  }, [metrics, insets, notify, shared]);
 
   const adjusted =
     mode === 'padding' || mode === 'margin'
@@ -348,12 +333,16 @@ function stripViewProps({
  * as the real one's does, through the same `useParentSafeArea` and function child.
  */
 export function SafeAreaView(props: SafeAreaViewProps) {
-  const resolved = resolveSafeAreaProps(
-    props,
-    useContext(SafeAreaDefaultsContext)
-  );
+  return useMockView(props);
+}
+
+function useMockView(
+  props: SafeAreaViewProps,
+  shared?: AnimatedSafeAreaViewProps['insets']
+) {
+  const resolved = useResolvedProps(props);
   const { mode = 'padding', style, children } = resolved;
-  const { insets, modes, adjusted } = useMockBandStyle(resolved);
+  const { insets, modes, adjusted } = useMockBandStyle(resolved, shared);
   const viewProps = stripViewProps(resolved);
   return (
     <View {...viewProps} style={adjusted ? [style, adjusted] : style}>
@@ -368,25 +357,19 @@ export function SafeAreaView(props: SafeAreaViewProps) {
   );
 }
 
-/**
- * `AnimatedSafeAreaView` from `/reanimated`: a `SafeAreaView` that also writes its insets to `insets` (a shared value,
- * or anything with a `value`), with no animation.
- */
+// Keep /jest usable without the optional Reanimated peer in the declaration graph.
+type AnimatedSafeAreaViewProps = SafeAreaViewProps & {
+  transition?: (toValue: number) => number;
+  insets?: { value: EdgeInsets };
+};
+
+/** Writes the same measured insets to a replacement value without another change notification. */
 export function AnimatedSafeAreaView({
   transition: _transition,
   insets: shared,
-  onInsetsChange,
   ...props
 }: AnimatedSafeAreaViewProps) {
-  return (
-    <SafeAreaView
-      {...props}
-      onInsetsChange={(next) => {
-        if (shared) shared.value = next;
-        onInsetsChange?.(next);
-      }}
-    />
-  );
+  return useMockView(props, shared);
 }
 
 const EMPTY_PROBE: ReactElement = <></>;
@@ -394,10 +377,7 @@ const EMPTY_PROBE: ReactElement = <></>;
 export function useSafeAreaStyle(
   options: UseSafeAreaStyleOptions = {}
 ): SafeAreaStyle {
-  const resolved = resolveSafeAreaProps(
-    options,
-    useContext(SafeAreaDefaultsContext)
-  );
+  const resolved = useResolvedProps(options);
   const { insets, adjusted } = useMockBandStyle(resolved);
   return {
     style: adjusted,
@@ -411,56 +391,12 @@ export function useSafeAreaInsetsFor(
   placement: GranularPlacement = {},
   options: SafeAreaInsetsForOptions = {}
 ): EdgeInsets {
-  const { metrics, regions, bands } = useSnapshot();
-  const { top, right, bottom, left, width, height } = placement;
-  const edgesKey = activeEdges(edgeModes(options.edges)).join(',');
-  const avoidKey = (options.avoid ?? []).join(',');
-  const hasAvoid = options.avoid !== undefined;
-  const {
-    spacing = 0,
-    granular = false,
-    avoidScrollingEdges = false,
-    scrollable,
-  } = options;
-  return useMemo(() => {
-    if (!metrics) return ZERO_INSETS;
-    return safeAreaViewInsets(
-      placementToRect({ top, right, bottom, left, width, height }, metrics),
-      {
-        regions,
-        bands,
-        granular,
-        avoidScrollingEdges,
-        scroll: {
-          vertical: scrollable === 'vertical',
-          horizontal: scrollable === 'horizontal',
-        },
-        edges: edgesKey ? (edgesKey.split(',') as Edge[]) : [],
-        ...(hasAvoid && {
-          avoid: (avoidKey ? avoidKey.split(',') : []) as SafeAreaRegionKind[],
-        }),
-        spacing,
-        bounds: metrics,
-      }
-    );
-  }, [
-    metrics,
-    regions,
-    bands,
-    top,
-    right,
-    bottom,
-    left,
-    width,
-    height,
-    edgesKey,
-    avoidKey,
-    hasAvoid,
-    spacing,
-    granular,
-    avoidScrollingEdges,
-    scrollable,
-  ]);
+  return useStoreSelector(
+    useStore(),
+    (snapshot) => snapshot,
+    (snapshot) => placementInsets(snapshot, placement, options),
+    insetsEqual
+  );
 }
 
 export function useSafeAreaRegions(): readonly SafeAreaRegion[] {
@@ -537,7 +473,9 @@ export function useSafeAreaDiagnostics(
   const fallbackActive = avoidsBands(useSnapshot());
   const [report, setReport] = useState<SafeAreaDiagnosticReport | null>(null);
   const optionsRef = useRef(options);
-  optionsRef.current = options;
+  useLayoutEffect(() => {
+    optionsRef.current = options;
+  });
 
   const checkNow = useCallback((): Promise<SafeAreaDiagnosticReport> => {
     const current = store.getSnapshot();
@@ -562,51 +500,20 @@ export function useSafeAreaDiagnostics(
   return { report, fallbackActive, checkNow };
 }
 
-type MockBackButtonOptions = Pick<
-  SystemBackButtonProps,
-  'onPress' | 'enabled' | 'icon' | 'accessibilityLabel'
->;
-
-/**
- * As on the device: the most recently mounted enabled one is shown where the mocked metrics have a place for it. Every
- * mounted screen counts as showing; use `enabled` for one that isn't.
- */
-function useSystemBackButton({
-  onPress,
-  enabled = true,
-  icon = 'back',
-  accessibilityLabel = icon === 'close' ? 'Close' : 'Back',
-}: MockBackButtonOptions): { shown: boolean; button: ReactElement } {
+/** Every mounted screen counts as visible in Jest. */
+export function SystemBackButton(props: SystemBackButtonProps) {
   const store = useStore();
-  // From the same counter as the real button's, so a store change can't hand it another button's id.
-  const [id] = useState(createBackButtonId);
-  const onPressRef = useRef(onPress);
-  useLayoutEffect(() => {
-    onPressRef.current = onPress;
-  });
-  const initial = useRef({ enabled, icon, accessibilityLabel });
-  useLayoutEffect(() => {
-    store.registerBackButton(id, {
-      ...initial.current,
-      onPress: () => onPressRef.current(),
-      inWindow: true,
-    });
-    return () => store.unregisterBackButton(id);
-  }, [store, id]);
-  useLayoutEffect(() => {
-    store.updateBackButton(id, { enabled, icon, accessibilityLabel });
-  }, [store, id, enabled, icon, accessibilityLabel]);
-  const getButton = () => {
-    const button = store.getSnapshot().backButton;
-    return button?.owner === id ? button : null;
-  };
-  const state = useSyncExternalStore(store.subscribe, getButton, getButton);
+  const { primaryButton: state, id } = useBackButtonRegistration(
+    store,
+    props,
+    false
+  );
   const button: ReactElement = state ? (
     <Pressable
       testID="SystemBackButton"
       accessibilityRole="button"
       accessibilityLabel={state.accessibilityLabel}
-      onPress={store.pressBackButton}
+      onPress={() => store.pressBackButton(id)}
       // What the system would draw, for tests to check: passed through to the host view.
       {...({
         icon: state.icon,
@@ -616,44 +523,7 @@ function useSystemBackButton({
   ) : (
     <View />
   );
-  return { shown: state !== null, button };
-}
-
-export function SystemBackButton({
-  children,
-  keepSpace = false,
-  ...options
-}: SystemBackButtonProps) {
-  const { shown, button } = useSystemBackButton(options);
-  if (typeof children === 'function') {
-    return (
-      <>
-        {button}
-        {children(shown)}
-      </>
-    );
-  }
-  if (keepSpace) {
-    return (
-      <>
-        {button}
-        <View
-          style={shown ? KEPT_SPACE : undefined}
-          pointerEvents={shown ? 'none' : 'auto'}
-          accessibilityElementsHidden={shown}
-          importantForAccessibility={shown ? 'no-hide-descendants' : 'auto'}
-        >
-          {children}
-        </View>
-      </>
-    );
-  }
-  return (
-    <>
-      {button}
-      {shown ? null : children}
-    </>
-  );
+  return renderBackButton(props, { shown: state !== null, button });
 }
 
 const FILL: ViewStyle = { flex: 1 };
@@ -691,15 +561,12 @@ export function SafeAreaScope({
     if (!active) return;
     publish(store, metrics, refine);
   }, [store, metrics, refine, active]);
-  const content = defaults ? (
-    <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
-  ) : (
-    children
-  );
   return (
     <StoreContext.Provider value={store}>
       <View {...rest} style={[FILL, style]}>
-        <MockSafeAreaContext mock={mock}>{content}</MockSafeAreaContext>
+        <MockSafeAreaContext mock={mock}>
+          <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
+        </MockSafeAreaContext>
       </View>
     </StoreContext.Provider>
   );
@@ -722,17 +589,9 @@ export type MockSystemHeaderItems<Item = MockSystemHeaderItem> = {
   headerBackVisible: boolean;
 };
 
-type MockHeaderOptions = {
-  headerRightItems?: readonly unknown[];
-  headerLeftItems?: readonly unknown[];
-  headerBackVisible?: boolean;
-  maxVerticalItems?: number | 'auto';
-  overflowMenu?: OverflowMenuOptions;
-  enabled?: boolean;
-};
-
 type HeaderEntry = {
-  options: MockHeaderOptions;
+  handlers: ReturnType<typeof createHeaderHandlers>;
+  options: UseSystemHeaderItemsOptions<unknown, object>;
   shown: boolean;
   store: GranularSafeAreaStore;
 };
@@ -758,8 +617,14 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     (options.enabled ?? true) && bar !== null && bar.acceptsControls;
   // Registered once the render is committed, as on the device: a render that throws or suspends never shows its
   // items, so it can't leave them behind for later tests.
-  const [entry] = useState<HeaderEntry>(() => ({ options, shown, store }));
+  const [entry] = useState<HeaderEntry>(() => ({
+    handlers: createHeaderHandlers(),
+    options,
+    shown,
+    store,
+  }));
   useLayoutEffect(() => {
+    entry.handlers.commit(options, shown);
     entry.options = options;
     entry.shown = shown;
     entry.store = store;
@@ -768,6 +633,7 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   });
   useLayoutEffect(
     () => () => {
+      entry.handlers.deactivate();
       const index = headerEntries.indexOf(entry);
       if (index !== -1) headerEntries.splice(index, 1);
     },
@@ -781,33 +647,6 @@ function isHeaderEntryActive(entry: HeaderEntry): boolean {
   const { metrics, fallbackToBands } = entry.store.getSnapshot();
   const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
   return bar !== null && bar.acceptsControls;
-}
-
-function wrapHeaderItem<Item>(item: Item): Item {
-  if (!item || typeof item !== 'object') return item;
-  const record = item as Record<string, unknown>;
-  let changed = false;
-  const copy: Record<string, unknown> = { ...record };
-  if (typeof record.onPress === 'function') {
-    const fn = record.onPress as (...args: unknown[]) => unknown;
-    // Returns what the handler returns, so a test can await an async one: `await act(() => item.onPress())`. Call a
-    // synchronous one in a block, `act(() => { item.onPress(); })`, as an un-awaited promise returned to `act` would
-    // leave it open for the rest of the file.
-    copy.onPress = (...args: unknown[]): unknown => fn(...args);
-    changed = true;
-  }
-  if (record.menu && typeof record.menu === 'object') {
-    const menu = record.menu as Record<string, unknown>;
-    if (Array.isArray(menu.items)) {
-      copy.menu = { ...menu, items: menu.items.map(wrapHeaderItem) };
-      changed = true;
-    }
-  }
-  if (Array.isArray(record.items)) {
-    copy.items = record.items.map(wrapHeaderItem);
-    changed = true;
-  }
-  return changed ? (copy as Item) : item;
 }
 
 /**
@@ -834,46 +673,13 @@ export function getSystemHeaderItems<
     const headerBackVisible = options.headerBackVisible ?? true;
     const { metrics } = entry.store.getSnapshot();
     const budget =
-      typeof options.maxVerticalItems === 'number'
-        ? Math.max(1, Math.floor(options.maxVerticalItems))
-        : options.maxVerticalItems === 'auto' && metrics
-          ? verticalHeaderSlotBudget(metrics, headerBackVisible)
-          : null;
-    const hasRight =
-      options.headerRightItems !== undefined &&
-      options.headerRightItems.some((item) => !isSpacingHeaderItem(item));
-    const leftBudget =
-      budget != null && hasRight && budget > 1 ? budget - 1 : budget;
-    const leftCollapsed =
-      collapseVerticalHeaderItems(
-        options.headerLeftItems,
-        leftBudget,
-        options.overflowMenu
-      ) ?? [];
-    const leftUsed = leftCollapsed.filter(
-      (item) => !isSpacingHeaderItem(item)
-    ).length;
-    // As on the device: under 'auto' the left side's items leave the right side less room, possibly none.
-    const rightBudget =
-      budget != null && leftUsed > 0
-        ? Math.max(
-            typeof options.maxVerticalItems === 'number' ? 1 : 0,
-            budget - leftUsed
-          )
-        : budget;
-    const rightCollapsed =
-      collapseVerticalHeaderItems(
-        options.headerRightItems,
-        rightBudget,
-        options.overflowMenu
-      ) ?? [];
+      options.maxVerticalItems === 'auto' && metrics
+        ? verticalHeaderSlotBudget(metrics, headerBackVisible)
+        : null;
+    const { headerRightItems, headerLeftItems } = entry.handlers.items(budget);
     return {
-      headerRightItems: rightCollapsed.map((item) =>
-        wrapHeaderItem(item as Item)
-      ),
-      headerLeftItems: leftCollapsed.map((item) =>
-        wrapHeaderItem(item as Item)
-      ),
+      headerRightItems: (headerRightItems ?? []) as readonly Item[],
+      headerLeftItems: (headerLeftItems ?? []) as readonly Item[],
       headerBackVisible,
     };
   }

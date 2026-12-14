@@ -14,12 +14,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const keep = process.argv.includes('--keep');
@@ -32,7 +34,66 @@ if (!existsSync(join(root, 'lib', 'commonjs', 'jest.js'))) {
 const run = (command, args, cwd) =>
   execFileSync(command, args, { cwd, stdio: 'inherit' });
 
-const work = mkdtempSync(join(tmpdir(), 'granular-safe-areas-package-'));
+// Exercise the real export conditions in both module formats. Check declarations
+// in this package, leaving peers' own unrelated type errors to those projects.
+function checkTypes(project, withAnimation) {
+  const name = 'react-native-granular-safe-areas';
+  const source = `
+    import { mockSafeAreaMetrics, type AnimatedSafeAreaViewProps } from '${name}/jest';
+    mockSafeAreaMetrics(null);
+    const props: AnimatedSafeAreaViewProps = {
+      insets: { value: { left: 0, top: 0, right: 0, bottom: 0 } }
+    };
+    ${
+      withAnimation
+        ? `import type { AnimatedSafeAreaViewProps as Real } from '${name}/reanimated';
+    declare const real: Real;
+    const mock: AnimatedSafeAreaViewProps = real;`
+        : ''
+    }
+  `;
+  const roots = ['consumer.cts', 'consumer.mts'].map((file) =>
+    join(project, file)
+  );
+  for (const file of roots) writeFileSync(file, source);
+  const program = ts.createProgram(roots, {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: false,
+    module: ts.ModuleKind.Preserve,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    target: ts.ScriptTarget.ESNext,
+    types: [],
+    jsx: ts.JsxEmit.ReactJSX,
+  });
+  const library = join(project, 'node_modules', name);
+  const owned = program
+    .getSourceFiles()
+    .filter(
+      ({ fileName }) => roots.includes(fileName) || fileName.startsWith(library)
+    );
+  if (
+    owned.filter(({ fileName }) => fileName.endsWith('/jest.d.ts')).length !== 2
+  ) {
+    throw new Error('Expected both CommonJS and ESM Jest declarations.');
+  }
+  const errors = owned.flatMap((file) => [
+    ...program.getSyntacticDiagnostics(file),
+    ...program.getSemanticDiagnostics(file),
+  ]);
+  if (errors.length)
+    throw new Error(
+      ts.formatDiagnostics(errors, {
+        getCanonicalFileName: (file) => file,
+        getCurrentDirectory: () => project,
+        getNewLine: () => '\n',
+      })
+    );
+}
+
+const work = realpathSync(
+  mkdtempSync(join(tmpdir(), 'granular-safe-areas-package-'))
+);
 let failed = false;
 try {
   run('npm', ['pack', '--ignore-scripts', '--pack-destination', work], root);
@@ -54,6 +115,7 @@ try {
           '@react-native/babel-preset': dev['@react-native/babel-preset'],
           // The preset ships with each React Native release, in the same version.
           '@react-native/jest-preset': dev['react-native'],
+          '@types/react': dev['@types/react'],
           'jest': dev.jest,
           'react': dev.react,
           'react-native': dev['react-native'],
@@ -72,7 +134,22 @@ try {
     ['install', '--no-audit', '--no-fund', '--ignore-scripts'],
     project
   );
+  checkTypes(project, false);
   run('npx', ['jest', '--ci'], project);
+  run(
+    'npm',
+    [
+      'install',
+      '--no-audit',
+      '--no-fund',
+      '--ignore-scripts',
+      ...['react-native-reanimated', 'react-native-worklets'].map(
+        (pkg) => `${pkg}@${dev[pkg]}`
+      ),
+    ],
+    project
+  );
+  checkTypes(project, true);
 } catch (error) {
   failed = true;
   console.error(error instanceof Error ? error.message : error);
