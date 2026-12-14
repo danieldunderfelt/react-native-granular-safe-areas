@@ -151,6 +151,11 @@ the view's own padding or margin), `'maximum'` (use whichever is larger) or `'of
 read the way React Native lays it out: `paddingStart`/`paddingEnd`, the `paddingInline`/`paddingBlock` aliases and the
 shorthands count, and in a right-to-left app the inset goes on the edge it belongs to.
 
+For example, at an 84 pt column with 16 pt of existing margin, an additive edge gives 100 pt total and a maximum
+edge gives 84 pt. The first uses the outer edge of the original margin. The second adds only the remaining overlap.
+For logical styles, set `direction` on the safe-area view or its enclosing safe-area scope when a subtree differs
+from the app's direction. JS cannot infer direction changes on arbitrary intervening views.
+
 A view in `padding` mode that's sized by its content (a pill, a floating button) grows with its padding, which moves
 its edges into or out of what it avoids. When it grows by exactly the padding it got, it keeps that padding instead of
 chasing it, and warns in development: give such a view `offset` instead. `useSafeAreaStyle` in `padding` mode does
@@ -214,25 +219,21 @@ as laid out, without its own `transform`, so animating it never feeds back into 
 
 ### Moving content
 
-`granular="dynamic"` makes a view follow its position as it moves, whatever moves it: scrolling, layout changes,
-gestures, screen transitions, and animations from Reanimated or Animated's native driver. On iOS it observes the
-geometry of every view between itself and its `SafeAreaScope`, or the window when it has no scope or sits outside the
-scope's view (a portal, a modal). When one of them moves, it measures itself once, just before Core Animation commits
-the frame, so it's still the same frame; a move made while Core Animation lays the frame out is measured right away.
-On Android it checks where it is before each frame is drawn. Nothing runs in JavaScript while it moves, and
-`onInsetsChange` hears about the insets at most once a frame, not every step in between. On Android, when the
-JavaScript thread is busy, it gets the latest insets rather than each of them; Reanimated's UI-thread handlers still
-get every one. In a scroll view it ignores the regions on the scrolling edges, so it doesn't stick under the home
-indicator as it scrolls past.
+`granular="dynamic"` follows layout, scrolling and movement of ancestors. Native measurement excludes the
+view's own transform to avoid feedback. To track a gesture or animation, transform a parent of the safe-area view.
+On iOS the view observes its ancestors and measures before Core Animation commits, with a follow-up check for
+late changes. Android checks dynamic views before drawing. The web follows layout and scroll events. A CSS
+animation alone may move a view without generating either event.
 
-Use `offset` for moving content: it's applied natively, in the same frame. `padding` and `margin` change layout a frame
-or two after the view moves, and the layout change ripples to everything around it.
+Use `offset` for moving content. A native `SafeAreaView` can apply the translation without a JS round trip.
+Padding and margin change layout, which can take another frame or two. Accessory frames, callbacks and
+React-rendered children still involve JS. Native hosts share serialized geometry for identical inputs, and
+moving an accessory can update the hosts without invoking children whose insets stayed the same.
 
-What it costs: one coordinate conversion, about a microsecond, once a frame while a dynamic view or one of its
-ancestors moves (on Android, before every frame for a dynamic view), and after each React Native mounting transaction
-for every `SafeAreaView` (on Android also after each layout pass and prop change). On Android measuring allocates
-nothing, and the insets are only worked out again when something changed. A list with 300 granular views, half of
-them dynamic, scrolled as fast as it goes, spends 1 to 4% of the main thread on them on the iPhone Duo simulator.
+An offset translates the whole box. If the first move would hit another region, the view looks for a clear
+position along the allowed directions. With too little room to fit, it may have to accept a clipped position
+or overlapping content. For example, a full-width header cannot slide between two occupied side columns.
+Use padding for that layout. Supply transforms in array form when combining them with an offset.
 
 ### Animating with Reanimated
 
@@ -274,7 +275,10 @@ JavaScript. `margin` changes the layout around the view, so it changes without a
 
 ### Sheets, modals and overlays: what covers a view
 
-A view only keeps clear of what can actually cover it:
+A native view uses the order and clipping of its host hierarchy. On the web and before the first native
+measurement, the library estimates accessory order from the tree. That estimate can miss a custom `zIndex`
+or a CSS stacking context. When two accessories overlap, the one drawn on top wins, including when both
+request `avoidUnderlying`. This prevents a cycle in which each tries to move away from the other.
 
 - **System UI** is drawn on top of everything: the status bar and the iPhone Duo's status cluster, cameras and the
   Dynamic Island, the home indicator. Every view avoids it.
@@ -705,13 +709,13 @@ The regions follow the system UI as it changes, and every view and hook updates 
 | Rotation, folding and unfolding, Split View, window resizing | Layout, safe-area and trait callbacks |
 | The camera area growing or shrinking (Dynamic Island with a Live Activity), the fold becoming active, the inner camera turning on | UIKit's reserved-region change tracking |
 | A UIKit bar growing, shrinking, moving, hiding or fading: vertical bar items added or removed, a large title collapsing, a tab bar hidden | Key-value observation of the bar, as soon as the change starts. A bar that keeps changing (a large title collapsing) is reported at most every 0.1 s, and once more when it settles |
-| Bars appearing or disappearing with navigation or a tab switch | A re-scan when safe-area views mount (not rows mounting in a scroll view as it scrolls), and a re-scan once a second while UIKit bars or a side column are present. Views mounting together share one: the first re-scan comes right away, and any asked for within 300 ms come as one at the end of that time |
+| Bars appearing or disappearing with navigation or a tab switch | A re-scan when safe-area views mount (not rows mounting in a scroll view as it scrolls), and a shared foreground check once a second for newly appearing bars. Views mounting together share one: the first re-scan comes right away, and any asked for within 300 ms come as one at the end of that time |
 | Anything that changed while the app was in the background | Re-scan when the scene becomes active |
 
-The once-a-second re-scan is one walk of the view hierarchy, batched by the system with other wake-ups, shared by the
-window and every `SafeAreaScope`, and stopped while the app is in the background. It doesn't run at all in apps without
-UIKit bars (JavaScript navigation) on devices without a side column. To pick up a change sooner, for example right after
-your own navigation, call `refreshSafeAreas()`. On iOS, each scope (and the window) walks the hierarchy at most every
+On iOS each foreground window with an active monitor gets one shared scan per second, even when it
+previously had no bars. This catches the first appearance of a bar. Unchanged empty scans skip work in
+individual scopes. Observation stops when the last consumer leaves. To pick up changes sooner, call
+`refreshSafeAreas()` after your own navigation. On iOS, each scope (and the window) walks the hierarchy at most every
 0.1 s however often it's asked: the first time right away, and once more when the 0.1 s is up; what it already knows is
 reported straight away.
 
@@ -764,8 +768,8 @@ keep clear of as well.
   the app's root view. Native sheets and modals are drawn above it; render one in them too.
 - **compare**: `refine={false}` keeps every inset band whole, so every view inside behaves like a regular safe area.
 - **pause hidden screens**: `active={false}` pauses incoming native metric updates (keeping the last active metrics).
-  When `active` becomes `true` again, the scope takes what its view reported meanwhile and refreshes. A mocked scope
-  likewise ignores the native metrics, and takes the latest once `mock` is removed.
+  The scope stops its native metrics monitor while paused or mocked. It refreshes when tracking resumes.
+  This controls the provider. Mounted dynamic children can still track movement.
 - **set defaults**: `defaults={{ edges: ['left', 'right'], granular: true }}` applies `SafeAreaDefaults` for the views
   inside.
 - **scope a custom overlay**: views and `useSafeAreaInsetsFor` inside it in React measure relative to it, even where a
@@ -860,17 +864,21 @@ The geometry behind the components (`buildRegions`, `safeAreaViewInsets`, `getSy
 from `/jest` in Jest). `/testing` also has `useGranularSafeAreaStore()`, which reads the native module, so it loads
 where React Native does (an app, or Jest with React Native's preset), not in plain Node.
 
-**Diagnostics, band fallback and external logging.** When granular safe areas aren't available (unlinked native module,
-older OS/SDK, or unrecognized system bars), the library falls back to whole-band avoidance and logs a one-time warning
-in `__DEV__`.
+**Diagnostics and band fallback.** With an older OS or SDK, the library can use whole bands. When the
+system bar layout is uncertain, it keeps the affected column reserved and withholds free slots and automatic
+back-button placement. Other edges can still use their regions. The library warns once in development.
+
+If the native module is missing, wrap the app in `SafeAreaProvider` for live inset changes on rotation. Without
+that provider only the launch insets (or zero) and current dimensions are available. On the web the window
+reads the browser's CSS safe-area values. Include `viewport-fit=cover` in the viewport meta tag for edge-to-edge
+layouts.
 
 For production monitoring and customer support debugging (e.g. Datadog or Sentry), import `useSafeAreaDiagnostics()`
 from `react-native-granular-safe-areas/diagnostics` and call it near the root of your app. It verifies that the native
-bridge and visible system bar controls registered properly after mount, structural layout changes, and foregrounding;
-if a device fails verification, it automatically switches every view in the window to whole-band avoidance, outside
-any scope and in each `SafeAreaScope` but mocked ones (restoring granular regions on recovery: while falling back, it
-checks again whenever the metrics change and a few more times at growing intervals) and invokes `onIssue` with a
-compact, structured `SafeAreaDiagnosticReport`:
+bridge and visible system bar controls registered properly after mount, structural layout changes and foregrounding.
+A failure switches the affected window's live stores to whole bands. Mock scopes keep their fixtures. While
+falling back, the hook checks again on metrics changes and at increasing intervals. It restores granular
+regions on recovery. Use `onIssue` to receive the structured `SafeAreaDiagnosticReport`.
 
 ```tsx
 import { useSafeAreaDiagnostics } from 'react-native-granular-safe-areas/diagnostics';
@@ -921,7 +929,7 @@ the window, each with the view that draws it. An empty view behind everything in
 
 Step 2 happens only when the native side reports where the status cluster ends, and knows every item in the bar.
 Otherwise the band stays whole, so a device or configuration the library doesn't understand behaves exactly like a
-regular safe area, never worse. Metrics from a platform it doesn't know get the bands only.
+regular safe area. Metrics from a platform it doesn't know get the bands only.
 
 Without a `SafeAreaScope`, the window is the one React Native's root view is in, the key one when there are several
 (several scenes, or several React Native roots in a brownfield app). A window of its own that a toast or overlay
@@ -962,8 +970,8 @@ far each edge must move in to clear what covers it. It applies `offset` itself a
 `padding`, `margin` and `none`. Before the first frame, JS measures it once with `getBoundingClientRect()`, from React
 Native's layout, and the native view starts from that.
 
-`useSafeAreaInsetsFor` computes the same thing from the placement you gave it, and re-renders only if its insets
-changed. Where there's no native view, `SafeAreaView` measures itself from JS the same way, when it mounts, when its
+`useSafeAreaInsetsFor` uses the placement you gave it and the scope's regions. It has no host to inspect
+for clipping or draw order, so it counts all published accessories. It re-renders only when its insets change. Where there's no native view, `SafeAreaView` measures itself from JS the same way, when it mounts, when its
 layout changes and when the regions change.
 
 ## Example app

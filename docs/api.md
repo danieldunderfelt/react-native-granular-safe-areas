@@ -45,6 +45,23 @@ A granular drop-in for `react-native-safe-area-context`'s `SafeAreaView`. Takes 
 | `offset` | The whole view moves, with a transform on top of its own | Natively, in the same frame (iOS, Android) |
 | `none` | Nothing; read the insets with `onInsetsChange`, `useParentSafeArea`, or function `children` | |
 
+#### How options combine
+
+| Input | Result |
+| --- | --- |
+| A prop on the view | Overrides the nearest default for that prop |
+| Positive finite `spacing`, with omitted or listed edges | The enabled edges use `maximum` |
+| Explicit object edge modes | Keep those modes at any spacing. Omitted edges are off |
+| `margin` with an existing 16 pt margin against an 84 pt inset | `additive` measures outside the original margin and gives 100 pt total. `maximum` adds the residual 68 pt and gives 84 pt total |
+| `avoidScrollingEdges={true}` | Keeps requested edges on the scrolling axis |
+| `avoidScrollingEdges={false}` or omitted | Leaves those edges to the scroll view, except when a dynamic view requests only edges on that axis |
+| Two accessories request `avoidUnderlying` | The upper one takes precedence to prevent a feedback loop |
+| Unknown bar occupancy | The column stays reserved and has no placement suggestions until its contents are known |
+
+Native dynamic views track ancestor transforms and exclude their own transform. Web tracking uses layout and
+scroll events. The initial JS measurement and the web estimate draw order from the tree, which can differ from
+visual stacking. Offsets preserve the size of the box and may leave an overlap if no clear position is feasible.
+
 ```ts
 type SafeAreaRenderContext = {
   insets: EdgeInsets; // zero until measured, in 'offset' mode, and where nothing needs avoiding
@@ -97,7 +114,7 @@ window's. Never needed at the app root or in native modals. Takes `ViewProps`, p
 | --- | --- | --- | --- |
 | `mock` | `GranularSafeAreaMetrics \| null` | | Recorded metrics to use instead of the platform's (see `fixtures` in `/testing`). Also updates `react-native-safe-area-context`'s `useSafeAreaInsets()` and `useSafeAreaFrame()` inside the scope to match the mock |
 | `refine` | `boolean` | `true` | `false` keeps every inset band whole, so every view inside behaves like a regular safe area (for comparing) |
-| `active` | `boolean` | `true` | `false` pauses incoming native metric updates (keeping the last active metrics) for hidden screens or background tabs. Set back to `true`, the scope takes what its view reported meanwhile and refreshes. A mocked scope ignores native metrics likewise, and takes the latest once `mock` is removed |
+| `active` | `boolean` | `true` | `false` pauses incoming native metric updates (keeping the last active metrics) for hidden screens or background tabs. The native monitor stops while paused or mocked, then refreshes on resume |
 | `debug` | `boolean` | `false` | Draw `SafeAreaDebugOverlay` over the scope |
 | `defaults` | `SafeAreaDefaultsOptions` | | `SafeAreaDefaults` for every view inside the scope |
 
@@ -108,8 +125,8 @@ modal has taken the scope's view out of the window, they measure from where it l
 
 ### `useSafeAreaInsetsFor(placement?, options?): EdgeInsets`
 
-The insets an element needs at a position you describe. Nothing is measured; the component re-renders only when these
-insets change.
+The insets at a position in the window or scope. The component re-renders only when these insets change.
+There is no host for clipping or draw-order checks, so all published accessories count.
 
 - `placement: GranularPlacement`: any of `top`, `right`, `bottom`, `left`, `width`, `height`, in the screen (or scope).
   Missing values stretch to the edges; `{}` (the default) is the whole screen.
@@ -243,7 +260,7 @@ place of your own.
 | `onPress` | `() => unknown` | | Called when the system's button is pressed |
 | `enabled` | `boolean` | `true` | Turn the system's button off |
 | `icon` | `'back' \| 'close'` | `'back'` | A chevron, or a cross for modals |
-| `accessibilityLabel` | `string` | `'Back'` / `'Close'` | Read by VoiceOver |
+| `accessibilityLabel` | `string` | Child button label, then Back or Close | An explicit label wins. iOS uses the app’s localized Back or Close string when available |
 | `children` | `ReactNode \| ((shown: boolean) => ReactNode)` | | Your own back button (hidden while the system shows its own), or a function called with `shown` and always rendered (`keepSpace` does not apply to function children) |
 | `keepSpace` | `boolean` | `false` | Keep your button laid out (invisible, untouchable, hidden from screen readers) while the system shows its own, instead of unmounting it |
 
@@ -252,6 +269,10 @@ ancestor (`opacity: 0`, `display: 'none'`), and drawn inside the window and any 
 off screen with a transform (`translateY`) or animated on the UI thread.
 
 ### `useSystemHeaderItems(navigation, options?): UseSystemHeaderItemsResult`
+
+Give otherwise identical actions stable identifiers when your navigator supports them. If an open menu
+outlives a reorder and an action is ambiguous or has been removed, its old handler ignores the press.
+When using automatic overflow, provide another route to essential actions if the column has no slots.
 
 Header buttons drawn by the system for a native-stack screen (React Navigation or Expo Router) with a header of its own
 (`headerShown: false`). Pass the screen's `navigation` from `useNavigation()` (from `@react-navigation/native` or
