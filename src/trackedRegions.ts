@@ -1,7 +1,13 @@
 import { DEFAULT_AVOID, isAvoided, normalizeSpacing } from './avoidance';
 import { foldAxis } from './folds';
 import { expand, rectOf } from './rect';
-import type { Edge, Rect, SafeAreaRegion, SafeAreaRegionKind } from './types';
+import type {
+  Edge,
+  Rect,
+  SafeAreaRegion,
+  SafeAreaRegionKind,
+  SafeAreaScrollEdges,
+} from './types';
 
 /**
  * A region as the native side takes it. `edge`: 0 floating, then 1 top, 2 right, 3 bottom, 4 left. `side`: for a
@@ -61,18 +67,13 @@ function serialize(region: SafeAreaRegion, spacing: number): TrackedRegion {
   };
 }
 
-/**
- * Bit in the native `edges` mask telling the view to keep regions on edges a scroll view scrolls towards, instead of
- * leaving them to the scroll view's content inset.
- */
-const AVOID_SCROLLING_EDGES_BIT = 16;
-
-/** Edges as bits, for the native side: 1 top, 2 right, 4 bottom, 8 left, plus bit 16 for `avoidScrollingEdges`. */
+/** The low four bits select physical edges. The next two encode an explicit scroll policy. */
 export function edgeMask(
   edges: readonly Edge[],
-  avoidScrollingEdges = false
+  scrollEdges: SafeAreaScrollEdges = 'auto'
 ): number {
-  let mask = avoidScrollingEdges ? AVOID_SCROLLING_EDGES_BIT : 0;
+  // Only explicit overrides set a bit. Unknown values from JavaScript keep the automatic policy.
+  let mask = scrollEdges === 'avoid' ? 16 : scrollEdges === 'ignore' ? 32 : 0;
   for (const edge of new Set(edges)) mask += 2 ** (EDGE_CODES[edge] - 1);
   return mask;
 }

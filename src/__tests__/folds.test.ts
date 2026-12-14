@@ -102,7 +102,7 @@ describe('cameras and folds in a provider smaller than the window', () => {
           regions,
           bands: buildRegions(strip, { granular: false }),
           bounds: strip,
-          granular: true,
+          tracking: 'regions',
         }
       )
     ).toEqual({ ...ZERO, top: 30 });
@@ -152,7 +152,7 @@ describe('cameras and folds in a provider smaller than the window', () => {
           regions: [fold!],
           bands: [],
           bounds: strip,
-          granular: true,
+          tracking: 'regions',
           avoid: ['fold'],
         }
       )

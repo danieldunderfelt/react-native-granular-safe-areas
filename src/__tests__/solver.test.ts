@@ -129,7 +129,7 @@ describe('offset clearance', () => {
           regions,
           bands: regions,
           bounds: { width: 120, height: 120 },
-          granular: true,
+          tracking: 'regions' as const,
         };
         const result = safeAreaViewOffset(element, options);
         const moved = translate(element, 0, result.top - result.bottom);
@@ -173,12 +173,12 @@ describe('owner identity and occupancy', () => {
         expect(sub.systemBars).toEqual(
           systemBars.map((bar) => ({ ...bar, y: 20 }))
         );
-        for (const granular of [false, true]) {
+        for (const tracking of ['bands', 'regions', 'dynamic'] as const) {
           const options = {
             regions: buildRegions(metrics),
             bands: buildRegions(metrics, { granular: false }),
             bounds: metrics,
-            granular,
+            tracking,
           };
           expect(
             safeAreaViewInsets(frame, { ...options, covers: (id) => id === 2 })

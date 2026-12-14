@@ -33,7 +33,7 @@ describe('spacing', () => {
           bands,
           bounds,
           padding,
-          granular: true,
+          tracking: 'regions',
           spacing,
         })
       ).toEqual(none);

@@ -65,9 +65,9 @@ export function foldAxis(
 }
 
 /** Describes the primary display fold or hinge dividing or bordering the provider. */
-export type SafeAreaFold = {
+export type SafeAreaFold = Readonly<{
   /** The fold or hinge rectangle in the provider's coordinate space, clipped to the provider bounds. */
-  frame: Rect;
+  frame: Readonly<Rect>;
   /** `'vertical'` for a book-like vertical hinge, `'horizontal'` for a tabletop horizontal hinge. */
   orientation: 'vertical' | 'horizontal';
   /** Whether the hinge is currently active (e.g. partially folded / book / tabletop posture). */
@@ -77,7 +77,7 @@ export type SafeAreaFold = {
    * edge it hugs (`'left'`, `'right'`, `'top'`, `'bottom'`, such as an iPhone Duo Split View half).
    */
   placement: 'interior' | Edge;
-};
+}>;
 
 /**
  * Returns the primary fold or hinge division intersecting the provider (preferring an active division when multiple

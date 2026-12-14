@@ -6,7 +6,10 @@ import {
   VERTICAL_BAR_ITEM_SIZE,
 } from './geometry';
 import { expand } from './rect';
-import type { UseSystemHeaderItemsOptions } from './systemHeader';
+import type {
+  UseSystemHeaderItemsOptions,
+  UseSystemHeaderItemsResult,
+} from './systemHeader';
 import type { GranularSafeAreaMetrics } from './types';
 
 /** Customizes the overflow menu item created when `maxVerticalItems` collapses excess vertical-bar items. */
@@ -52,6 +55,18 @@ export function verticalHeaderSlotBudget(
     VERTICAL_BAR_ITEM_SIZE
   );
   return Math.max(0, availableSlots - (headerBackVisible ? 1 : 0));
+}
+
+export function autoHeaderBudget(
+  metrics: GranularSafeAreaMetrics | null,
+  {
+    maxVerticalItems,
+    headerBackVisible = true,
+  }: Pick<UseSystemHeaderItemsOptions, 'maxVerticalItems' | 'headerBackVisible'>
+) {
+  return metrics && maxVerticalItems === 'auto'
+    ? verticalHeaderSlotBudget(metrics, headerBackVisible)
+    : null;
 }
 
 type GenericHeaderItem = Record<string, unknown>;
@@ -177,14 +192,14 @@ export function collapseVerticalHeaderItems<Item>(
   return [...kept, menuButton as Item];
 }
 
+type HeaderItems<Item> = Pick<
+  UseSystemHeaderItemsOptions<Item>,
+  'headerLeftItems' | 'headerRightItems' | 'maxVerticalItems' | 'overflowMenu'
+>;
+
 /** Allocate one shared column. Fixed items on either side take priority over buttons. */
-export function selectHeaderItems<Item>(
-  {
-    headerLeftItems,
-    headerRightItems,
-    maxVerticalItems,
-    overflowMenu,
-  }: UseSystemHeaderItemsOptions<Item>,
+function allocateHeaderSlots(
+  { headerLeftItems, headerRightItems, maxVerticalItems }: HeaderItems<unknown>,
   autoBudget: number | null
 ) {
   const auto = maxVerticalItems === 'auto';
@@ -193,8 +208,7 @@ export function selectHeaderItems<Item>(
     : maxVerticalItems === undefined
       ? null
       : Math.max(1, Math.floor(maxVerticalItems));
-  if (budget === null || !Number.isFinite(budget))
-    return { headerLeftItems, headerRightItems };
+  if (budget === null || !Number.isFinite(budget)) return null;
 
   const left = countSlots(headerLeftItems);
   const right = countSlots(headerRightItems);
@@ -206,16 +220,63 @@ export function selectHeaderItems<Item>(
     available - (available > 1 && right.flexible > 0 ? 1 : 0)
   );
   const rightSlots = available - leftSlots;
-  function collapse(
-    items: readonly Item[] | undefined,
-    fixed: number,
-    slots: number
-  ) {
-    const cap = auto && slots === 0 ? 0 : fixed + Math.max(1, slots);
-    return collapseVerticalHeaderItems(items, cap, overflowMenu);
+  function cap(fixed: number, slots: number) {
+    return auto && slots === 0 ? 0 : fixed + Math.max(1, slots);
   }
   return {
-    headerLeftItems: collapse(headerLeftItems, left.fixed, leftSlots),
-    headerRightItems: collapse(headerRightItems, right.fixed, rightSlots),
+    left: cap(left.fixed, leftSlots),
+    right: cap(right.fixed, rightSlots),
+  };
+}
+
+export function selectHeaderItems<Item>(
+  options: HeaderItems<Item>,
+  autoBudget: number | null
+) {
+  const { headerLeftItems, headerRightItems, overflowMenu } = options;
+  const caps = allocateHeaderSlots(options, autoBudget);
+  if (!caps) return { headerLeftItems, headerRightItems };
+  return {
+    headerLeftItems: collapseVerticalHeaderItems(
+      headerLeftItems,
+      caps.left,
+      overflowMenu
+    ),
+    headerRightItems: collapseVerticalHeaderItems(
+      headerRightItems,
+      caps.right,
+      overflowMenu
+    ),
+  };
+}
+
+const EMPTY_ITEMS: readonly never[] = Object.freeze([]);
+
+/** Only a zero cap drops actions. Read the source lists before converting or wrapping their handlers. */
+export function headerItemsResult<Item>({
+  options,
+  shown,
+  autoBudget,
+}: {
+  options: UseSystemHeaderItemsOptions<Item, object>;
+  shown: boolean;
+  autoBudget: number | null;
+}): UseSystemHeaderItemsResult<Item> {
+  const caps =
+    shown && options.enabled !== false && options.maxVerticalItems === 'auto'
+      ? allocateHeaderSlots(options, autoBudget)
+      : null;
+  function omitted(
+    items: readonly Item[] | undefined,
+    cap: number | undefined
+  ): readonly Item[] {
+    if (cap !== 0 || !items) return EMPTY_ITEMS;
+    const actions = items.filter(canCollapse);
+    return actions.length ? actions : EMPTY_ITEMS;
+  }
+  return {
+    shown,
+    omittedLeftItems: omitted(options.headerLeftItems, caps?.left),
+    omittedRightItems: omitted(options.headerRightItems, caps?.right),
   };
 }

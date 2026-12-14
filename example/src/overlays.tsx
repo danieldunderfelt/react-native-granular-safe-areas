@@ -61,7 +61,7 @@ export function OverlayContent({
   return (
     <View style={styles.overlay}>
       <SafeAreaView
-        granular
+        tracking="regions"
         edges={['top', 'left', 'right']}
         avoid={avoid}
         style={styles.header}

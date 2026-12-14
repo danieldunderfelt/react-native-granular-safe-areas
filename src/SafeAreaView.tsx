@@ -24,7 +24,6 @@ import {
 import type { AccessoryOptions } from './accessory';
 import { useGranularSafeAreaStore } from './hooks';
 import { useInsetsCallback } from './insetsCallback';
-import { trackingPolicy } from './resolveProps';
 import { useMeasuredSafeArea } from './measured';
 import { NativeSafeAreaView } from './nativeBridge';
 import { useScrollViewAxes } from './scrollContext';
@@ -46,7 +45,6 @@ import type {
   EdgeInsets,
   Edges,
   GranularInsetsOptions,
-  SafeAreaGranularMode,
   SafeAreaMode,
 } from './types';
 
@@ -61,20 +59,6 @@ export type SafeAreaViewProps = Omit<ViewProps, 'children'> &
     edges?: Edges;
     /** How the insets are applied: `padding` (default), `margin`, `offset` or `none`. */
     mode?: SafeAreaMode;
-    /**
-     * What the view avoids:
-     *
-     * - `false` (default): the whole inset band on each edge it overlaps, like a regular safe area. A band runs the
-     *   full length of its edge, so the view stays clear of the OS UI wherever it moves along it.
-     * - `true`: only the regions it overlaps where it's laid out: a header next to the iPhone Duo's status cluster
-     *   moves in, a button in the free stretch of the column stays at the edge. In a scroll view, where its position
-     *   along the scroll axis isn't fixed, it avoids whole bands anyway.
-     * - `'dynamic'`: follows the view as it moves and avoids only the regions it overlaps right now: a badge on a
-     *   scrolling card moves in while it passes the OS UI. On iOS and Android the view follows itself natively, in the
-     *   same frame as whatever moved it (scrolling, layout, gestures, transitions, Reanimated, Animated). `offset` is
-     *   applied natively too; `padding` and `margin` change layout, so they follow a frame or two later.
-     */
-    granular?: SafeAreaGranularMode;
     /**
      * Keep the content at least this far from what it avoids, wherever the padding lives. On each edge the view gets
      * the larger of its own padding (or margin) and the overlap plus `spacing`, so the content ends up `spacing` from
@@ -114,18 +98,18 @@ export type SafeAreaViewProps = Omit<ViewProps, 'children'> &
  * content ignores that screen's tab bar.
  *
  * - By default it avoids the whole inset band on each edge it overlaps, like a regular safe area.
- * - `granular` avoids only the regions it overlaps where it's laid out.
- * - `granular="dynamic"` follows the view as it moves and avoids only what it overlaps right now.
+ * - `tracking="regions"` avoids only the regions it overlaps where it's laid out.
+ * - `tracking="dynamic"` follows the view as it moves and avoids only what it overlaps right now.
  * - `accessory` makes it app UI that other views avoid.
  *
  * ```tsx
- * <SafeAreaView accessory granular mode="offset" style={styles.boardingPass}>
+ * <SafeAreaView accessory tracking="regions" mode="offset" style={styles.boardingPass}>
  *   <BoardingPassButton />
  * </SafeAreaView>
  * ```
  *
- * It measures when it mounts, when its layout changes and when the OS UI changes. In a scroll view, the edges it
- * scrolls towards are left to the scroll view's content inset. Its children can read its insets with
+ * It measures when it mounts, when its layout changes and when the OS UI changes. In a scroll view, `scrollEdges`
+ * determines which edges the child handles. Its children can read its insets with
  * `useParentSafeArea`, or take them as a function child.
  */
 export function SafeAreaView(props: SafeAreaViewProps) {
@@ -178,8 +162,8 @@ function NativeBackedSafeAreaView({
   mode = 'padding',
   avoid,
   spacing,
-  granular,
-  avoidScrollingEdges,
+  tracking,
+  scrollEdges,
   avoidUnderlying,
   onInsetsChange,
   accessory,
@@ -200,8 +184,8 @@ function NativeBackedSafeAreaView({
     edges,
     avoid,
     spacing,
-    granular,
-    avoidScrollingEdges,
+    tracking,
+    scrollEdges,
     avoidUnderlying,
     onInsetsChange,
     accessory,
@@ -262,8 +246,8 @@ function MeasuredSafeAreaView({
   mode = 'padding',
   avoid,
   spacing,
-  granular: granularMode,
-  avoidScrollingEdges = false,
+  tracking,
+  scrollEdges,
   avoidUnderlying = false,
   onInsetsChange,
   accessory,
@@ -292,8 +276,8 @@ function MeasuredSafeAreaView({
     mode,
     avoid,
     spacing,
-    policy: trackingPolicy(granularMode),
-    avoidScrollingEdges,
+    tracking,
+    scrollEdges,
     avoidUnderlying,
     scroll,
     style,
@@ -330,8 +314,8 @@ export type UseSafeAreaStyleOptions = Pick<
   SafeAreaViewProps,
   | 'edges'
   | 'mode'
-  | 'granular'
-  | 'avoidScrollingEdges'
+  | 'tracking'
+  | 'scrollEdges'
   | 'avoid'
   | 'spacing'
   | 'avoidUnderlying'
@@ -362,7 +346,7 @@ export type SafeAreaStyle = {
  *
  * ```tsx
  * function Button({ style, children, ...props }: ButtonProps) {
- *   const safeArea = useSafeAreaStyle({ edges: ['left', 'right'], granular: true, style: styles.button });
+ *   const safeArea = useSafeAreaStyle({ edges: ['left', 'right'], tracking: 'regions', style: styles.button });
  *   return (
  *     <Pressable {...props} style={(state) => [styles.button, resolve(style, state), safeArea.style]}>
  *       {safeArea.probe}
@@ -407,7 +391,7 @@ export function useSafeAreaStyle(
     mode === 'margin'
       ? marginCorrection(style, adjustment!.added, modes)
       : mode === 'offset' &&
-          (measure.granular === 'dynamic' || !NativeSafeAreaView)
+          (measure.tracking === 'dynamic' || !NativeSafeAreaView)
         ? offsetCorrection(insets)
         : ZERO_INSETS
   );

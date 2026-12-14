@@ -17,6 +17,7 @@ import {
   verticalHeaderSlotBudget,
   withLatestHandlers,
   type UseSystemHeaderItemsOptions,
+  type UseSystemHeaderItemsResult,
 } from '../systemHeader';
 import type { GranularSafeAreaMetrics } from '../types';
 
@@ -69,9 +70,9 @@ function Screen({
 }: {
   navigation: { setOptions: jest.Mock };
   options: UseSystemHeaderItemsOptions;
-  onResult: (shown: boolean) => void;
+  onResult: (result: UseSystemHeaderItemsResult) => void;
 }) {
-  onResult(useSystemHeaderItems(navigation, options).shown);
+  onResult(useSystemHeaderItems(navigation, options));
   return null;
 }
 
@@ -81,6 +82,7 @@ function setup(
 ) {
   const store = storeFor(metrics);
   const shown = jest.fn();
+  let latest!: UseSystemHeaderItemsResult;
   let renderer!: ReturnType<typeof create>;
   const render = (options: UseSystemHeaderItemsOptions | null) =>
     act(() => {
@@ -90,7 +92,10 @@ function setup(
             <Screen
               navigation={navigation}
               options={options}
-              onResult={shown}
+              onResult={(result) => {
+                latest = result;
+                shown(result.shown);
+              }}
             />
           ) : null}
         </GranularSafeAreaContext.Provider>
@@ -98,7 +103,7 @@ function setup(
       if (renderer) renderer.update(element);
       else renderer = create(element);
     });
-  return { store, navigation, shown, render };
+  return { store, navigation, shown, render, result: () => latest };
 }
 
 const lastOptions = (navigation: { setOptions: jest.Mock }) =>
@@ -399,7 +404,7 @@ describe('useSystemHeaderItems', () => {
               <Screen
                 navigation={navigation}
                 options={options}
-                onResult={shown}
+                onResult={(result) => shown(result.shown)}
               />
             </GranularSafeAreaContext.Provider>
           );
@@ -703,6 +708,66 @@ describe('withLatestHandlers', () => {
 });
 
 describe('vertical overflow support', () => {
+  it('reports the current original actions only while auto has no room, even across a held blur', () => {
+    const platter = { x: 24, y: 150, width: 48, height: 270 };
+    const crowded: GranularSafeAreaMetrics = {
+      ...fixtures.iPhoneDuoOuterLandscape,
+      tabBarEdge: 'left',
+      tabBarFrame: platter,
+      systemBars: [platter],
+    };
+    const navigation = { setOptions: jest.fn(), isFocused: () => false };
+    const { store, render, result } = setup(crowded, navigation);
+    const left: Item = { type: 'button', label: 'Edit', onPress: jest.fn() };
+    const right = {
+      type: 'menu' as const,
+      label: 'Filter',
+      menu: { items: [] },
+    };
+    const options: UseSystemHeaderItemsOptions = {
+      maxVerticalItems: 'auto',
+      headerLeftItems: [left, { type: 'spacing', spacing: 4 }],
+      headerRightItems: [right],
+    };
+    render(options);
+    expect(result()).toEqual({
+      shown: true,
+      omittedLeftItems: [left],
+      omittedRightItems: [right],
+    });
+    expect(result().omittedLeftItems[0]).toBe(left);
+    expect(result().omittedRightItems[0]).toBe(right);
+    const updated = { ...left, onPress: jest.fn() };
+    render({ ...options, headerLeftItems: [updated] });
+    expect(result().omittedLeftItems[0]).toBe(updated);
+
+    render({ ...options, enabled: false });
+    expect(result()).toEqual({
+      shown: true,
+      omittedLeftItems: [],
+      omittedRightItems: [],
+    });
+    const empty = result().omittedLeftItems;
+    render({ ...options, maxVerticalItems: 1 });
+    expect(result().omittedLeftItems).toBe(empty);
+    expect(result().omittedRightItems).toBe(empty);
+
+    render(options);
+    publish(store, fixtures.iPhoneDuoOuterPortrait);
+    expect(result()).toEqual({
+      shown: true,
+      omittedLeftItems: [],
+      omittedRightItems: [],
+    });
+    publish(store, fixtures.iPhone18ProPortrait);
+    expect(result()).toEqual({
+      shown: false,
+      omittedLeftItems: [],
+      omittedRightItems: [],
+    });
+    expect(result().omittedRightItems).toBe(empty);
+  });
+
   it('collapses excess buttons and menus into a trailing overflow menu and preserves latest handlers', () => {
     const a = jest.fn();
     const b1 = jest.fn();

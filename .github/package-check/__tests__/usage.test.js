@@ -1,7 +1,12 @@
 // An app's test, importing as the README shows.
 import { act, create } from 'react-test-renderer';
 import { View } from 'react-native';
-import { SafeAreaScope, SafeAreaView } from 'react-native-granular-safe-areas';
+import {
+  SafeAreaScope,
+  SafeAreaView,
+  useSafeAreaInsetsFor,
+  useSystemHeaderItems,
+} from 'react-native-granular-safe-areas';
 import { AnimatedSafeAreaView } from 'react-native-granular-safe-areas/reanimated';
 import {
   checkDiagnostics,
@@ -57,4 +62,44 @@ it('has the geometry and the checks', () => {
     0
   );
   expect(checkDiagnostics(null).ok).toBe(false);
+});
+
+it('keeps new policy props off host views and exposes omitted actions in the packed mock', () => {
+  mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait);
+  const navigation = { setOptions: jest.fn() };
+  function Screen() {
+    const placement = { top: 0, height: 40 };
+    const options = {
+      tracking: 'dynamic',
+      edges: ['right'],
+      scrollable: 'horizontal',
+    };
+    const auto = useSafeAreaInsetsFor(placement, options);
+    const ignored = useSafeAreaInsetsFor(placement, {
+      ...options,
+      scrollEdges: 'ignore',
+    });
+    const { omittedLeftItems, omittedRightItems } = useSystemHeaderItems(
+      navigation,
+      { enabled: false }
+    );
+    return (
+      <SafeAreaView
+        tracking="dynamic"
+        scrollEdges="ignore"
+        testID={[
+          auto.right,
+          ignored.right,
+          omittedLeftItems.length,
+          omittedRightItems.length,
+        ].join(',')}
+      />
+    );
+  }
+  const tree = render(<Screen />);
+  const props = tree.toJSON().props;
+  expect(props.testID).toBe('84,0,0,0');
+  expect(props).not.toHaveProperty('tracking');
+  expect(props).not.toHaveProperty('scrollEdges');
+  act(() => tree.unmount());
 });

@@ -14,27 +14,27 @@ import { useAvoid } from '../settings';
 
 const BEHAVIORS = [
   {
-    label: 'default',
+    label: 'bands',
     note: 'Avoids the whole band',
     props: {},
     color: '#8e8e93',
   },
   {
-    label: 'granular',
+    label: 'regions',
     note: 'Measured where it was laid out',
-    props: { granular: true },
+    props: { tracking: 'regions' },
     color: '#ff9500',
   },
   {
     label: 'dynamic',
     note: 'Follows itself as it moves',
-    props: { granular: 'dynamic' },
+    props: { tracking: 'dynamic' },
     color: '#34c759',
   },
   {
     label: 'dynamic, springy',
     note: 'The same, animated with Reanimated',
-    props: { granular: 'dynamic', transition: spring },
+    props: { tracking: 'dynamic', transition: spring },
     color: '#007aff',
   },
 ] as const;

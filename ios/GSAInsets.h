@@ -25,8 +25,11 @@ struct GSARegion {
   bool covers;
 };
 
-/// Edge bits, as in the `edges` prop (plus bit 16 for `avoidScrollingEdges`).
-enum : int { GSATop = 1, GSARight = 2, GSABottom = 4, GSALeft = 8, GSAAvoidScrollingEdges = 16 };
+/// Physical edges and optional scroll policy, as encoded by edgeMask in trackedRegions.ts.
+enum : int {
+  GSATop = 1, GSARight = 2, GSABottom = 4, GSALeft = 8,
+  GSAAvoidScrollingEdges = 16, GSAIgnoreScrollingEdges = 32
+};
 /// Scroll axes.
 enum : int { GSAVertical = 1, GSAHorizontal = 2 };
 } // namespace
@@ -48,16 +51,19 @@ struct GSAScrollPolicy {
 static GSAScrollPolicy GSAApplyScrollPolicy(
     CGRect &rect, CGRect visible, int axes, int edges, bool dynamic, bool granular)
 {
-  // A position along a scroll axis isn't fixed, so a view that doesn't follow it has to avoid whole bands, measured
-  // as if it covered all of the scroll view it can be seen in. Regions on the edges it scrolls towards are the scroll
-  // view's content inset's, unless `avoidScrollingEdges` is set or a dynamic view only asks for edges on that axis.
+  // A stationary view covers the swept viewport. Only auto lets a dynamic, single-axis request
+  // override the default of leaving that axis to the scroll view.
   const bool useRegions = dynamic || (granular && axes == 0);
   const int edgeBits = edges & (GSATop | GSARight | GSABottom | GSALeft);
-  const bool avoidScrolling = (edges & GSAAvoidScrollingEdges) != 0;
+  const auto keepAxis = [&](int axisBits) {
+    if (edges & GSAIgnoreScrollingEdges) return false;
+    if (edges & GSAAvoidScrollingEdges) return true;
+    return dynamic && edgeBits != 0 && (edgeBits & ~axisBits) == 0;
+  };
   int ignored = 0;
   if ((axes & GSAVertical) != 0) {
     const int axisBits = GSATop | GSABottom;
-    if (!avoidScrolling && !(dynamic && edgeBits != 0 && (edgeBits & ~axisBits) == 0)) {
+    if (!keepAxis(axisBits)) {
       ignored |= axisBits;
     }
     if (!dynamic) {
@@ -67,7 +73,7 @@ static GSAScrollPolicy GSAApplyScrollPolicy(
   }
   if ((axes & GSAHorizontal) != 0) {
     const int axisBits = GSALeft | GSARight;
-    if (!avoidScrolling && !(dynamic && edgeBits != 0 && (edgeBits & ~axisBits) == 0)) {
+    if (!keepAxis(axisBits)) {
       ignored |= axisBits;
     }
     if (!dynamic) {

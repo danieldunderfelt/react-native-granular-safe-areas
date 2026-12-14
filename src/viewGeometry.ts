@@ -10,6 +10,8 @@ import type {
   EdgeInsets,
   Rect,
   SafeAreaRegion,
+  SafeAreaScrollEdges,
+  SafeAreaTracking,
   ScrollAxes,
 } from './types';
 
@@ -56,10 +58,10 @@ export type SafeAreaViewInsetsOptions = ElementInsetsOptions & {
   regions: readonly SafeAreaRegion[];
   /** The same, with every inset band whole: what a regular safe area avoids. */
   bands: readonly SafeAreaRegion[];
-  granular?: boolean;
-  dynamic?: boolean;
-  /** Keep avoiding regions on a scroll view's scrolling edges instead of leaving them to content insets. */
-  avoidScrollingEdges?: boolean;
+  /** Use whole bands by default. Choose regions for a fixed position, or dynamic for a moving one. */
+  tracking?: SafeAreaTracking;
+  /** Whether the element handles the scrolling edges of its enclosing scroll views. Defaults to auto. */
+  scrollEdges?: SafeAreaScrollEdges;
   /** The scroll views around the element. */
   scroll?: ScrollAxes;
   /**
@@ -91,15 +93,14 @@ function onlyAxisEdges(
  * - By default it avoids whole bands. A band runs the full length of its edge, so the view stays clear of the OS UI
  *   wherever it moves along it. A band only counts if something in it that covers the view reaches where the view can
  *   be seen: on the iPhone Duo, a sheet that starts below the status cluster has nothing to avoid in the column.
- * - `granular` avoids only the regions it overlaps where it is. In a scroll view its position along the scroll axis
+ * - `regions` avoids only the regions it overlaps where it is. In a scroll view its position along the scroll axis
  *   isn't fixed, so it avoids whole bands there.
- * - `dynamic` avoids only the regions it overlaps right now; it's measured again whenever it moves.
+ * - `dynamic` avoids only the regions it overlaps right now. It's measured again whenever it moves.
  *
- * In a scroll view, the regions on the edges it scrolls towards are left to the scroll view's content inset unless
- * `avoidScrollingEdges` is set or a `dynamic` view only asks for edges on that axis, and a view that isn't dynamic is
- * measured as if it covered the whole visible part of the scroll axis. With `avoidScrollingEdges`, such a view clears
- * the regions on both scrolling edges, as it can scroll under either.
- * GSASafeAreaView.mm does the same natively; keep the two in step.
+ * With `scrollEdges: 'auto'`, scrolling edges belong to the scroll view's content inset unless a dynamic
+ * view only requests edges on that axis. `'ignore'` always leaves those edges to the scroll view. `'avoid'`
+ * always keeps requested scrolling edges. A stationary view spans the visible scroll axis in this calculation
+ * because it can scroll under either end. GSAInsets.h and GSAInsets.kt implement the same policy.
  */
 export function safeAreaViewInsets(
   element: Rect,
@@ -121,9 +122,8 @@ function measureView(
   {
     regions,
     bands,
-    granular = false,
-    dynamic = false,
-    avoidScrollingEdges = false,
+    tracking = 'bands',
+    scrollEdges = 'auto',
     scroll = NO_SCROLL,
     covers = ALWAYS,
     ...options
@@ -134,8 +134,9 @@ function measureView(
   const covering = (region: SafeAreaRegion) =>
     region.owner === undefined || covers(region.owner);
   const scrolling = scroll.vertical || scroll.horizontal;
+  const dynamic = tracking === 'dynamic';
   let avoiding: SafeAreaRegion[];
-  if (dynamic || (granular && !scrolling)) {
+  if (dynamic || (tracking === 'regions' && !scrolling)) {
     avoiding = regions.filter(covering);
   } else {
     // A band counts when something in it that covers the element reaches where the element can be seen. Without a
@@ -158,7 +159,8 @@ function measureView(
   for (const axis of ['vertical', 'horizontal'] as const) {
     if (!scroll[axis]) continue;
     const keepAxis =
-      avoidScrollingEdges || (dynamic && onlyAxisEdges(active, axis));
+      scrollEdges === 'avoid' ||
+      (scrollEdges !== 'ignore' && dynamic && onlyAxisEdges(active, axis));
     if (!keepAxis) {
       avoiding = withoutScrollingEdges(avoiding, axis);
       const axisEdges: readonly Edge[] =

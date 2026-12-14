@@ -641,7 +641,7 @@ class GSASafeAreaView(context: ThemedReactContext) : ReactViewGroup(context) {
   }
 
   private companion object {
-    /** Edge bits, as in the `edges` prop (plus bit 16 for `avoidScrollingEdges`). */
+    /** The low four bits are physical edges. For scrolling edges, 16 forces avoidance and 32 forces ignoring. */
     const val TOP = 1
     const val RIGHT = 2
     const val BOTTOM = 4

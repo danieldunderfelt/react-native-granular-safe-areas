@@ -162,7 +162,7 @@ describe('SafeAreaScope', () => {
     rects = { middle: { x: 0, y: 300, width: duo.width, height: 44 } };
     const scope = (refine: boolean) => (
       <SafeAreaScope mock={duo} refine={refine}>
-        <SafeAreaView testID="middle" granular edges={['right']} />
+        <SafeAreaView testID="middle" tracking="regions" edges={['right']} />
       </SafeAreaScope>
     );
     const tree = render(scope(true));
@@ -228,9 +228,9 @@ describe('SafeAreaView', () => {
     const tree = render(
       <SafeAreaScope mock={duo}>
         <SafeAreaView testID="bands" edges={['right']} />
-        <SafeAreaView testID="granular" edges={['right']} granular />
-        <SafeAreaView testID="dynamic" edges={['right']} granular="dynamic" />
-        <SafeAreaView testID="top" edges={['right']} granular="dynamic" />
+        <SafeAreaView testID="granular" edges={['right']} tracking="regions" />
+        <SafeAreaView testID="dynamic" edges={['right']} tracking="dynamic" />
+        <SafeAreaView testID="top" edges={['right']} tracking="dynamic" />
       </SafeAreaScope>
     );
     const right = (testID: string) =>
@@ -263,7 +263,7 @@ describe('SafeAreaView', () => {
     const styleProbeSeen = jest.fn();
     function StyledHeader() {
       const safeArea = useSafeAreaStyle({
-        granular: true,
+        tracking: 'regions',
         edges: ['left', 'right'],
         spacing: 16,
         style: { paddingTop: 90, paddingHorizontal: 16 },
@@ -272,7 +272,7 @@ describe('SafeAreaView', () => {
       return (
         <SafeAreaView
           testID="paddedBelow"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           style={{ paddingTop: 90, paddingHorizontal: 16 }}
         >
@@ -285,13 +285,13 @@ describe('SafeAreaView', () => {
       <SafeAreaScope testID="scope" mock={inner}>
         <SafeAreaView
           testID="levelRow"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           style={{ paddingHorizontal: 16 }}
         />
         <SafeAreaView
           testID="levelRowSpaced"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           spacing={16}
           style={{ paddingHorizontal: 16 }}
@@ -299,14 +299,14 @@ describe('SafeAreaView', () => {
         <StyledHeader />
         <SafeAreaView
           testID="paddedBelowSpaced"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           spacing={16}
           style={{ paddingTop: 90, paddingHorizontal: 16 }}
         />
         <SafeAreaView
           testID="offsetPadded"
-          granular
+          tracking="regions"
           mode="offset"
           edges={['left', 'right']}
           style={{ paddingTop: 90 }}
@@ -358,7 +358,7 @@ describe('SafeAreaView', () => {
       <SafeAreaScope testID="scope" mock={inner}>
         <SafeAreaView
           testID="row"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           style={{ paddingTop, paddingHorizontal: 16 }}
         />
@@ -589,7 +589,7 @@ describe('SafeAreaView', () => {
     act(() => {
       renderer = create(
         <SafeAreaScope mock={duo}>
-          <SafeAreaView testID="pill" granular edges={['right']} />
+          <SafeAreaView testID="pill" tracking="regions" edges={['right']} />
         </SafeAreaScope>,
         {
           createNodeMock: (node) => ({
@@ -616,7 +616,10 @@ describe('SafeAreaView', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     let padding = 0;
     function Pill() {
-      const safeArea = useSafeAreaStyle({ granular: true, edges: ['right'] });
+      const safeArea = useSafeAreaStyle({
+        tracking: 'regions',
+        edges: ['right'],
+      });
       padding =
         (safeArea.style as { paddingRight?: number } | null)?.paddingRight ?? 0;
       return safeArea.probe;
@@ -661,7 +664,7 @@ describe('SafeAreaView', () => {
         <SafeAreaScope mock={duo}>
           <SafeAreaView
             testID="pill"
-            granular
+            tracking="regions"
             mode="none"
             edges={['right']}
             onInsetsChange={(insets) => {
@@ -694,7 +697,7 @@ describe('SafeAreaView', () => {
     function Button() {
       result = useSafeAreaStyle({
         edges: ['right'],
-        granular: 'dynamic',
+        tracking: 'dynamic',
         spacing: 16,
         style: { paddingRight: 16 },
       });
@@ -905,7 +908,10 @@ test('scope adding defaults should preserve child state', () => {
     return null;
   }
   const el = (set: boolean) => (
-    <SafeAreaScope mock={duo} defaults={set ? { granular: true } : undefined}>
+    <SafeAreaScope
+      mock={duo}
+      defaults={set ? { tracking: 'regions' } : undefined}
+    >
       <Child />
     </SafeAreaScope>
   );
@@ -955,7 +961,7 @@ test('moving a scope and a dynamic element together leaves relative position unc
     <GranularSafeAreaContext.Provider value={store}>
       <SafeAreaView
         testID="row"
-        granular="dynamic"
+        tracking="dynamic"
         edges={['right']}
         onInsetsChange={cb}
       />
@@ -975,7 +981,12 @@ test('accessory reports final web offset without extraneous layout', () => {
   rects.pill = { x: 390, y: 20, width: 60, height: 40 };
   const tree = render(
     <GranularSafeAreaContext.Provider value={store}>
-      <SafeAreaView testID="pill" mode="offset" accessory="right" granular />
+      <SafeAreaView
+        testID="pill"
+        mode="offset"
+        accessory="right"
+        tracking="regions"
+      />
     </GranularSafeAreaContext.Provider>
   );
   expect(

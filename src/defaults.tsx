@@ -14,7 +14,7 @@ SafeAreaDefaultsContext.displayName = 'SafeAreaDefaultsContext';
  *
  * ```tsx
  * // Adopting in an app that already handles the top and bottom with useSafeAreaInsets(): only the side columns.
- * <SafeAreaDefaults edges={['left', 'right']} granular>
+ * <SafeAreaDefaults edges={['left', 'right']} tracking="regions">
  *   <App />
  * </SafeAreaDefaults>
  * ```

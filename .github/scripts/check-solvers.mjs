@@ -109,10 +109,10 @@ function run() {
         const axes =
           (o.scroll?.vertical ? 1 : 0) + (o.scroll?.horizontal ? 2 : 0);
         return [
-          geometry.edgeMask(o.edges ?? geometry.EDGES, o.avoidScrollingEdges),
+          geometry.edgeMask(o.edges ?? geometry.EDGES, o.scrollEdges),
           axes,
-          Number(!!o.dynamic),
-          Number(!!o.granular),
+          Number(o.tracking === 'dynamic'),
+          Number(o.tracking === 'regions' || o.tracking === 'dynamic'),
           Number(offset),
           geometry.normalizeSpacing(o.spacing),
           ...rect(element),

@@ -101,7 +101,11 @@ export function solverVectors(): SolverVector[] {
         name: `hinge ${layoutDirection} x=${x} width=${width}`,
         element: windowRect(metrics),
         offset: false,
-        options: { ...fromMetrics(metrics), granular: true, avoid: ['fold'] },
+        options: {
+          ...fromMetrics(metrics),
+          tracking: 'regions',
+          avoid: ['fold'],
+        },
         expected:
           x === 395.02
             ? { ...zero, right: 800 - x }
@@ -125,7 +129,7 @@ export function solverVectors(): SolverVector[] {
         bounds: duo,
         regions,
         bands: regions,
-        granular: true,
+        tracking: 'regions',
         ...options,
       },
       expected,
@@ -220,26 +224,57 @@ export function solverVectors(): SolverVector[] {
     rect(-20, -20, 44, 44),
     [{ edge: 'top', kind: 'inset', frame: rect(0, 0, 466, 40) }],
     zero,
-    { visible: rect(0, 0, 0, 0), dynamic: true, spacing: 8 }
+    { visible: rect(0, 0, 0, 0), tracking: 'dynamic', spacing: 8 }
   );
 
-  for (const dynamic of [false, true]) {
-    for (const avoidScrollingEdges of [false, true]) {
+  for (const tracking of ['bands', 'regions', 'dynamic'] as const) {
+    for (const scrollEdges of ['auto', 'avoid', 'ignore'] as const) {
       for (const vertical of [false, true]) {
+        const axis = vertical ? 'vertical' : 'horizontal';
+        const scroll = { vertical, horizontal: !vertical };
+        const edge = vertical ? 'bottom' : 'right';
+        const options = { ...fromMetrics(duo), tracking, scrollEdges, scroll };
+        const name = `scroll ${axis} tracking=${tracking} scrollEdges=${scrollEdges}`;
+        // For a view requesting only its scroll axis, auto keeps that axis only for dynamic tracking.
+        const keepAxis =
+          scrollEdges === 'avoid' ||
+          (scrollEdges === 'auto' && tracking === 'dynamic');
+        const extent =
+          tracking === 'dynamic' ? (vertical ? 20 : 58) : vertical ? 34 : 84;
+        const element = vertical
+          ? rect(110, 620, 44, 44)
+          : rect(396, 40, 44, 44);
+        cases.push({
+          name,
+          element,
+          options: { ...options, edges: [edge] },
+          offset: false,
+          expected: { ...zero, [edge]: keepAxis ? extent : 0 },
+        });
         for (const offset of [false, true]) {
           cases.push({
-            name: `scroll ${vertical ? 'vertical' : 'horizontal'} dynamic=${dynamic} avoid=${avoidScrollingEdges} offset=${offset}`,
+            name: name + ' single axis offset=' + offset,
+            element,
+            offset,
+            options: {
+              ...options,
+              edges: [edge],
+              scroll: { vertical: true, horizontal: true },
+            },
+          });
+          cases.push({
+            name: name + ' mixed edges offset=' + offset,
+            element,
+            offset,
+            options,
+          });
+          cases.push({
+            name: name + ' offscreen offset=' + offset,
             element: vertical
               ? rect(410, 1200, 44, 44)
               : rect(1200, 620, 44, 44),
             offset,
-            options: {
-              ...fromMetrics(duo),
-              scroll: { vertical, horizontal: !vertical },
-              dynamic,
-              granular: true,
-              avoidScrollingEdges,
-            },
+            options,
           });
         }
       }
@@ -276,7 +311,7 @@ export function solverVectors(): SolverVector[] {
         bounds: duo,
         regions,
         bands: regions,
-        granular: true,
+        tracking: 'regions',
         visible: rect(90, 90, 160, 160),
         spacing: random(8),
         covers: (owner) => owner !== 4,

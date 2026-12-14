@@ -107,7 +107,8 @@ import { backButtonSystemImage, GranularSafeAreaStore } from './store';
 import { LayoutDirection, useDirection, useLayoutStyle } from './direction';
 import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import {
-  verticalHeaderSlotBudget,
+  autoHeaderBudget,
+  headerItemsResult,
   type OverflowMenuOptions,
 } from './headerOverflow';
 import type {
@@ -131,7 +132,8 @@ import type {
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
   ReservedRegionFrame,
-  SafeAreaGranularMode,
+  SafeAreaScrollEdges,
+  SafeAreaTracking,
   SafeAreaMode,
   SafeAreaRegion,
   SafeAreaRegionKind,
@@ -261,7 +263,7 @@ function computeBandInsets(
   return compute(rect, {
     regions,
     bands,
-    granular: false,
+    tracking: 'bands',
     edges: activeEdges(modes),
     ...(avoid !== undefined && { avoid }),
     spacing,
@@ -319,8 +321,8 @@ function stripViewProps({
   mode: _mode,
   avoid: _avoid,
   spacing: _spacing,
-  granular: _granular,
-  avoidScrollingEdges: _avoidScrollingEdges,
+  tracking: _tracking,
+  scrollEdges: _scrollEdges,
   avoidUnderlying: _avoidUnderlying,
   accessory: _accessory,
   onInsetsChange: _onInsetsChange,
@@ -627,7 +629,7 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     HeaderItemOf<NavigationOptionsOf<Nav>>,
     NavigationOptionsOf<Nav>
   > = {}
-): UseSystemHeaderItemsResult {
+): UseSystemHeaderItemsResult<HeaderItemOf<NavigationOptionsOf<Nav>>> {
   const store = useStore();
   const { metrics, fallbackToBands } = useSnapshot();
   const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
@@ -657,7 +659,8 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     },
     [entry]
   );
-  return { shown };
+  const autoBudget = shown ? autoHeaderBudget(metrics, options) : null;
+  return headerItemsResult({ options, shown, autoBudget });
 }
 
 function isHeaderEntryActive(entry: HeaderEntry): boolean {
@@ -690,10 +693,7 @@ export function getSystemHeaderItems<
     const { options } = entry;
     const headerBackVisible = options.headerBackVisible ?? true;
     const { metrics } = entry.store.getSnapshot();
-    const budget =
-      options.maxVerticalItems === 'auto' && metrics
-        ? verticalHeaderSlotBudget(metrics, headerBackVisible)
-        : null;
+    const budget = autoHeaderBudget(metrics, options);
     const { headerRightItems, headerLeftItems } = entry.handlers.items(budget);
     return {
       headerRightItems: (headerRightItems ?? []) as readonly Item[],
@@ -747,7 +747,8 @@ export {
   type SafeAreaDeviceType,
   type SafeAreaDiagnosticReport,
   type SafeAreaFold,
-  type SafeAreaGranularMode,
+  type SafeAreaScrollEdges,
+  type SafeAreaTracking,
   type SafeAreaInsetsForOptions,
   type SafeAreaMode,
   type SafeAreaRegion,

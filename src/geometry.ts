@@ -104,19 +104,19 @@ export function buildRegions(
  * The strip along one edge where the system puts its controls and yours may join: the iPhone Duo's vertical bar, an
  * Android caption bar. What's in it, and where it's free.
  */
-export type SystemControls = {
+export type SystemControls = Readonly<{
   /** The edge the strip runs along. */
   edge: Edge;
   /** The whole strip: the inset band on that edge. */
-  strip: Rect;
+  strip: Readonly<Rect>;
   /**
    * What the system has in the strip: the status cluster, its controls, the end beyond where controls may go, and the
    * controls of your own in `extra`, from start to end. Ones that overlap (your back button over UIKit's) are one;
    * ones that only touch (the back button right below the status cluster) stay apart.
    */
-  occupied: Rect[];
+  occupied: readonly Readonly<Rect>[];
   /** The stretches of the strip nothing occupies, where your own controls may go, from start to end. */
-  free: Rect[];
+  free: readonly Readonly<Rect>[];
   /** The size of the system's own controls in the strip. */
   itemSize: number;
   /**
@@ -131,7 +131,7 @@ export type SystemControls = {
    * the strip's width, or `null` when there's none. Check `statusEdge` to tell whether it sits at the start (top) or
    * the end (bottom, as on the closed Duo in landscape-right).
    */
-  status: Rect | null;
+  status: Readonly<Rect> | null;
   /**
    * Which end of the strip `status` sits at: `'start'` (top of a vertical strip), `'end'` (bottom, as on the closed
    * iPhone Duo in landscape with the camera at the bottom), or `null` when `status` is `null`.
@@ -149,13 +149,13 @@ export type SystemControls = {
    * (`statusEdge === 'start'`) and at the bottom in landscape-right (`statusEdge === 'end'`). Check
    * `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`. Empty where there's none or it's off.
    */
-  cameras: Rect[];
+  cameras: readonly Readonly<Rect>[];
   /**
    * Whether the system puts navigation/tab bar controls in this strip (`true` on the iPhone Duo closed and Android
    * desktop caption bars; `false` on the Duo open in landscape where the strip holds only the status cluster).
    */
   hasBars: boolean;
-};
+}>;
 
 /**
  * The system controls strip where these metrics are, or `null` when there isn't one, or the platform can't say what's
@@ -209,7 +209,7 @@ export function getSystemControls(
 }
 
 /** The system tab bar: the edge the system puts one on here, and where UIKit draws the one it shows, if any. */
-export type SystemTabBar = {
+export type SystemTabBar = Readonly<{
   /**
    * The edge the system puts a tab bar on here, whether or not the app shows one: where UIKit actually laid out its
    * visible tab bar, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed), the top of an
@@ -217,11 +217,11 @@ export type SystemTabBar = {
    */
   edge: Edge;
   /** The frame of the visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
-  frame: Rect | null;
-};
+  frame: Readonly<Rect> | null;
+}>;
 
 /** The system chrome around the app: the tab bar, the bottom bar line, the shared top band and the controls strip. */
-export type SystemBars = {
+export type SystemBars = Readonly<{
   tabBar: SystemTabBar;
   /**
    * iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar so it lines up with the system tab bar,
@@ -235,7 +235,7 @@ export type SystemBars = {
   sharedTopBand: SharedTopBand | null;
   /** The strip where the system puts its controls (the iPhone Duo's vertical bar, an Android caption bar), or `null`. */
   controls: SystemControls | null;
-};
+}>;
 
 const NO_SYSTEM_BARS: SystemBars = Object.freeze({
   tabBar: Object.freeze({ edge: 'bottom' as Edge, frame: null }),

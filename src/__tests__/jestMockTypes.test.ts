@@ -78,6 +78,18 @@ describe('the Jest entry types', () => {
   });
 
   it('re-exports the same types', () => {
+    assertType<Equal<JestEntry.SafeAreaTracking, Main.SafeAreaTracking>>();
+    assertType<
+      Equal<JestEntry.SafeAreaScrollEdges, Main.SafeAreaScrollEdges>
+    >();
+    assertType<Equal<Testing.SafeAreaTracking, Main.SafeAreaTracking>>();
+    assertType<Equal<Testing.SafeAreaScrollEdges, Main.SafeAreaScrollEdges>>();
+    assertType<
+      Equal<
+        JestEntry.UseSystemHeaderItemsResult,
+        Main.UseSystemHeaderItemsResult
+      >
+    >();
     assertType<Equal<DifferentTypes, never>>();
   });
 

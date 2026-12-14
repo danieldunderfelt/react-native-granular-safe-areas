@@ -26,8 +26,8 @@ function spring(to: number) {
 /**
  * A layout like the one in the README's screenshot: a custom header, a scrolling list of cards with a badge, and
  * floating controls. It shows each behavior: the list content keeps clear of the whole column (the default), the
- * floating controls avoid only what's beside them (`granular`), and the badges follow their cards as they scroll
- * (`granular="dynamic"`). The next flight bar at the bottom is an accessory: the list ends above it, while the
+ * floating controls avoid only what's beside them (`tracking="regions"`), and the badges follow their cards as they scroll
+ * (`tracking="dynamic"`). The next flight bar at the bottom is an accessory: the list ends above it, while the
  * overlays opened from the list cover it and ignore it. The header uses manual insets, and its back button
  * `SystemBackButton`.
  */
@@ -40,7 +40,7 @@ export function TripScreen() {
   // Manual: the header is a full-width strip at the top, so describe it and apply the insets by hand.
   const header = useSafeAreaInsetsFor(
     { top: 0, height: top + HEADER_HEIGHT },
-    { avoid, granular: true }
+    { avoid, tracking: 'regions' }
   );
 
   return (
@@ -87,7 +87,7 @@ export function TripScreen() {
 
       {/* Moved clear of whatever is beside it, and only then. */}
       <SafeAreaView
-        granular
+        tracking="regions"
         mode="offset"
         edges={['right', 'bottom']}
         spacing={8}
@@ -105,7 +105,7 @@ export function TripScreen() {
       */}
       <SafeAreaView
         accessory
-        granular
+        tracking="regions"
         edges={['left', 'right', 'bottom']}
         avoid={avoid}
         style={styles.dock}
@@ -167,7 +167,7 @@ function TripList({ top }: { top: number }) {
             </View>
             {/* Dynamic: the badge follows its card, and springs in only while it passes a region. */}
             <AnimatedSafeAreaView
-              granular="dynamic"
+              tracking="dynamic"
               mode="offset"
               edges={['left', 'right']}
               spacing={4}

@@ -7,7 +7,9 @@ import {
 import { Platform } from 'react-native';
 import { getVerticalBar } from './geometry';
 import {
+  autoHeaderBudget,
   collapseVerticalHeaderItems,
+  headerItemsResult,
   verticalHeaderSlotBudget,
   type OverflowMenuOptions,
 } from './headerOverflow';
@@ -112,17 +114,20 @@ export type UseSystemHeaderItemsOptions<
    * to `false`.
    */
   fallback?: Partial<Options>;
-  /** `false` always uses `fallback`. Defaults to `true`. */
+  /** `false` selects `fallback`. A blurred route can keep its native header until focus returns. Defaults to `true`. */
   enabled?: boolean;
 };
 
-export type UseSystemHeaderItemsResult = {
+export type UseSystemHeaderItemsResult<Item = SystemHeaderItem> = {
   /**
-   * `true` while the system shows the back button and the items in its own controls. Hide your own back button and
-   * header buttons then: the screen has a native header, transparent and empty, whose controls UIKit puts in the
-   * vertical bar.
+   * Whether the native header is active. With automatic sizing, also check the omitted items
+   * before hiding your own actions. A visible header can have no room left for a button.
    */
-  shown: boolean;
+  readonly shown: boolean;
+  /** Original left buttons and menus omitted when `'auto'` has no room for an overflow button. */
+  readonly omittedLeftItems: readonly Item[];
+  /** Original right buttons and menus omitted when `'auto'` has no room for an overflow button. */
+  readonly omittedRightItems: readonly Item[];
 };
 
 /**
@@ -223,10 +228,11 @@ type FocusAwareNavigation = HeaderNavigation & {
  *
  * ```tsx
  * const navigation = useNavigation();
- * const { shown } = useSystemHeaderItems(navigation, {
+ * const { shown, omittedRightItems } = useSystemHeaderItems(navigation, {
+ *   maxVerticalItems: 'auto',
  *   headerRightItems: [{ type: 'button', label: 'Share', icon: { type: 'sfSymbol', name: 'square.and.arrow.up' }, onPress: share }],
  * });
- * return <MyHeader back={!shown} actions={!shown} />;
+ * return <MyHeader back={!shown} actions={!shown || omittedRightItems.length > 0} />;
  * ```
  *
  * It sets the screen's options, so don't set the same header options elsewhere for that screen; put them in `fallback`.
@@ -240,13 +246,9 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     HeaderItemOf<NavigationOptionsOf<Nav>>,
     NavigationOptionsOf<Nav>
   > = {}
-): UseSystemHeaderItemsResult {
+): UseSystemHeaderItemsResult<HeaderItemOf<NavigationOptionsOf<Nav>>> {
   const store = useGranularSafeAreaStore();
-  const {
-    enabled = true,
-    headerBackVisible = true,
-    maxVerticalItems,
-  } = options;
+  const { enabled = true } = options;
   const hasVerticalBar = useHasVerticalBar();
   const nav = navigation as FocusAwareNavigation;
   const isFocused =
@@ -268,10 +270,9 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   }, [nav, held, release]);
 
   const getAutoBudget = () => {
-    if (maxVerticalItems !== 'auto') return null;
-    const { metrics, fallbackToBands } = store.getSnapshot();
-    if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return null;
-    return verticalHeaderSlotBudget(metrics, headerBackVisible);
+    return shown
+      ? autoHeaderBudget(store.getSnapshot().metrics, options)
+      : null;
   };
   const autoBudget = useSyncExternalStore(
     store.subscribe,
@@ -287,7 +288,7 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
     adapter.commit(options, shown, autoBudget);
   });
   useLayoutEffect(() => adapter.dispose, [adapter]);
-  return { shown };
+  return headerItemsResult({ options, shown, autoBudget });
 }
 
 /** Keep the options and live callbacks of each navigation object independent. */

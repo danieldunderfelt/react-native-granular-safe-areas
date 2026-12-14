@@ -20,8 +20,8 @@ export function placementInsets(
   return safeAreaViewInsets(placementToRect(placement, metrics), {
     regions,
     bands,
-    granular: options.granular,
-    avoidScrollingEdges: options.avoidScrollingEdges,
+    tracking: options.tracking,
+    scrollEdges: options.scrollEdges,
     scroll: {
       vertical: options.scrollable === 'vertical',
       horizontal: options.scrollable === 'horizontal',

@@ -186,7 +186,7 @@ describe('AnimatedSafeAreaView (JS-measured path)', () => {
       <SafeAreaScope mock={duo}>
         <AnimatedSafeAreaView
           testID="badge"
-          granular="dynamic"
+          tracking="dynamic"
           mode="offset"
           edges={['right']}
           onInsetsChange={onInsetsChange}
@@ -267,7 +267,7 @@ describe('AnimatedSafeAreaView (JS-measured path)', () => {
       <SafeAreaScope mock={inner}>
         <AnimatedSafeAreaView
           testID="header"
-          granular
+          tracking="regions"
           edges={['left', 'right']}
           spacing={16}
           style={{ paddingTop: 90, paddingHorizontal: 16 }}
@@ -294,7 +294,7 @@ test('swap external shared value after layout', () => {
         mode="none"
         insets={value as never}
         testID="badge"
-        granular
+        tracking="regions"
         edges={['right']}
       />
     </SafeAreaScope>
@@ -320,7 +320,7 @@ test('a measured animated pill holds its padding when growing towards a region',
         <AnimatedSafeAreaView
           testID="badge"
           edges={['right']}
-          granular
+          tracking="regions"
           onInsetsChange={onInsetsChange}
         />
       </SafeAreaScope>,
@@ -347,7 +347,7 @@ test('intermediate CSS padding and spring overshoot keep the original target', (
         <AnimatedSafeAreaView
           testID="badge"
           edges={['right']}
-          granular
+          tracking="regions"
           onInsetsChange={onInsetsChange}
         />
       </SafeAreaScope>,

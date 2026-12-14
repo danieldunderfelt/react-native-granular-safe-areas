@@ -309,7 +309,7 @@ describe('the rounded corners at the ends of a broken-down column', () => {
       regions,
       bands: buildRegions(metrics, { granular: false }),
       bounds: { width: 678, height: 466 },
-      granular: true,
+      tracking: 'regions' as const,
     };
     // An element in the top-right corner moves down past it, as UIKit's bar items do, not out of the column.
     expect(
@@ -531,9 +531,9 @@ describe('safeAreaViewInsets', () => {
       expect(view(card).right).toBe(450 - 382);
     });
 
-    it('gives the same result as granular next to the status cluster', () => {
+    it('gives the same result as region tracking next to the status cluster', () => {
       expect(view(badgeAt(150))).toEqual(
-        view(badgeAt(150), { granular: true })
+        view(badgeAt(150), { tracking: 'regions' })
       );
     });
 
@@ -554,15 +554,15 @@ describe('safeAreaViewInsets', () => {
     });
   });
 
-  describe('granular', () => {
+  describe('regions', () => {
     it('leaves the free stretch of the column alone', () => {
       const card = { x: 16, y: 230, width: 434, height: 180 };
-      expect(view(card, { granular: true }).right).toBe(0);
+      expect(view(card, { tracking: 'regions' }).right).toBe(0);
     });
 
     it('pushes in only what is beside a region', () => {
-      expect(view(badgeAt(150), { granular: true }).right).toBe(438 - 382);
-      expect(view(badgeAt(500), { granular: true }).right).toBe(438 - 382);
+      expect(view(badgeAt(150), { tracking: 'regions' }).right).toBe(438 - 382);
+      expect(view(badgeAt(500), { tracking: 'regions' }).right).toBe(438 - 382);
     });
   });
 
@@ -589,9 +589,9 @@ describe('safeAreaViewInsets', () => {
       expect(view(row, { scroll: vertical }).bottom).toBe(0);
     });
 
-    it('avoids whole bands even when granular, since its position along the axis is not fixed', () => {
+    it('avoids whole bands with region tracking, since its position along the axis is not fixed', () => {
       const card = { x: 16, y: 230, width: 434, height: 180 };
-      expect(view(card, { granular: true, scroll: vertical }).right).toBe(
+      expect(view(card, { tracking: 'regions', scroll: vertical }).right).toBe(
         450 - 382
       );
     });
@@ -599,7 +599,7 @@ describe('safeAreaViewInsets', () => {
 
   describe('dynamic', () => {
     it('pushes a scrolling badge in only while it passes a region', () => {
-      const dynamic = { dynamic: true, scroll: vertical };
+      const dynamic = { tracking: 'dynamic', scroll: vertical } as const;
       expect(view(badgeAt(150), dynamic).right).toBe(438 - 382);
       expect(view(badgeAt(300), dynamic).right).toBe(0);
       expect(view(badgeAt(500), dynamic).right).toBe(438 - 382);
@@ -609,12 +609,12 @@ describe('safeAreaViewInsets', () => {
 
     it('does not stick to the bottom inset as it scrolls past it', () => {
       expect(
-        view(badgeAt(650), { dynamic: true, scroll: vertical }).bottom
+        view(badgeAt(650), { tracking: 'dynamic', scroll: vertical }).bottom
       ).toBe(0);
     });
 
     it('avoids what it overlaps right now outside scroll views too', () => {
-      expect(view(badgeAt(300), { dynamic: true }).right).toBe(0);
+      expect(view(badgeAt(300), { tracking: 'dynamic' }).right).toBe(0);
     });
 
     it('lets dynamic cards in a horizontal carousel avoid the side column when requesting horizontal edges', () => {
@@ -623,7 +623,7 @@ describe('safeAreaViewInsets', () => {
       // Overlapping the Duo right status cluster (x=382..466, y=0..174) -> pushes in by overlap.
       expect(
         view(cardAt(160), {
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: horizontal,
           edges: ['left', 'right'],
         }).right
@@ -631,7 +631,7 @@ describe('safeAreaViewInsets', () => {
       // Scrolled clear of the right column -> zero.
       expect(
         view(cardAt(80), {
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: horizontal,
           edges: ['right'],
         }).right
@@ -640,34 +640,50 @@ describe('safeAreaViewInsets', () => {
       // to the vertical scroll view.
       expect(
         view(cardAt(160), {
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: { vertical: true, horizontal: true },
           edges: ['left', 'right'],
         })
       ).toEqual({ top: 0, right: 440 - 382, bottom: 0, left: 0 });
     });
 
-    it('keeps scrolling edges when avoidScrollingEdges is set (dynamic and static)', () => {
+    it('keeps scrolling edges with explicit avoid for dynamic and static tracking', () => {
       const horizontal = { vertical: false, horizontal: true };
       const card = { x: 160, y: 40, width: 280, height: 120 };
       // Dynamic with default all-four edges.
       expect(
         view(card, {
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: horizontal,
-          avoidScrollingEdges: true,
+          scrollEdges: 'avoid',
         }).right
       ).toBe(440 - 382);
       // Static view in a horizontal scroll view avoids the full side band when opted in.
       expect(
         view(card, {
           scroll: horizontal,
-          avoidScrollingEdges: true,
+          scrollEdges: 'avoid',
         }).right
       ).toBe(84);
-      // Encoded in bit 4 (16) of the native edges mask.
-      expect(edgeMask(['right'])).toBe(2);
-      expect(edgeMask(['right'], true)).toBe(18);
+    });
+
+    it('lets ignore override automatic single-axis avoidance only on a scrolling axis', () => {
+      const badge = badgeAt(150);
+      const options = {
+        tracking: 'dynamic',
+        edges: ['right'],
+        scrollEdges: 'ignore',
+      } as const;
+      const nested = { vertical: true, horizontal: true };
+      expect(view(badge, options).right).toBe(56);
+      expect(view(badge, { ...options, scroll: vertical }).right).toBe(56);
+      expect(view(badge, { ...options, scroll: nested }).right).toBe(0);
+      expect(
+        view(badge, { ...options, scroll: nested, scrollEdges: 'auto' }).right
+      ).toBe(56);
+      expect(
+        view(badge, { ...options, scroll: nested, scrollEdges: 'avoid' }).right
+      ).toBe(56);
     });
 
     it('clears both scrolling edges for a static view, which can scroll under either', () => {
@@ -678,7 +694,7 @@ describe('safeAreaViewInsets', () => {
         bands: buildRegions(iPhone, { granular: false }),
         bounds: iPhone,
         scroll: vertical,
-        avoidScrollingEdges: true,
+        scrollEdges: 'avoid' as const,
       };
       expect(safeAreaViewInsets(row, options)).toEqual({
         top: 62,
@@ -691,7 +707,9 @@ describe('safeAreaViewInsets', () => {
         safeAreaViewInsets(row, { ...options, edges: ['bottom'] })
       ).toEqual({ top: 0, right: 0, bottom: 34, left: 0 });
       // A dynamic row only clears what it passes.
-      expect(safeAreaViewInsets(row, { ...options, dynamic: true })).toEqual({
+      expect(
+        safeAreaViewInsets(row, { ...options, tracking: 'dynamic' })
+      ).toEqual({
         top: 0,
         right: 0,
         bottom: 0,
@@ -751,7 +769,7 @@ describe('what covers a view', () => {
     const button = { x: 16, y: 800, width: 370, height: 50 };
     expect(onPhone(button, { covers: nothingBelow }).bottom).toBe(850 - 840);
     expect(
-      onPhone(button, { covers: nothingBelow, granular: true }).bottom
+      onPhone(button, { covers: nothingBelow, tracking: 'regions' }).bottom
     ).toBe(850 - 840);
   });
 
@@ -793,7 +811,7 @@ describe('what covers a view', () => {
       expect(
         onDuo(
           { x: 316, y: 500, width: 122, height: 24 },
-          { covers: nothingBelow, visible: modal, granular: true }
+          { covers: nothingBelow, visible: modal, tracking: 'regions' }
         ).right
       ).toBe(0);
     });
@@ -802,8 +820,10 @@ describe('what covers a view', () => {
       const card = { x: 16, y: 230, width: 434, height: 180 };
       expect(onDuo(card).right).toBe(450 - 382);
       expect(
-        onDuo({ x: 316, y: 500, width: 122, height: 24 }, { granular: true })
-          .right
+        onDuo(
+          { x: 316, y: 500, width: 122, height: 24 },
+          { tracking: 'regions' }
+        ).right
       ).toBe(438 - 382);
     });
   });
@@ -813,8 +833,10 @@ describe('what covers a view', () => {
       // A row half scrolled out of a list that ends above the tab bar.
       const list = { x: 0, y: 100, width: 402, height: 600 };
       const row = { x: 0, y: 650, width: 402, height: 100 };
-      expect(onPhone(row, { granular: true }).bottom).toBe(750 - 720);
-      expect(onPhone(row, { granular: true, visible: list }).bottom).toBe(0);
+      expect(onPhone(row, { tracking: 'regions' }).bottom).toBe(750 - 720);
+      expect(onPhone(row, { tracking: 'regions', visible: list }).bottom).toBe(
+        0
+      );
     });
 
     it('sweeps scrolling content over its scroll view, not the whole screen', () => {
@@ -884,6 +906,11 @@ describe('the native side', () => {
     expect(edgeMask(['left', 'right'])).toBe(10);
     expect(edgeMask(['right', 'right'])).toBe(2);
     expect(edgeMask([])).toBe(0);
+    expect(edgeMask(['right'], 'auto')).toBe(2);
+    expect(edgeMask(['right'], 'avoid')).toBe(18);
+    expect(edgeMask(['right'], 'ignore')).toBe(34);
+    expect(edgeMask(['left', 'top', 'left'], 'ignore')).toBe(41);
+    expect(edgeMask([], 'ignore')).toBe(32);
   });
 });
 
@@ -1374,7 +1401,7 @@ describe('iPad window controls', () => {
         {
           regions,
           bands: buildRegions(window, { granular: false }),
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: { vertical: true, horizontal: false },
           bounds: windowBounds,
         }
@@ -1389,7 +1416,7 @@ describe('iPad window controls', () => {
         {
           regions,
           bands: buildRegions(window, { granular: false }),
-          dynamic: true,
+          tracking: 'dynamic',
           scroll: { vertical: false, horizontal: true },
           bounds: windowBounds,
         }
@@ -1577,7 +1604,7 @@ describe('getSystemControls on the iPhone Duo', () => {
       regions: buildRegions(noBars),
       bands: buildRegions(noBars, { granular: false }),
       bounds: { width: noBars.width, height: noBars.height },
-      granular: true,
+      tracking: 'regions' as const,
       edges: ['right'] as const,
     };
     // Top-right and middle stretches are clear without bars.
@@ -1835,7 +1862,7 @@ describe('iPhone Duo inner display Split View', () => {
           regions: tabRegions,
           bands: tabBands,
           bounds: splitBounds,
-          granular: false,
+          tracking: 'bands',
           edges: ['top', 'left', 'right'],
         }
       )
@@ -1848,7 +1875,7 @@ describe('iPhone Duo inner display Split View', () => {
           regions: tabRegions,
           bands: tabBands,
           bounds: splitBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right', 'bottom'],
         }
       )
@@ -1862,7 +1889,7 @@ describe('iPhone Duo inner display Split View', () => {
           regions: tabRegions,
           bands: tabBands,
           bounds: splitBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['top', 'left', 'right'],
         }
       )
@@ -2072,7 +2099,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 56 },
-        { regions, bands, bounds: pBounds, granular: true }
+        { regions, bands, bounds: pBounds, tracking: 'regions' }
       )
     ).toEqual({ top: 0, right: 144, bottom: 0, left: 16 });
     // 48 pt header row placed at `sharedTopBand.center - 48 / 2 = 24` moves horizontally past the cluster.
@@ -2083,7 +2110,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
         }
       )
@@ -2095,7 +2122,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           spacing: 16,
         }
@@ -2105,14 +2132,14 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 951 },
-        { regions, bands, bounds: pBounds, granular: true }
+        { regions, bands, bounds: pBounds, tracking: 'regions' }
       )
     ).toEqual({ top: 82, right: 0, bottom: 34, left: 0 });
     // Non-granular header keeps standard top: 82.
     expect(
       safeAreaViewInsets(
         { x: 0, y: 0, width: 669, height: 56 },
-        { regions, bands, bounds: pBounds, granular: false }
+        { regions, bands, bounds: pBounds, tracking: 'bands' }
       )
     ).toEqual({ top: 82, right: 0, bottom: 0, left: 0 });
   });
@@ -2161,7 +2188,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 90, right: 16, bottom: 0, left: 16 },
         }
@@ -2176,7 +2203,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           spacing: 16,
           padding: { top: 90, right: 16, bottom: 0, left: 16 },
@@ -2192,7 +2219,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 82, right: 16, bottom: 0, left: 16 },
         }
@@ -2205,7 +2232,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 80, right: 16, bottom: 0, left: 16 },
         }
@@ -2218,7 +2245,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 24, right: 16, bottom: 0, left: 16 },
         }
@@ -2233,7 +2260,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           spacing: 16,
         }
@@ -2248,7 +2275,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           regions,
           bands,
           bounds: pBounds,
-          granular: true,
+          tracking: 'regions',
           edges: ['top', 'left', 'right'],
           padding: { top: 90, right: 16, bottom: 0, left: 16 },
         }
@@ -2265,7 +2292,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           bands,
           bounds: pBounds,
           visible: { x: 0, y: 30, width: 669, height: 921 },
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 55, right: 0, bottom: 0, left: 0 },
         }
@@ -2279,7 +2306,7 @@ describe('top-band corner status refinement and getSharedTopBand', () => {
           bands,
           bounds: pBounds,
           visible: { x: 0, y: 30, width: 669, height: 921 },
-          granular: true,
+          tracking: 'regions',
           edges: ['left', 'right'],
           padding: { top: 90, right: 0, bottom: 0, left: 0 },
         }

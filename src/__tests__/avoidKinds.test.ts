@@ -31,7 +31,10 @@ describe('avoiding kinds inside a band that stays whole', () => {
     const iPhone = fixtures.iPhone18ProPortrait;
     const screen = { x: 0, y: 0, width: 402, height: 874 };
     expect(
-      insetsOn(iPhone, screen, { granular: true, avoid: ['status', 'cutout'] })
+      insetsOn(iPhone, screen, {
+        tracking: 'regions',
+        avoid: ['status', 'cutout'],
+      })
     ).toEqual({ ...ZERO, top: 62 });
     expect(insetsOn(iPhone, screen, { avoid: ['status'] })).toEqual({
       ...ZERO,
@@ -98,8 +101,8 @@ describe('avoiding kinds inside a band that stays whole', () => {
             height: metrics.height / 4,
           };
           for (const avoid of avoidLists) {
-            for (const granular of [false, true]) {
-              const options = { bounds: metrics, avoid, granular };
+            for (const tracking of ['bands', 'regions', 'dynamic'] as const) {
+              const options = { bounds: metrics, avoid, tracking };
               expect(
                 safeAreaViewInsets(element, { regions, bands, ...options })
               ).toEqual(

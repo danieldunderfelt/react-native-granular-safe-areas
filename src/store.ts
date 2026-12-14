@@ -37,16 +37,17 @@ export function backButtonSystemImage(icon: BackButtonIcon): string {
 }
 
 /** The back button the provider shows in the vertical bar. */
-export type BackButtonState = {
+export type BackButtonState = Readonly<{
   /** Where it is, in the provider's coordinates. */
-  frame: Rect;
+  frame: Readonly<Rect>;
   icon: BackButtonIcon;
   accessibilityLabel: string;
   /** The registration it belongs to. */
   owner: number;
-};
+}>;
 
-export type GranularSafeAreaSnapshot = {
+/** Shared by all readers until the next publication. Treat its contents as immutable. */
+export type GranularSafeAreaSnapshot = Readonly<{
   /** The regions to avoid, in the provider's coordinate space. Includes the vertical bar back button when shown. */
   regions: readonly SafeAreaRegion[];
   /** The same with every inset band whole, as a regular safe area has them. What views avoid by default. */
@@ -67,7 +68,7 @@ export type GranularSafeAreaSnapshot = {
   fallbackToBands: boolean;
   /** Bumped whenever elements need to recompute: new regions, or the provider itself moved or resized. */
   version: number;
-};
+}>;
 
 export type BackButtonRegistration = {
   onPress: () => unknown;
@@ -152,7 +153,7 @@ export class GranularSafeAreaStore {
    * The vertical bar's back button slot (ignoring window-wide UIKit bars on other screens), or `null` when there is no
    * vertical bar accepting controls or while falling back to bands. Keeps its reference while unchanged.
    */
-  getBackButtonSlot = (): Rect | null => this.backButtonSlot;
+  getBackButtonSlot = (): Readonly<Rect> | null => this.backButtonSlot;
 
   subscribe = (listener: () => unknown): (() => void) => {
     this.listeners.add(listener);
@@ -162,7 +163,7 @@ export class GranularSafeAreaStore {
   };
 
   /** The provider's rectangle in the root view. Measured at most once per version, however many elements ask. */
-  getProviderRect(): Rect | null {
+  getProviderRect(): Readonly<Rect> | null {
     let cached = providerRects.get(this);
     if (cached?.version !== this.snapshot.version) {
       cached = {
@@ -199,7 +200,7 @@ export class GranularSafeAreaStore {
   }
 
   /**
-   * Forces every consumer (including `granular` and `dynamic` views) to avoid whole inset bands instead of refined
+   * Forces every consumer (including views tracking individual regions or movement) to avoid whole inset bands instead of refined
    * regions — e.g. when runtime diagnostics detect missing system controls. Pass `false` to resume granular regions.
    */
   setFallbackToBands(enabled: boolean) {

@@ -66,6 +66,32 @@ describe('GranularSafeAreaStore', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it('shares unchanged snapshot data without freezing caller-owned inputs', () => {
+    const { store } = makeStore();
+    const metrics = { ...duo, insets: { ...duo.insets } };
+    const regions = buildRegions(metrics);
+    store.publish(regions, metrics);
+    const first = store.getSnapshot();
+    expect(first.metrics).toBe(metrics);
+    expect(first.regions).toBe(regions);
+    expect(Object.isFrozen(metrics)).toBe(false);
+    expect(Object.isFrozen(metrics.insets)).toBe(false);
+    expect(Object.isFrozen(regions)).toBe(false);
+    expect(Object.isFrozen(regions[0]?.frame)).toBe(false);
+
+    store.publish(buildRegions(metrics), { ...metrics });
+    expect(store.getSnapshot()).toBe(first);
+    store.invalidateLayout();
+    const next = store.getSnapshot();
+    expect(next).not.toBe(first);
+    expect(next.version).toBe(first.version + 1);
+    expect(next.regions).toBe(first.regions);
+    expect(next.bands).toBe(first.bands);
+    expect(next.metrics).toBe(first.metrics);
+    expect(next.device).toBe(first.device);
+    expect(next.systemBars).toBe(first.systemBars);
+  });
+
   it('notifies when the system UI changes, such as the Dynamic Island growing', () => {
     const { store, listener } = makeStore();
     store.publish(buildRegions(duo), duo);

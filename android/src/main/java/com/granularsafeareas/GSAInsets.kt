@@ -36,6 +36,7 @@ internal class GSAInsets(density: Float) {
     const val BOTTOM = 4
     const val LEFT = 8
     const val AVOID_SCROLLING_EDGES = 16
+    const val IGNORE_SCROLLING_EDGES = 32
   }
 
   fun useRegions(dynamic: Boolean, granular: Boolean, axes: Int) = dynamic || (granular && axes == 0)
@@ -49,16 +50,17 @@ internal class GSAInsets(density: Float) {
       edges: Int,
       dynamic: Boolean,
   ): Int {
-    // A position along a scroll axis isn't fixed, so a view that doesn't follow it has to avoid whole bands, measured
-    // as if it covered all of the scroll view it can be seen in. Regions on the edges it scrolls towards are the
-    // scroll view's content inset's, unless `avoidScrollingEdges` is set or a dynamic view only asks for edges on that
-    // axis.
+    // Only auto lets a dynamic, single-axis request override the scroll view's content inset.
     val edgeBits = edges and (TOP or RIGHT or BOTTOM or LEFT)
-    val avoidScrolling = edges and AVOID_SCROLLING_EDGES != 0
+    fun keepAxis(axisBits: Int) = when {
+      edges and IGNORE_SCROLLING_EDGES != 0 -> false
+      edges and AVOID_SCROLLING_EDGES != 0 -> true
+      else -> dynamic && edgeBits != 0 && edgeBits and axisBits.inv() == 0
+    }
     var ignored = 0
     if (vertical) {
       val axisBits = TOP or BOTTOM
-      if (!avoidScrolling && !(dynamic && edgeBits != 0 && edgeBits and axisBits.inv() == 0)) {
+      if (!keepAxis(axisBits)) {
         ignored = ignored or axisBits
       }
       if (!dynamic) {
@@ -68,7 +70,7 @@ internal class GSAInsets(density: Float) {
     }
     if (horizontal) {
       val axisBits = LEFT or RIGHT
-      if (!avoidScrolling && !(dynamic && edgeBits != 0 && edgeBits and axisBits.inv() == 0)) {
+      if (!keepAxis(axisBits)) {
         ignored = ignored or axisBits
       }
       if (!dynamic) {

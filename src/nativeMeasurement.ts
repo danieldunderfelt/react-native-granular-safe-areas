@@ -34,7 +34,6 @@ import { accessoryCovers } from './drawOrder';
 import { useGranularSafeAreaStore } from './hooks';
 import { useContentSizeGuard } from './contentSize';
 import { useInsetsCallback } from './insetsCallback';
-import { trackingPolicy } from './resolveProps';
 import { useScrollViewAxes } from './scrollContext';
 import { useNativeRegions } from './nativeRegions';
 import { useAvoidList, useAccessoryCleanup, useMergedRef } from './viewHooks';
@@ -46,8 +45,8 @@ type NativeSafeAreaOptions = Pick<
   | 'edges'
   | 'avoid'
   | 'spacing'
-  | 'granular'
-  | 'avoidScrollingEdges'
+  | 'tracking'
+  | 'scrollEdges'
   | 'avoidUnderlying'
   | 'onInsetsChange'
   | 'accessory'
@@ -116,8 +115,8 @@ export function useNativeSafeArea({
   edges,
   avoid,
   spacing = 0,
-  granular: granularMode,
-  avoidScrollingEdges = false,
+  tracking = 'bands',
+  scrollEdges = 'auto',
   avoidUnderlying: underlying = false,
   onInsetsChange,
   accessory,
@@ -129,9 +128,7 @@ export function useNativeSafeArea({
   correction,
   holdContentSize = false,
 }: NativeSafeAreaOptions): NativeSafeArea {
-  const policy = trackingPolicy(granularMode);
-  const dynamic = policy === 'dynamic';
-  const granular = policy !== 'bands';
+  const dynamic = tracking === 'dynamic';
   const store = useGranularSafeAreaStore();
   const modes = useEdgeModes(edges);
   const kinds = useAvoidList(avoid);
@@ -267,9 +264,8 @@ export function useNativeSafeArea({
     const computed = compute(margins ? withoutMargins(rect, margins) : rect, {
       regions: snapshot.regions,
       bands: snapshot.bands,
-      granular,
-      dynamic,
-      avoidScrollingEdges,
+      tracking,
+      scrollEdges,
       covers,
       scroll: scroll ?? NO_SCROLL,
       edges: activeEdges(modes),
@@ -292,9 +288,8 @@ export function useNativeSafeArea({
   }, [
     store,
     underlying,
-    granular,
-    dynamic,
-    avoidScrollingEdges,
+    tracking,
+    scrollEdges,
     scroll,
     modes,
     kinds,
@@ -354,8 +349,8 @@ export function useNativeSafeArea({
       ref: setRef,
       ...payload,
       offsetMode,
-      edges: edgeMask(activeEdges(modes), avoidScrollingEdges),
-      granular,
+      edges: edgeMask(activeEdges(modes), scrollEdges),
+      granular: dynamic || tracking === 'regions',
       dynamic,
       underlying,
       paddings: padding,

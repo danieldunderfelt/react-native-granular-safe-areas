@@ -37,7 +37,8 @@ export function TripDetailsScreen() {
   // On the Duo the top inset is 0, but the display's corners are round: keep the buttons clear of them.
   const buttonTop = Math.max(top + 8, 24);
   const share = () => Alert.alert(`Share ${trip.route}`);
-  const { shown } = useSystemHeaderItems(navigation, {
+  const { shown, omittedRightItems } = useSystemHeaderItems(navigation, {
+    maxVerticalItems: 'auto',
     headerRightItems: [
       {
         type: 'button',
@@ -78,33 +79,33 @@ export function TripDetailsScreen() {
         </SafeAreaView>
       </ScrollView>
 
-      {/* Where the system shows its own buttons, these give way. */}
       {shown ? null : (
-        <>
-          <Pressable
-            accessibilityLabel="Back"
-            onPress={() => navigation.goBack()}
-            style={[styles.floating, styles.back, { top: buttonTop }]}
-          >
-            <Text style={styles.floatingText}>‹</Text>
-          </Pressable>
-          <SafeAreaView
-            granular
-            mode="offset"
-            edges={['right']}
-            spacing={8}
-            avoid={avoid}
-            style={[styles.floating, styles.share, { top: buttonTop }]}
-          >
-            <Pressable accessibilityLabel="Share" onPress={share}>
-              <Text style={styles.floatingText}>⇪</Text>
-            </Pressable>
-          </SafeAreaView>
-        </>
+        <Pressable
+          accessibilityLabel="Back"
+          onPress={() => navigation.goBack()}
+          style={[styles.floating, styles.back, { top: buttonTop }]}
+        >
+          <Text style={styles.floatingText}>‹</Text>
+        </Pressable>
       )}
+      {/* Keep Share reachable when the native column has no room for it. */}
+      {!shown || omittedRightItems.length > 0 ? (
+        <SafeAreaView
+          tracking="regions"
+          mode="offset"
+          edges={['right']}
+          spacing={8}
+          avoid={avoid}
+          style={[styles.floating, styles.share, { top: buttonTop }]}
+        >
+          <Pressable accessibilityLabel="Share" onPress={share}>
+            <Text style={styles.floatingText}>⇪</Text>
+          </Pressable>
+        </SafeAreaView>
+      ) : null}
 
       <SafeAreaView
-        granular
+        tracking="regions"
         edges={['left', 'right', 'bottom']}
         avoid={avoid}
         style={styles.dock}

@@ -2,6 +2,7 @@ import { fixtures } from '../fixtures';
 import { getSystemControls } from '../geometry';
 import {
   collapseVerticalHeaderItems,
+  headerItemsResult,
   selectHeaderItems,
   verticalHeaderSlotBudget,
 } from '../headerOverflow';
@@ -53,6 +54,35 @@ describe('verticalHeaderSlotBudget', () => {
 });
 
 describe('collapseVerticalHeaderItems', () => {
+  it('separates actions available in overflow from actions with no slot', () => {
+    const first = button('A');
+    const second = button('B');
+    const menu = { type: 'menu', label: 'Filters', menu: { items: [] } };
+    const options = {
+      maxVerticalItems: 'auto' as const,
+      headerLeftItems: [first, second],
+      headerRightItems: [
+        custom,
+        { type: 'spacing', spacing: 8 },
+        menu,
+        { type: 'menu' },
+        first,
+      ],
+    };
+    const visible = selectHeaderItems<unknown>(options, 3);
+    expect(visible.headerLeftItems).toMatchObject([{ type: 'menu' }]);
+    expect(visible.headerRightItems).toEqual([custom, { type: 'menu' }]);
+    const result = headerItemsResult<unknown>({
+      options,
+      shown: true,
+      autoBudget: 3,
+    });
+    expect(result.omittedLeftItems).toEqual([]);
+    expect(result.omittedRightItems).toEqual([menu, first]);
+    expect(result.omittedRightItems[0]).toBe(menu);
+    expect(result.omittedRightItems[1]).toBe(first);
+  });
+
   it("leaves only the items that can't go into a menu when there's no room at all", () => {
     expect(
       collapseVerticalHeaderItems(

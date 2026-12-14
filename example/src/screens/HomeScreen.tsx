@@ -41,7 +41,7 @@ const DEMOS: {
   {
     route: 'Moving',
     title: 'Moving elements',
-    detail: 'Default, granular and dynamic on an animated container',
+    detail: 'Bands, regions and dynamic on an animated container',
   },
   {
     route: 'Tabs',

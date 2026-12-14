@@ -155,7 +155,7 @@ const anchorScopeIds = (tree: ReactTestRenderer) =>
     .map((node) => node.props.scopeId as unknown);
 
 function StyledProbe({ testID }: { testID: string }) {
-  const safeArea = useSafeAreaStyle({ granular: true });
+  const safeArea = useSafeAreaStyle({ tracking: 'regions' });
   return <View testID={testID}>{safeArea.probe}</View>;
 }
 
@@ -173,7 +173,7 @@ describe('scopeId', () => {
     const tree = render(
       <>
         <SafeAreaView testID="view" />
-        <SafeAreaView testID="dynamic" granular="dynamic" />
+        <SafeAreaView testID="dynamic" tracking="dynamic" />
         <AnimatedSafeAreaView testID="animated" />
         <StyledProbe testID="styled" />
         <SystemBackButton onPress={() => {}} />
@@ -191,7 +191,7 @@ describe('scopeId', () => {
       <SafeAreaScope testID="scope">
         <SafeAreaView testID="view" />
         <SafeAreaView testID="accessory" accessory />
-        <AnimatedSafeAreaView testID="animated" granular="dynamic" />
+        <AnimatedSafeAreaView testID="animated" tracking="dynamic" />
         <StyledProbe testID="styled" />
         <SystemBackButton onPress={() => {}} />
       </SafeAreaScope>

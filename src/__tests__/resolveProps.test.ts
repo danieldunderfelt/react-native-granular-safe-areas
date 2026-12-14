@@ -36,13 +36,13 @@ describe('resolveSafeAreaProps', () => {
     expect(
       resolveSafeAreaProps(
         { mode: 'offset' as const, testID: 'row' },
-        { edges: ['left', 'right'], granular: true, mode: 'padding' }
+        { edges: ['left', 'right'], tracking: 'regions', mode: 'padding' }
       )
     ).toEqual({
       mode: 'offset',
       testID: 'row',
       edges: ['left', 'right'],
-      granular: true,
+      tracking: 'regions',
     });
   });
 
@@ -91,52 +91,53 @@ describe('resolveSafeAreaProps', () => {
     expect(resolveSafeAreaProps({}, {})).toEqual({});
   });
 
-  it('takes spacing and granular from the defaults too', () => {
+  it('takes spacing and tracking from the defaults too', () => {
     expect(
       resolveSafeAreaProps(
         { edges: ['right'] },
-        { spacing: 16, granular: 'dynamic' }
+        { spacing: 16, tracking: 'dynamic' }
       )
     ).toEqual({
       edges: { top: 'off', right: 'maximum', bottom: 'off', left: 'off' },
       spacing: 16,
-      granular: 'dynamic',
+      tracking: 'dynamic',
     });
     // The view's own props win.
     expect(
       resolveSafeAreaProps(
-        { granular: false, spacing: 4 },
-        { granular: 'dynamic', spacing: 16 }
+        { tracking: 'bands', spacing: 4 },
+        { tracking: 'dynamic', spacing: 16 }
       )
-    ).toMatchObject({ granular: false, spacing: 4 });
+    ).toMatchObject({ tracking: 'bands', spacing: 4 });
   });
 
-  it('only defaults edges, mode, granular, avoid and spacing', () => {
+  it('only defaults edges, mode, tracking, scrollEdges, avoid and spacing', () => {
     const defaults = {
       edges: ['left'],
       mode: 'margin',
-      granular: true,
+      tracking: 'regions',
       avoid: ['status'],
       spacing: 0,
-      avoidScrollingEdges: true,
+      scrollEdges: 'avoid',
       avoidUnderlying: true,
     } as const;
-    expect(resolveSafeAreaProps({}, defaults as never)).toEqual({
+    expect(resolveSafeAreaProps({}, defaults)).toEqual({
       edges: ['left'],
       mode: 'margin',
-      granular: true,
+      tracking: 'regions',
       avoid: ['status'],
       spacing: 0,
+      scrollEdges: 'avoid',
     });
   });
 
   it('nests defaults', () => {
     expect(
       mergeDefaults(
-        { edges: ['left', 'right'], granular: true },
-        { granular: 'dynamic', spacing: 8 }
+        { edges: ['left', 'right'], tracking: 'regions' },
+        { tracking: 'dynamic', spacing: 8 }
       )
-    ).toEqual({ edges: ['left', 'right'], granular: 'dynamic', spacing: 8 });
+    ).toEqual({ edges: ['left', 'right'], tracking: 'dynamic', spacing: 8 });
   });
 });
 
@@ -155,7 +156,7 @@ describe('spacing, wherever the padding lives', () => {
       {
         regions,
         bands,
-        granular: true,
+        tracking: 'regions',
         edges: ['right'],
         spacing: props.spacing,
         bounds: duo,
@@ -185,7 +186,7 @@ describe('spacing, wherever the padding lives', () => {
       {
         regions,
         bands,
-        granular: true,
+        tracking: 'regions',
         edges: ['right'],
         spacing: 16,
         bounds: duo,
@@ -246,7 +247,7 @@ describe('spacing, wherever the padding lives', () => {
         const insets = safeAreaViewInsets(unadjusted, {
           regions,
           bands,
-          granular: true,
+          tracking: 'regions',
           edges: ['right'],
           spacing,
           bounds: duo,

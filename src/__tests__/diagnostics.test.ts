@@ -10,7 +10,7 @@ import type { GranularSafeAreaMetrics } from '../types';
 
 /** Real physical iPhone Duo (`iPhone19,4`, iOS 27.2) diagnostics captured on the HeaderItems screen. */
 function duoHeaderItemsDiagnostics() {
-  const metrics: GranularSafeAreaMetrics = {
+  const metrics = {
     ...fixtures.iPhoneDuoOuterPortrait,
     idiom: 'phone',
     horizontalSizeClass: 'compact',
@@ -21,7 +21,7 @@ function duoHeaderItemsDiagnostics() {
     ],
     barContainersVisible: true,
     barItemsKnown: true,
-  };
+  } satisfies GranularSafeAreaMetrics;
   return {
     library: 'react-native-granular-safe-areas',
     device: { machine: 'iPhone19,4', model: 'iPhone', systemVersion: '27.2' },
@@ -119,12 +119,12 @@ function duoHeaderItemsDiagnostics() {
 
 /** Real physical iPhone Duo (`iPhone19,4`, iOS 27.2) diagnostics captured on the Tabs screen. */
 function duoTabsDiagnostics() {
-  const metrics: GranularSafeAreaMetrics = {
+  const metrics = {
     ...fixtures.iPhoneDuoOuterPortraitWithTabBar,
     idiom: 'phone',
     horizontalSizeClass: 'compact',
     systemBars: [{ x: 394, y: 492, width: 48, height: 162, owner: 8 }],
-  };
+  } satisfies GranularSafeAreaMetrics;
   return {
     library: 'react-native-granular-safe-areas',
     device: { machine: 'iPhone19,4', model: 'iPhone', systemVersion: '27.2' },

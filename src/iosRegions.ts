@@ -456,7 +456,7 @@ function refineTopBand(
  * Where a custom header or toolbar can share the top safe-area band alongside a corner status cluster (as on the
  * iPhone Duo inner display in portrait, or folded in horizontal-bar mode).
  */
-export type SharedTopBand = {
+export type SharedTopBand = Readonly<{
   /** Height of the top safe-area band (`metrics.insets.top`). */
   height: number;
   /** Horizontal inset to leave clear on the left edge (non-zero when the status cluster sits in the top-left). */
@@ -468,7 +468,7 @@ export type SharedTopBand = {
    * Place a row of height `h` at `top = center - h / 2` to sit level with the status items.
    */
   center: number;
-};
+}>;
 
 /**
  * Returns the shared top-band geometry when the top safe area only holds a single corner status cluster, or `null`

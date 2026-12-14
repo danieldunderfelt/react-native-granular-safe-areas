@@ -92,8 +92,10 @@ function Probe({ onRender }: { onRender: (value: unknown) => void }) {
   onRender({
     edge,
     controls,
-    header: useSafeAreaInsetsFor({ top: 0, height: 56 }, { granular: true })
-      .right,
+    header: useSafeAreaInsetsFor(
+      { top: 0, height: 56 },
+      { tracking: 'regions' }
+    ).right,
     deviceType: type,
     devicePosture: posture,
   });
@@ -506,7 +508,7 @@ describe('the Jest mock', () => {
         mode="none"
         edges={['right', 'bottom']}
         spacing={16}
-        granular="dynamic"
+        tracking="dynamic"
       >
         {({ insets, style }) => {
           seen({
@@ -1021,7 +1023,7 @@ describe('AnimatedSafeAreaView in the Jest mock', () => {
       <AnimatedSafeAreaView
         testID="animated"
         edges={['right']}
-        granular="dynamic"
+        tracking="dynamic"
         accessory
         insets={insets as import('../jest').AnimatedSafeAreaViewProps['insets']}
         transition={transition}
@@ -1192,14 +1194,16 @@ describe('useSystemHeaderItems in the Jest mock', () => {
       return null;
     }
     const badge = { type: 'custom' as const, element: <Badge /> };
+    const actions = [
+      { type: 'button' as const, label: 'A', onPress: () => {} },
+      { type: 'button' as const, label: 'B', onPress: () => {} },
+    ];
+    let result!: jestEntry.UseSystemHeaderItemsResult;
     function CrowdedScreen() {
-      useSystemHeaderItems(navigation, {
+      result = useSystemHeaderItems(navigation, {
         maxVerticalItems: 'auto',
         headerLeftItems: [badge],
-        headerRightItems: [
-          { type: 'button', label: 'A', onPress: () => {} },
-          { type: 'button', label: 'B', onPress: () => {} },
-        ],
+        headerRightItems: actions,
       });
       return null;
     }
@@ -1215,6 +1219,13 @@ describe('useSystemHeaderItems in the Jest mock', () => {
     const items = getSystemHeaderItems()!;
     expect(items.headerLeftItems).toEqual([badge]);
     expect(items.headerRightItems).toEqual([]);
+    expect(result.omittedLeftItems).toEqual([]);
+    expect(result.omittedRightItems).toEqual(actions);
+    expect(result.omittedRightItems[0]).toBe(actions[0]);
+    const empty = result.omittedLeftItems;
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortrait));
+    expect(result.omittedRightItems).toBe(empty);
+    expect(getSystemHeaderItems()?.headerRightItems).toHaveLength(2);
   });
 });
 

@@ -10,6 +10,11 @@ export { metricsWindowId } from './windowMetrics';
 
 type Json = Record<string, unknown>;
 
+/** Only this decoder fills in optional fields before publishing the completed snapshot. */
+type MetricsDraft = {
+  -readonly [K in keyof GranularSafeAreaMetrics]: GranularSafeAreaMetrics[K];
+};
+
 const isObject = (v: unknown): v is Json =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | null =>
@@ -141,7 +146,7 @@ export function parseMetricsObject(
     data.platform !== 'android' &&
     data.platform !== 'web'
   ) {
-    const plain = metricsFromInsets(width, height, insets, 'web');
+    const plain: MetricsDraft = metricsFromInsets(width, height, insets, 'web');
     if (typeof data.deviceModel === 'string' && data.deviceModel.length > 0) {
       plain.deviceModel = data.deviceModel;
     }
@@ -154,7 +159,7 @@ export function parseMetricsObject(
     return withWindowId(plain, data.windowId);
   }
 
-  const metrics: GranularSafeAreaMetrics = {
+  const metrics: MetricsDraft = {
     platform:
       data.platform === 'android' || data.platform === 'web'
         ? data.platform

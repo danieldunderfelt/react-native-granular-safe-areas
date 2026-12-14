@@ -24,7 +24,7 @@ export function EdgeMarkers() {
       {Array.from({ length: count }, (_, row) => (
         <SafeAreaView
           key={row}
-          granular
+          tracking="regions"
           mode="offset"
           edges={[edge]}
           spacing={4}

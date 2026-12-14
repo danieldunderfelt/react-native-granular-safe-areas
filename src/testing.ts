@@ -46,5 +46,7 @@ export type {
   GranularSafeAreaMetrics,
   ReservedRegionFrame,
   SafeAreaRegion,
+  SafeAreaScrollEdges,
+  SafeAreaTracking,
   SystemBarFrame,
 } from './types';

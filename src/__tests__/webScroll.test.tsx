@@ -117,7 +117,7 @@ describe('dynamic SafeAreaView on the web', () => {
         <GranularSafeAreaContext.Provider value={store}>
           <SafeAreaView
             testID="badge"
-            granular="dynamic"
+            tracking="dynamic"
             mode="offset"
             edges={['right']}
             onInsetsChange={onInsetsChange}
@@ -238,4 +238,45 @@ test('web accessory regions honor ancestor opacity, partial clipping and provide
   });
   style.opacity = '0';
   expect(visibleAccessory(node as never, frame, provider)).toBeNull();
+});
+
+test('dynamic web views recompute when ignore overrides the automatic single-axis policy', () => {
+  const store = new GranularSafeAreaStore(
+    () => SCREEN,
+    () => {}
+  );
+  store.publish(buildRegions(duo), duo);
+  const onInsetsChange = jest.fn();
+  const view = (scrollEdges: 'ignore' | 'auto' | 'avoid') => (
+    <GranularSafeAreaContext.Provider value={store}>
+      <SafeAreaView
+        edges={['bottom']}
+        tracking="dynamic"
+        scrollEdges={scrollEdges}
+        onInsetsChange={onInsetsChange}
+      />
+    </GranularSafeAreaContext.Provider>
+  );
+  let tree!: ReactTestRenderer;
+  act(() => {
+    tree = create(view('auto'), {
+      createNodeMock: () => ({
+        getBoundingClientRect: () => SCREEN,
+        parentElement: {
+          parentElement: null,
+          scrollHeight: 1000,
+          clientHeight: 678,
+        },
+      }),
+    });
+  });
+  try {
+    expect(onInsetsChange.mock.lastCall[0].bottom).toBe(34);
+    act(() => tree.update(view('ignore')));
+    expect(onInsetsChange.mock.lastCall[0].bottom).toBe(0);
+    act(() => tree.update(view('avoid')));
+    expect(onInsetsChange.mock.lastCall[0].bottom).toBe(34);
+  } finally {
+    act(() => tree.unmount());
+  }
 });

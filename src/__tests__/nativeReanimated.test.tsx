@@ -212,7 +212,7 @@ describe('AnimatedSafeAreaView on iOS and Android', () => {
     const view = (insets: typeof first) => (
       <AnimatedSafeAreaView
         testID="badge"
-        granular="dynamic"
+        tracking="dynamic"
         mode="none"
         edges={['right']}
         insets={insets as never}
@@ -231,7 +231,7 @@ describe('AnimatedSafeAreaView on iOS and Android', () => {
     const view = (onInsetsChange?: (insets: EdgeInsets) => void) => (
       <AnimatedSafeAreaView
         testID="badge"
-        granular="dynamic"
+        tracking="dynamic"
         mode="offset"
         edges={['right']}
         insets={shared as never}
@@ -258,7 +258,7 @@ describe('AnimatedSafeAreaView on iOS and Android', () => {
     const offsetBadge = (props: AnimatedSafeAreaViewProps) => (
       <AnimatedSafeAreaView
         testID="badge"
-        granular="dynamic"
+        tracking="dynamic"
         mode="offset"
         edges={['right']}
         {...props}
@@ -339,4 +339,33 @@ test('padding is guarded before the worklet and no animated override survives a 
   expect(props().style[2]).toHaveProperty('paddingEnd', undefined);
   update(<AnimatedSafeAreaView testID="subject" mode="none" />);
   expect(props().style[2]).toHaveProperty('transform', undefined);
+});
+
+test('passes explicit scroll edge policy through the animated native host on updates', () => {
+  const { tree, update } = render(
+    <AnimatedSafeAreaView
+      testID="view"
+      tracking="dynamic"
+      edges={['top']}
+      scrollEdges="ignore"
+    />
+  );
+  expect(nativeView(tree, 'view').props).toMatchObject({
+    edges: 33,
+    dynamic: true,
+    granular: true,
+  });
+  update(
+    <AnimatedSafeAreaView
+      testID="view"
+      tracking="bands"
+      edges={['top']}
+      scrollEdges="avoid"
+    />
+  );
+  expect(nativeView(tree, 'view').props).toMatchObject({
+    edges: 17,
+    dynamic: false,
+    granular: false,
+  });
 });

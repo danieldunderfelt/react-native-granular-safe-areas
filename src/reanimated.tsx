@@ -42,7 +42,7 @@ import {
 import type { Edge, EdgeInsets, EdgeMode } from './types';
 
 /**
- * `SafeAreaView`'s props (`granular`, `spacing`, `accessory`, `avoidUnderlying`, function children and all), and how
+ * `SafeAreaView`'s props (`tracking`, `spacing`, `accessory`, `avoidUnderlying`, function children and all), and how
  * the insets animate.
  */
 export type AnimatedSafeAreaViewProps = SafeAreaViewProps & {
@@ -66,10 +66,10 @@ const AnimatedMeasuredView = Animated.createAnimatedComponent(SafeAreaViewImpl);
 
 /**
  * A `SafeAreaView` whose insets Reanimated applies, so they can animate: a badge slides in as it passes the OS UI
- * instead of jumping. Everything else is `SafeAreaView`'s, `granular="dynamic"` and `accessory` included.
+ * instead of jumping. Everything else is `SafeAreaView`'s, `tracking="dynamic"` and `accessory` included.
  *
  * ```tsx
- * <AnimatedSafeAreaView granular="dynamic" mode="offset" transition={(to) => { 'worklet'; return withSpring(to); }}>
+ * <AnimatedSafeAreaView tracking="dynamic" mode="offset" transition={(to) => { 'worklet'; return withSpring(to); }}>
  * ```
  *
  * On iOS and Android, the native view's reports go straight to the UI thread, the way `useAnimatedScrollHandler` gets
@@ -198,8 +198,8 @@ function NativeAnimatedSafeAreaView({
   mode = 'padding',
   avoid,
   spacing,
-  granular,
-  avoidScrollingEdges,
+  tracking,
+  scrollEdges,
   avoidUnderlying,
   accessory,
   onInsetsChange,
@@ -217,8 +217,8 @@ function NativeAnimatedSafeAreaView({
     edges,
     avoid,
     spacing,
-    granular,
-    avoidScrollingEdges,
+    tracking,
+    scrollEdges,
     avoidUnderlying,
     onInsetsChange,
     accessory: useAccessoryOption(accessory),
@@ -357,7 +357,7 @@ function MeasuredAnimatedSafeAreaView({
   onInsetsChange,
   style,
   edges,
-  granular,
+  tracking,
   accessory,
   children,
   ...rest
@@ -417,7 +417,7 @@ function MeasuredAnimatedSafeAreaView({
     <AnimatedMeasuredView
       {...rest}
       edges={edges}
-      granular={granular}
+      tracking={tracking}
       accessory={accessoryOption}
       correction={correction}
       offsetMode={mode === 'offset'}

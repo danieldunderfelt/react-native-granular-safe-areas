@@ -3,24 +3,21 @@ import type {
   Edge,
   EdgeMode,
   Edges,
-  SafeAreaGranularMode,
+  GranularInsetsOptions,
   SafeAreaMode,
-  SafeAreaRegionKind,
 } from './types';
 
 /** The options `SafeAreaDefaults` can set for the views inside it. */
-export type SafeAreaDefaultsOptions = {
+export type SafeAreaDefaultsOptions = GranularInsetsOptions & {
   edges?: Edges;
   mode?: SafeAreaMode;
-  granular?: SafeAreaGranularMode;
-  avoid?: readonly SafeAreaRegionKind[];
-  spacing?: number;
 };
 
 const DEFAULT_KEYS = [
   'edges',
   'mode',
-  'granular',
+  'tracking',
+  'scrollEdges',
   'avoid',
   'spacing',
 ] as const satisfies readonly (keyof SafeAreaDefaultsOptions)[];
@@ -65,9 +62,4 @@ export function resolveSafeAreaProps<P extends SafeAreaDefaultsOptions>(
     if (modes[edge] === 'additive') modes[edge] = 'maximum';
   }
   return { ...resolved, edges: modes };
-}
-
-/** Keep the three tracking policies distinct until the native or pure geometry boundary. */
-export function trackingPolicy(granular: SafeAreaGranularMode | undefined) {
-  return granular === 'dynamic' ? 'dynamic' : granular ? 'stationary' : 'bands';
 }

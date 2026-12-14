@@ -210,8 +210,8 @@ describe('buildRegions on Android', () => {
     };
     const regions = buildRegions(metrics);
     const bands = buildRegions(metrics, { granular: false });
-    for (const granular of [false, true]) {
-      const options = { bounds: metrics, regions, bands, granular };
+    for (const tracking of ['bands', 'regions', 'dynamic'] as const) {
+      const options = { bounds: metrics, regions, bands, tracking };
       expect(
         safeAreaViewInsets(frame, { ...options, covers: (id) => id === 2 })
       ).toEqual({ ...ZERO, top: 40 });
@@ -354,7 +354,7 @@ describe('recorded on the Pixel 10 emulator', () => {
       regions: buildRegions(pixel10Landscape),
       bands: buildRegions(pixel10Landscape, { granular: false }),
       bounds: pixel10Landscape,
-      granular: true,
+      tracking: 'regions' as const,
     };
     // A 44 pt row at x 0, level with the camera, then halfway down between the camera and the corner.
     expect(
@@ -411,13 +411,13 @@ describe('Android insets', () => {
     expect(
       safeAreaViewInsets(
         { x: 0, y: 190, width: 200, height: 30 },
-        { ...options(landscape), granular: true }
+        { ...options(landscape), tracking: 'regions' }
       )
     ).toEqual({ top: 0, right: 0, bottom: 0, left: 52 });
     expect(
       safeAreaViewInsets(
         { x: 0, y: 280, width: 200, height: 30 },
-        { ...options(landscape), granular: true }
+        { ...options(landscape), tracking: 'regions' }
       )
     ).toEqual(ZERO);
   });
@@ -426,7 +426,7 @@ describe('Android insets', () => {
     expect(
       safeAreaViewInsets(
         { x: 0, y: 24, width: 200, height: 30 },
-        { ...options(landscape), granular: true, edges: ['left'] }
+        { ...options(landscape), tracking: 'regions', edges: ['left'] }
       ).left
     ).toBe(52);
   });

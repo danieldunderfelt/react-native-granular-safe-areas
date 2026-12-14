@@ -323,7 +323,7 @@ describe('SafeAreaView on iOS and Android', () => {
       <>
         <SafeAreaView
           testID="pill"
-          granular
+          tracking="regions"
           edges={['right']}
           avoid={['status']}
           spacing={4}
@@ -465,12 +465,12 @@ describe('SafeAreaView on iOS and Android', () => {
       };
     };
     function Styled() {
-      return useSafeAreaStyle({ granular: 'dynamic' }).probe;
+      return useSafeAreaStyle({ tracking: 'dynamic' }).probe;
     }
     const tree = render(
       <GranularSafeAreaContext.Provider value={store}>
         <SafeAreaView testID="plain" />
-        <SafeAreaView testID="dynamic" granular="dynamic" />
+        <SafeAreaView testID="dynamic" tracking="dynamic" />
         <SafeAreaView testID="bar" accessory mode="none" edges={[]} />
         <Styled />
       </GranularSafeAreaContext.Provider>
@@ -581,7 +581,7 @@ describe('the first frame on iOS and Android', () => {
       <SafeAreaScope mock={duo}>
         <SafeAreaView
           testID="view"
-          granular
+          tracking="regions"
           edges={['right']}
           onInsetsChange={onInsetsChange}
         />
@@ -797,8 +797,8 @@ describe('content-sized views on iOS and Android', () => {
     };
     const tree = render(
       <>
-        <SafeAreaView testID="pill" granular edges={['right']} />
-        <SafeAreaView testID="fixed" granular edges={['right']} />
+        <SafeAreaView testID="pill" tracking="regions" edges={['right']} />
+        <SafeAreaView testID="fixed" tracking="regions" edges={['right']} />
       </>
     );
     expect(applied(tree, 'pill')).toEqual({ paddingRight: 8 });
@@ -822,7 +822,10 @@ describe('content-sized views on iOS and Android', () => {
       probe: () => ({ x: 330, y: 40, width: 60 + padding, height: 30 }),
     };
     function Pill() {
-      const safeArea = useSafeAreaStyle({ granular: true, edges: ['right'] });
+      const safeArea = useSafeAreaStyle({
+        tracking: 'regions',
+        edges: ['right'],
+      });
       padding =
         (safeArea.style as { paddingRight?: number } | null)?.paddingRight ?? 0;
       return safeArea.probe;
@@ -849,7 +852,7 @@ describe('content-sized views on iOS and Android', () => {
     let x = 324;
     rects = { badge: () => ({ x, y: 40, width: 60, height: 30 }) };
     const tree = render(
-      <SafeAreaView testID="badge" granular="dynamic" edges={['right']} />
+      <SafeAreaView testID="badge" tracking="dynamic" edges={['right']} />
     );
     expect(applied(tree, 'badge')).toEqual({ paddingRight: 2 });
     for (const right of [6, 10, 14]) {
@@ -868,13 +871,130 @@ describe('content-sized views on iOS and Android', () => {
   });
 });
 
-describe('refreshing on iOS and Android', () => {
-  const ScrollViewContext = (
-    ScrollView as unknown as {
-      Context: Context<{ horizontal: boolean } | null>;
-    }
-  ).Context;
+const ScrollViewContext = (
+  ScrollView as unknown as {
+    Context: Context<{ horizontal: boolean } | null>;
+  }
+).Context;
 
+describe('tracking and scroll edge policy', () => {
+  it('uses the same defaults in JS and native for unrecognized JavaScript options', () => {
+    const tree = render(
+      <ScrollViewContext.Provider value={{ horizontal: true }}>
+        <SafeAreaScope mock={duo} defaults={{ edges: ['right'] }}>
+          {/* @ts-expect-error A JavaScript caller supplied unknown options. */}
+          <SafeAreaView testID="static" tracking="typo" scrollEdges="typo" />
+          {/* @ts-expect-error Unknown scroll policies must preserve the dynamic exception. */}
+          <SafeAreaView testID="badge" tracking="dynamic" scrollEdges="typo" />
+        </SafeAreaScope>
+      </ScrollViewContext.Provider>
+    );
+    expect(nativeView(tree, 'static').props).toMatchObject({
+      dynamic: false,
+      granular: false,
+      edges: 2,
+      initialInsets: ZERO,
+    });
+    expect(nativeView(tree, 'badge').props).toMatchObject({
+      dynamic: true,
+      granular: true,
+      edges: 2,
+      initialInsets: { right: 84 },
+    });
+  });
+
+  it('passes inherited choices and explicit overrides to the initial and native measurements', () => {
+    function Probe() {
+      return useSafeAreaStyle({ scrollEdges: 'avoid' }).probe;
+    }
+    const tree = render(
+      <ScrollViewContext.Provider value={{ horizontal: true }}>
+        <SafeAreaScope
+          mock={duo}
+          defaults={{
+            tracking: 'dynamic',
+            edges: ['right'],
+            scrollEdges: 'ignore',
+          }}
+        >
+          <SafeAreaView testID="ignored" />
+          <SafeAreaView testID="auto" scrollEdges="auto" />
+          <SafeAreaView
+            testID="static"
+            tracking="regions"
+            scrollEdges="avoid"
+          />
+          <Probe />
+        </SafeAreaScope>
+      </ScrollViewContext.Provider>
+    );
+    const ignored = nativeView(tree, 'ignored').props;
+    expect(ignored).toMatchObject({
+      dynamic: true,
+      granular: true,
+      edges: 34,
+      initialInsets: ZERO,
+    });
+    expect(ignored).not.toHaveProperty('tracking');
+    expect(ignored).not.toHaveProperty('scrollEdges');
+    expect(nativeView(tree, 'auto').props).toMatchObject({
+      dynamic: true,
+      edges: 2,
+      initialInsets: { right: 84 },
+    });
+    expect(nativeView(tree, 'static').props).toMatchObject({
+      dynamic: false,
+      granular: true,
+      edges: 18,
+      initialInsets: { right: 84 },
+    });
+    const probe = tree.root.find(
+      (node) =>
+        isHost(node, 'NativeSafeArea') && node.props.testID === undefined
+    );
+    expect(probe.props).toMatchObject({
+      dynamic: true,
+      edges: 18,
+      initialInsets: { right: 84 },
+    });
+  });
+  it('uses the supplied placement for dynamic scrolling, without subscribing to host motion', () => {
+    const store = storeWith(duo);
+    const seen = jest.fn();
+    function Row({ top }: { top: number }) {
+      const rect = { top, height: 40 };
+      const options = {
+        edges: ['right'],
+        scrollable: 'horizontal',
+        tracking: 'dynamic',
+      } as const;
+      seen({
+        auto: useSafeAreaInsetsFor(rect, options).right,
+        ignore: useSafeAreaInsetsFor(rect, {
+          ...options,
+          scrollEdges: 'ignore',
+        }).right,
+        avoid: useSafeAreaInsetsFor(rect, {
+          ...options,
+          scrollEdges: 'avoid',
+          tracking: 'regions',
+        }).right,
+      });
+      return null;
+    }
+    const row = (top: number) => (
+      <GranularSafeAreaContext.Provider value={store}>
+        <Row top={top} />
+      </GranularSafeAreaContext.Provider>
+    );
+    const tree = render(row(10));
+    expect(seen).toHaveBeenLastCalledWith({ auto: 84, ignore: 0, avoid: 84 });
+    act(() => tree.update(row(300)));
+    expect(seen).toHaveBeenLastCalledWith({ auto: 0, ignore: 0, avoid: 84 });
+  });
+});
+
+describe('refreshing on iOS and Android', () => {
   it('asks the native side to re-read the system UI when views mount, except for rows of a scroll view', () => {
     jest.useFakeTimers();
     try {
@@ -969,7 +1089,7 @@ describe('useSafeAreaInsetsFor', () => {
     function Header() {
       const [top, set] = useState(0);
       setTop = set;
-      seen(useSafeAreaInsetsFor({ top, height: 56 }, { granular: true }));
+      seen(useSafeAreaInsetsFor({ top, height: 56 }, { tracking: 'regions' }));
       return null;
     }
     render(
@@ -1016,7 +1136,7 @@ describe('useSafeAreaInsetsFor', () => {
         bands: useSafeAreaInsetsFor({ top: 300, height: 56 }),
         scrolling: useSafeAreaInsetsFor(
           { top: 0, height: 56 },
-          { granular: true, scrollable: 'horizontal', edges: ['right'] }
+          { tracking: 'regions', scrollable: 'horizontal', edges: ['right'] }
         ),
       });
       return null;
@@ -1227,7 +1347,7 @@ test('placement reads the new value on the first render after changing', () => {
   const reads: number[] = [];
   function Header({ top }: { top: number }) {
     reads.push(
-      useSafeAreaInsetsFor({ top, height: 44 }, { granular: true }).right
+      useSafeAreaInsetsFor({ top, height: 44 }, { tracking: 'regions' }).right
     );
     return null;
   }
@@ -1278,7 +1398,7 @@ test('the Android mock back button is a visible overlay without a native owner',
     store.publish([button], duo, [button]);
     const tree = render(
       <GranularSafeAreaContext.Provider value={store}>
-        <SafeAreaView testID="subject" granular />
+        <SafeAreaView testID="subject" tracking="regions" />
       </GranularSafeAreaContext.Provider>
     );
     const props = nativeView(tree, 'subject').props;

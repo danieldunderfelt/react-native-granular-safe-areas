@@ -18,7 +18,10 @@ import type {
   NavigationOptionsOf,
   SystemHeaderItem,
   UseSystemHeaderItemsOptions,
+  UseSystemHeaderItemsResult,
+  useSystemHeaderItems,
 } from '../systemHeader';
+import type { useSystemHeaderItems as useMockHeaderItems } from '../jest';
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
@@ -32,6 +35,46 @@ type OptionsFor<Nav> = UseSystemHeaderItemsOptions<
 >;
 
 describe('useSystemHeaderItems types', () => {
+  it('uses the navigator item type for both readonly lists in the runtime and mock', () => {
+    type Stack = ReactNavigationProp<ParamListBase>;
+    type Router = ExpoRouterProp<ParamListBase>;
+    type StackResult = ReturnType<typeof useSystemHeaderItems<Stack>>;
+    type RouterResult = ReturnType<typeof useSystemHeaderItems<Router>>;
+    assertType<
+      Equal<
+        StackResult['omittedLeftItems'],
+        readonly ReactNavigationHeaderItem[]
+      >
+    >();
+    assertType<
+      Equal<
+        StackResult['omittedRightItems'],
+        readonly ReactNavigationHeaderItem[]
+      >
+    >();
+    assertType<
+      Equal<RouterResult, UseSystemHeaderItemsResult<ExpoRouterHeaderItem>>
+    >();
+    assertType<
+      Equal<ReturnType<typeof useMockHeaderItems<Stack>>, StackResult>
+    >();
+    assertType<
+      Equal<ReturnType<typeof useMockHeaderItems<Router>>, RouterResult>
+    >();
+    assertType<
+      Equal<
+        ReturnType<typeof useSystemHeaderItems<HeaderNavigation>>,
+        UseSystemHeaderItemsResult
+      >
+    >();
+    assertType<
+      Equal<
+        UseSystemHeaderItemsResult['omittedLeftItems'],
+        readonly SystemHeaderItem[]
+      >
+    >();
+  });
+
   it('infers items and fallback options from a React Navigation native-stack navigation object', () => {
     type Nav = ReactNavigationProp<ParamListBase>;
     assertType<

@@ -128,16 +128,11 @@ export function useGranularSafeAreaMetrics(): GranularSafeAreaMetrics | null {
 const WHOLE_PROVIDER: GranularPlacement = {};
 
 export type SafeAreaInsetsForOptions = GranularInsetsOptions & {
-  /**
-   * Avoid only the regions the element overlaps at the placement (the status cluster, a camera, a bar), instead of the
-   * whole inset band on each edge it overlaps. Defaults to `false`.
-   */
-  granular?: boolean;
   /** Edges the element may be pushed in from. Defaults to all four. */
   edges?: Edges;
   /**
-   * The scroll axis, when the element is in a scroll view: nothing is measured that could tell. The edges it scrolls
-   * towards are then left to the scroll view's content inset, and it's treated as covering the whole axis.
+   * The scroll axis of the placement. With dynamic tracking, supply the current position yourself.
+   * Other policies measure across the scrolling extent.
    */
   scrollable?: 'vertical' | 'horizontal';
 };
@@ -155,8 +150,8 @@ export type SafeAreaInsetsForOptions = GranularInsetsOptions & {
  * <View style={{ height: top + 56, paddingTop: header.top, paddingRight: 16 + header.right }} />
  * ```
  *
- * Like `SafeAreaView`, it avoids whole bands unless `granular` is set. With no placement it covers the whole screen,
- * which gives the same insets as `useSafeAreaInsets()`.
+ * Defaults to whole bands. Dynamic tracking uses the supplied position without installing a scroll listener.
+ * With no placement the rectangle spans the whole window or scope.
  */
 export function useSafeAreaInsetsFor(
   placement: GranularPlacement = WHOLE_PROVIDER,

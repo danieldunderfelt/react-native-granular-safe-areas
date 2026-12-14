@@ -71,7 +71,7 @@ export interface NativeProps extends ViewProps {
   offsetMode?: CodegenTypes.WithDefault<boolean, false>;
   /** Avoid measuring animated padding as movement of a content-sized box. */
   guardPadding?: CodegenTypes.WithDefault<boolean, false>;
-  /** The edges the view may be pushed in from, as bits: 1 top, 2 right, 4 bottom, 8 left. */
+  /** Edge bits are 1 top, 2 right, 4 bottom, 8 left. An extra 16 keeps scrolling edges, 32 ignores them. */
   edges?: CodegenTypes.WithDefault<CodegenTypes.Int32, 15>;
   granular?: CodegenTypes.WithDefault<boolean, false>;
   /** Follow the view as it moves. */

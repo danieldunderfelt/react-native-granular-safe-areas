@@ -40,11 +40,26 @@ const run = (command, args, cwd) =>
 function checkTypes(project, withAnimation, nodeNext = false) {
   const name = 'react-native-granular-safe-areas';
   const source = `
-    import { SafeAreaView } from '${name}';
+    import {
+      SafeAreaView, useSystemHeaderItems, useSafeAreaRegions,
+      type SafeAreaViewProps, type SafeAreaTracking, type SafeAreaScrollEdges,
+    } from '${name}';
     import { getDiagnostics } from '${name}/diagnostics';
     import { fixtures } from '${name}/testing';
     import { mockSafeAreaMetrics, type AnimatedSafeAreaViewProps } from '${name}/jest';
     mockSafeAreaMetrics(null);
+    const tracking: SafeAreaTracking = 'regions';
+    const scrollEdges: SafeAreaScrollEdges = 'ignore';
+    const view: SafeAreaViewProps = {tracking, scrollEdges};
+    const animated: AnimatedSafeAreaViewProps = {...view, tracking: 'dynamic'};
+    const result = useSystemHeaderItems({ setOptions() {} }, {maxVerticalItems: 'auto'});
+    result.omittedRightItems.map(item => item.type);
+    // @ts-expect-error a snapshot frame is read-only
+    useSafeAreaRegions()[0].frame.x = 0;
+    // @ts-expect-error the old boolean prop has been removed
+    const old: SafeAreaViewProps = {granular:true};
+    // @ts-expect-error an explicit choice is required instead of a boolean
+    const invalid: SafeAreaViewProps = {scrollEdges:false};
     declare const props: AnimatedSafeAreaViewProps;
     const inset: number | undefined = props.insets?.get().top;
     ${

@@ -20,7 +20,7 @@ export type SafeAreaDevicePosture =
   'standard' | 'folded' | 'unfolded' | 'half-opened' | 'windowed';
 
 /** Device classification and granular safe-area capability reported by `useSafeAreaDevice()`. */
-export type SafeAreaDeviceInfo = {
+export type SafeAreaDeviceInfo = Readonly<{
   /** Form factor: `'phone'`, `'tablet'`, `'foldable'`, `'desktop'`, `'web'`, or `'unknown'` before metrics arrive. */
   type: SafeAreaDeviceType;
   /** Current posture: `'folded'`, `'unfolded'`, `'half-opened'`, `'windowed'`, or `'standard'`. */
@@ -52,7 +52,7 @@ export type SafeAreaDeviceInfo = {
   model: string | null;
   /** OS version reported by the native side (e.g. `'27.2'` on iOS, `'37'` on Android), or `null`. */
   systemVersion: string | null;
-};
+}>;
 
 export type GetDeviceInfoOptions = {
   /** Whether runtime band-avoidance fallback is currently forced on the store. */

@@ -225,7 +225,7 @@ describe('where an element can be seen', () => {
     expect(
       computeElementInsets(element, regions, { bounds: duoBounds, visible })
     ).toEqual(ZERO);
-    for (const granular of [false, true]) {
+    for (const tracking of ['bands', 'regions', 'dynamic'] as const) {
       expect(
         safeAreaViewInsets(element, {
           regions,
@@ -234,7 +234,7 @@ describe('where an element can be seen', () => {
           }),
           bounds: duoBounds,
           visible,
-          granular,
+          tracking,
         })
       ).toEqual(ZERO);
     }

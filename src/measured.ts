@@ -34,7 +34,6 @@ import {
   scrollAxesOf,
   subscribeToScroll,
 } from './nativeBridge';
-import type { trackingPolicy } from './resolveProps';
 import { useLayoutStyle } from './direction';
 import { useAvoidList } from './viewHooks';
 import { measureProviderNow, type GranularSafeAreaStore } from './store';
@@ -53,7 +52,6 @@ import type {
 
 export type MeasuredSafeAreaOptions = GranularInsetsOptions & {
   store: GranularSafeAreaStore;
-  policy: ReturnType<typeof trackingPolicy>;
   /** Also avoid app UI drawn beneath the element. */
   avoidUnderlying?: boolean;
   /** An accessory (`<SafeAreaView accessory>`): it reports where it's drawn, for the region it takes. */
@@ -86,7 +84,7 @@ export type MeasuredSafeArea = {
  * `SafeAreaView` where there's no native view (the web): the element measures itself with
  * `getBoundingClientRect` when it mounts, when its layout changes and when the system UI changes. A dynamic one also
  * measures again on every frame something scrolls, where JS can see that (the web, where it's a plain DOM read).
- * Elsewhere a dynamic element behaves like a granular one.
+ * Elsewhere a dynamic element uses layout-time region tracking.
  */
 export function useMeasuredSafeArea({
   store,
@@ -95,8 +93,8 @@ export function useMeasuredSafeArea({
   offsetMode = mode === 'offset',
   avoid,
   spacing = 0,
-  policy,
-  avoidScrollingEdges = false,
+  tracking = 'bands',
+  scrollEdges = 'auto',
   avoidUnderlying = false,
   scroll,
   style,
@@ -109,7 +107,8 @@ export function useMeasuredSafeArea({
 }: MeasuredSafeAreaOptions): MeasuredSafeArea {
   const ref = useRef<HostInstance | null>(null);
   const [insets, setInsets] = useState<EdgeInsets>(ZERO_INSETS);
-  const tracking = policy === 'dynamic' && canTrackScrollFromJS;
+  const effectiveTracking =
+    tracking === 'dynamic' && !canTrackScrollFromJS ? 'regions' : tracking;
 
   const layoutStyle = useLayoutStyle(style);
   const margins =
@@ -176,9 +175,8 @@ export function useMeasuredSafeArea({
     const computed = compute(rect, {
       regions,
       bands,
-      granular: policy !== 'bands',
-      dynamic: tracking,
-      avoidScrollingEdges,
+      tracking: effectiveTracking,
+      scrollEdges,
       scroll: axes,
       covers,
       edges: activeEdges(modes),
@@ -219,9 +217,8 @@ export function useMeasuredSafeArea({
     kinds,
     offsetMode,
     spacing,
-    policy,
-    avoidScrollingEdges,
-    tracking,
+    effectiveTracking,
+    scrollEdges,
     mode,
     scroll,
     avoidUnderlying,
@@ -251,7 +248,8 @@ export function useMeasuredSafeArea({
     [accessory, measure]
   );
   useEffect(() => {
-    if (!tracking && !(accessory && canTrackScrollFromJS)) return undefined;
+    if (effectiveTracking !== 'dynamic' && !(accessory && canTrackScrollFromJS))
+      return undefined;
     return subscribeToScroll(() => {
       scrolling.current = true;
       try {
@@ -260,7 +258,7 @@ export function useMeasuredSafeArea({
         scrolling.current = false;
       }
     });
-  }, [tracking, measure, accessory]);
+  }, [effectiveTracking, measure, accessory]);
 
   // New elements usually mean navigation, which can change the system bars. Not in a scroll view, though: there
   // they're mostly list rows mounting as it scrolls.

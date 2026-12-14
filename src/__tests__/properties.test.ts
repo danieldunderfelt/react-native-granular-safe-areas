@@ -67,21 +67,26 @@ const SCROLLS: readonly ScrollAxes[] = [
   { vertical: false, horizontal: false },
   { vertical: true, horizontal: false },
   { vertical: false, horizontal: true },
+  { vertical: true, horizontal: true },
 ];
-const MODES = ['bands', 'granular', 'dynamic'] as const;
+const TRACKING = ['bands', 'regions', 'dynamic'] as const;
+const POLICIES = ['auto', 'avoid', 'ignore'] as const;
+const combinations = TRACKING.flatMap((tracking) =>
+  POLICIES.map((scrollEdges) => ({ tracking, scrollEdges }))
+);
 
 const sizeAlong = (edge: Edge, bounds: { width: number; height: number }) =>
   edge === 'top' || edge === 'bottom' ? bounds.height : bounds.width;
 
 describe('for every fixture, element and option', () => {
-  it('never gives a negative inset, nor one larger than the provider and the spacing', () => {
+  it('bounds every inset and leaves ignored scrolling edges clear', () => {
     const failures: unknown[] = [];
     for (const { name, metrics, regions, bands } of cases) {
       for (const element of elementsOver(metrics)) {
         for (const avoid of AVOID_LISTS) {
           for (const edges of EDGE_LISTS) {
             for (const scroll of SCROLLS) {
-              for (const mode of MODES) {
+              for (const { tracking, scrollEdges } of combinations) {
                 for (const spacing of [0, 12]) {
                   const insets = safeAreaViewInsets(element, {
                     regions,
@@ -91,21 +96,30 @@ describe('for every fixture, element and option', () => {
                     edges,
                     scroll,
                     spacing,
-                    granular: mode === 'granular',
-                    dynamic: mode === 'dynamic',
+                    tracking,
+                    scrollEdges,
                   });
-                  const wrong = EDGES.filter(
-                    (edge) =>
-                      !(insets[edge] >= 0) ||
-                      insets[edge] > sizeAlong(edge, metrics) + spacing
-                  );
+                  const wrong = EDGES.filter((edge) => {
+                    const axis =
+                      edge === 'top' || edge === 'bottom'
+                        ? 'vertical'
+                        : 'horizontal';
+                    if (scrollEdges === 'ignore' && scroll[axis])
+                      return insets[edge] !== 0;
+                    return !(
+                      insets[edge] >= 0 &&
+                      insets[edge] <= sizeAlong(edge, metrics) + spacing
+                    );
+                  });
                   if (wrong.length > 0) {
                     failures.push({
                       name,
                       element,
                       avoid,
                       edges,
-                      mode,
+                      tracking,
+                      scroll,
+                      scrollEdges,
                       insets,
                     });
                   }

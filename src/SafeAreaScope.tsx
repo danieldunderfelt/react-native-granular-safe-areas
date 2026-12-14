@@ -66,7 +66,7 @@ export type SafeAreaScopeProps = ViewProps & {
   mock?: GranularSafeAreaMetrics | null;
   /**
    * Break inset bands down into the regions inside them where the platform allows it. `false` makes every region a
-   * whole band, so every view inside behaves like a regular safe area, `granular` ones too. For comparing. Defaults
+   * whole band, so every view inside behaves like a regular safe area regardless of its tracking policy. For comparing. Defaults
    * to `true`.
    */
   refine?: boolean;
