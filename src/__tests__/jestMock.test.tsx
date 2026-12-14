@@ -1002,7 +1002,7 @@ describe('AnimatedSafeAreaView in the Jest mock', () => {
     const view = (insets: typeof first) => (
       <AnimatedSafeAreaView
         edges={['right']}
-        insets={insets}
+        insets={insets as import('../jest').AnimatedSafeAreaViewProps['insets']}
         onInsetsChange={onInsetsChange}
       />
     );
@@ -1023,7 +1023,7 @@ describe('AnimatedSafeAreaView in the Jest mock', () => {
         edges={['right']}
         granular="dynamic"
         accessory
-        insets={insets}
+        insets={insets as import('../jest').AnimatedSafeAreaViewProps['insets']}
         transition={transition}
         onInsetsChange={onInsetsChange}
       >

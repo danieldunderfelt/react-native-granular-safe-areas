@@ -54,23 +54,11 @@ type DifferentTypes =
       : 'SystemBars');
 
 describe('the Jest entry types', () => {
-  it('accepts both real shared values and plain writable values without importing the peer', () => {
-    assertType<
-      Reanimated.AnimatedSafeAreaViewProps extends JestEntry.AnimatedSafeAreaViewProps
-        ? true
-        : false
-    >();
-    assertType<
-      { value: Main.EdgeInsets } extends NonNullable<
-        JestEntry.AnimatedSafeAreaViewProps['insets']
-      >
-        ? true
-        : false
-    >();
+  it('preserves the full animated props contract, including shared value methods', () => {
     assertType<
       Equal<
-        Omit<JestEntry.AnimatedSafeAreaViewProps, 'insets'>,
-        Omit<Reanimated.AnimatedSafeAreaViewProps, 'insets'>
+        JestEntry.AnimatedSafeAreaViewProps,
+        Reanimated.AnimatedSafeAreaViewProps
       >
     >();
   });

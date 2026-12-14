@@ -5,13 +5,14 @@
 //
 //   pnpm prepare && pnpm check:package [--keep]
 //
-// The project gets the versions of Jest, React and React Native this repository is developed with. `--keep` leaves it
-// in the temporary directory for a closer look.
+// Check Jest on the current toolchain and production bundles on the minimum supported React Native.
+// Use --keep to leave the generated projects in the temporary directory for a closer look.
 import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
   mkdtempSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -36,19 +37,22 @@ const run = (command, args, cwd) =>
 
 // Exercise the real export conditions in both module formats. Check declarations
 // in this package, leaving peers' own unrelated type errors to those projects.
-function checkTypes(project, withAnimation) {
+function checkTypes(project, withAnimation, nodeNext = false) {
   const name = 'react-native-granular-safe-areas';
   const source = `
+    import { SafeAreaView } from '${name}';
+    import { getDiagnostics } from '${name}/diagnostics';
+    import { fixtures } from '${name}/testing';
     import { mockSafeAreaMetrics, type AnimatedSafeAreaViewProps } from '${name}/jest';
     mockSafeAreaMetrics(null);
-    const props: AnimatedSafeAreaViewProps = {
-      insets: { value: { left: 0, top: 0, right: 0, bottom: 0 } }
-    };
+    declare const props: AnimatedSafeAreaViewProps;
+    const inset: number | undefined = props.insets?.get().top;
     ${
       withAnimation
         ? `import type { AnimatedSafeAreaViewProps as Real } from '${name}/reanimated';
     declare const real: Real;
-    const mock: AnimatedSafeAreaViewProps = real;`
+    const mock: AnimatedSafeAreaViewProps = real;
+    const animation: Real = props;`
         : ''
     }
   `;
@@ -60,8 +64,10 @@ function checkTypes(project, withAnimation) {
     strict: true,
     noEmit: true,
     skipLibCheck: false,
-    module: ts.ModuleKind.Preserve,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    module: nodeNext ? ts.ModuleKind.NodeNext : ts.ModuleKind.Preserve,
+    moduleResolution: nodeNext
+      ? ts.ModuleResolutionKind.NodeNext
+      : ts.ModuleResolutionKind.Bundler,
     target: ts.ScriptTarget.ESNext,
     types: [],
     jsx: ts.JsxEmit.ReactJSX,
@@ -89,6 +95,81 @@ function checkTypes(project, withAnimation) {
         getNewLine: () => '\n',
       })
     );
+}
+
+// Exercise the minimum supported React Native without installing the optional animation peers.
+// Generate both native interfaces from the actual contents of the tarball.
+function checkMinimum(work, tarball, dev) {
+  const project = join(work, 'minimum');
+  mkdirSync(project);
+  const dependency = 'react-native-granular-safe-areas';
+  const rn = '0.82.0';
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({
+      name: 'minimum-rn-consumer',
+      private: true,
+      dependencies: {
+        'react': '19.1.1',
+        '@types/react': '19.1.10',
+        'react-native': rn,
+        '@react-native/babel-preset': rn,
+        '@react-native/metro-config': rn,
+        'react-native-safe-area-context': dev['react-native-safe-area-context'],
+        [dependency]: 'file:../' + tarball,
+      },
+    })
+  );
+  run(
+    'npm',
+    ['install', '--no-audit', '--no-fund', '--ignore-scripts'],
+    project
+  );
+  checkTypes(project, false);
+  const cli = 'node_modules/@react-native/codegen/lib/cli';
+  run(
+    'node',
+    [
+      cli + '/combine/combine-js-to-schema-cli.js',
+      'schema.json',
+      'node_modules/' + dependency + '/src/specs',
+    ],
+    project
+  );
+  run(
+    'node',
+    [
+      cli + '/generators/generate-all.js',
+      'schema.json',
+      'GranularSafeAreasSpec',
+      'generated',
+      'com.granularsafeareas',
+    ],
+    project
+  );
+  const { modules } = JSON.parse(
+    readFileSync(join(project, 'schema.json'), 'utf8')
+  );
+  if (Object.keys(modules).length !== 5)
+    throw Error('Incomplete codegen schema');
+  cpSync(
+    join(root, '.github/package-check/babel.config.js'),
+    join(project, 'babel.config.js')
+  );
+  writeFileSync(
+    join(project, 'entry.js'),
+    `
+    import {SafeAreaView} from '${dependency}';
+    import {getDiagnostics} from '${dependency}/diagnostics';
+    import {fixtures} from '${dependency}/testing';
+    global.example={SafeAreaView,getDiagnostics,fixtures};
+  `
+  );
+  cpSync(
+    join(root, '.github/package-check/metro.cjs'),
+    join(project, 'metro.cjs')
+  );
+  run('node', ['metro.cjs'], project);
 }
 
 const work = realpathSync(
@@ -135,6 +216,7 @@ try {
     project
   );
   checkTypes(project, false);
+  checkTypes(project, false, true);
   run('npx', ['jest', '--ci'], project);
   run(
     'npm',
@@ -150,6 +232,8 @@ try {
     project
   );
   checkTypes(project, true);
+  checkTypes(project, true, true);
+  checkMinimum(work, tarball, dev);
 } catch (error) {
   failed = true;
   console.error(error instanceof Error ? error.message : error);

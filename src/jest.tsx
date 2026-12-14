@@ -104,6 +104,7 @@ import type { SafeAreaScopeProps } from './SafeAreaScope';
 import type { ScrollEdgeBleedProps } from './ScrollEdgeBleed';
 import { useStoreSelector } from './selector';
 import { backButtonSystemImage, GranularSafeAreaStore } from './store';
+import { LayoutDirection, useDirection, useLayoutStyle } from './direction';
 import { layoutAdjustment, offsetStyle, ownEdgeNumbers } from './style';
 import {
   verticalHeaderSlotBudget,
@@ -274,7 +275,7 @@ function useMockBandStyle(
     mode = 'padding',
     avoid,
     spacing = 0,
-    style,
+    style: inputStyle,
     onInsetsChange,
   }: Pick<
     SafeAreaViewProps,
@@ -282,6 +283,7 @@ function useMockBandStyle(
   >,
   shared?: AnimatedSafeAreaViewProps['insets']
 ) {
+  const style = useLayoutStyle(inputStyle);
   const { metrics, regions, bands } = useSnapshot();
   const modes = useEdgeModes(edges);
   const insets = useStableInsets(
@@ -345,22 +347,34 @@ function useMockView(
   const { insets, modes, adjusted } = useMockBandStyle(resolved, shared);
   const viewProps = stripViewProps(resolved);
   return (
-    <View {...viewProps} style={adjusted ? [style, adjusted] : style}>
-      <ChildInsets
-        insets={mode === 'offset' ? ZERO_INSETS : insets}
-        modes={modes}
-        applied={mode === 'padding' || mode === 'margin'}
-      >
-        {children}
-      </ChildInsets>
-    </View>
+    <LayoutDirection.Provider value={useDirection(style)}>
+      <View {...viewProps} style={adjusted ? [style, adjusted] : style}>
+        <ChildInsets
+          insets={mode === 'offset' ? ZERO_INSETS : insets}
+          modes={modes}
+          applied={mode === 'padding' || mode === 'margin'}
+        >
+          {children}
+        </ChildInsets>
+      </View>
+    </LayoutDirection.Provider>
   );
 }
 
-// Keep /jest usable without the optional Reanimated peer in the declaration graph.
+// The public type stays structurally identical to Reanimated's SharedValue.
+// jestMockTypes.test.ts checks parity without making consumers install that optional peer.
+interface MockSharedValue<T> {
+  value: T;
+  get(): T;
+  set(value: T | ((value: T) => T)): void;
+  addListener: (id: number, listener: (value: T) => void) => void;
+  removeListener: (id: number) => void;
+  modify: (modifier?: (value: T) => T, forceUpdate?: boolean) => void;
+}
+
 type AnimatedSafeAreaViewProps = SafeAreaViewProps & {
   transition?: (toValue: number) => number;
-  insets?: { value: EdgeInsets };
+  insets?: MockSharedValue<EdgeInsets>;
 };
 
 /** Writes the same measured insets to a replacement value without another change notification. */
@@ -565,7 +579,11 @@ export function SafeAreaScope({
     <StoreContext.Provider value={store}>
       <View {...rest} style={[FILL, style]}>
         <MockSafeAreaContext mock={mock}>
-          <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
+          <LayoutDirection.Provider
+            value={useDirection(style, mock?.layoutDirection)}
+          >
+            <SafeAreaDefaults {...defaults}>{children}</SafeAreaDefaults>
+          </LayoutDirection.Provider>
         </MockSafeAreaContext>
       </View>
     </StoreContext.Provider>
