@@ -49,6 +49,7 @@ import { checkDiagnostics } from '../diagnosticsCheck';
 import { resetDevWarnings } from '../fallback';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
+import { parseMetrics } from '../metrics';
 import { registerStore } from '../refresh';
 import { GranularSafeAreaStore } from '../store';
 import type { GranularSafeAreaMetrics } from '../types';
@@ -790,4 +791,95 @@ describe('useSafeAreaDiagnostics options', () => {
     hook.unmount();
     expect(mockAppStateListeners.size).toBe(0);
   });
+});
+
+test('disabled while pending should not reactivate fallback', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let finish!: (value: string) => void;
+  mockGetDiagnosticsJSON = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  const store = makeStore();
+  const hook = renderHook(store, { delayMs: 5 });
+  await advance(5);
+  hook.update({ enabled: false });
+  await act(async () => {
+    finish('{}');
+  });
+  expect(store.getSnapshot().fallbackToBands).toBe(false);
+});
+test('unregistered targets are released promptly', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockNativeAvailable = false;
+  const store = makeStore();
+  renderHook(store, { delayMs: 1 });
+  await advance(1);
+  const other = makeStore();
+  const remove = registerStore(other);
+  expect(other.getSnapshot().fallbackToBands).toBe(true);
+  remove();
+  expect(other.getSnapshot().fallbackToBands).toBe(false);
+});
+test('default store stuck in another orientation should fail sync', async () => {
+  const diag = healthyDuoDiagnostics();
+  const store = makeStore(fixtures.iPhoneDuoOuterLandscape);
+  serve(() => diag);
+  const hook = renderHook(store, { delayMs: 1 });
+  await advance(300);
+  expect(hook.current.report?.reason).toBe('metrics-out-of-sync');
+});
+test('live scope leaving mock while failure is active acquires fallback', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const store = makeStore();
+  mockNativeAvailable = false;
+  const other = makeStore();
+  other.setMocked(true);
+  const remove = registerStore(other);
+  renderHook(store, { delayMs: 1 });
+  await advance(1);
+  other.setMocked(false);
+  publish(other, fixtures.iPhoneDuoOuterPortrait);
+  const fallback = other.getSnapshot().fallbackToBands;
+  remove();
+  expect(fallback).toBe(true);
+});
+
+test('uses the observed window even when a different window is key', () => {
+  const diag = healthyDuoDiagnostics();
+  const observed = { ...diag.windows[0], windowId: 'app', isKey: false };
+  const key = { ...brokenDuoDiagnostics().windows[0], windowId: 'other' };
+  const windows = [key, observed];
+  expect(
+    checkDiagnostics({ ...diag, windows, observedWindowId: 'app' }).ok
+  ).toBe(true);
+  expect(
+    checkDiagnostics({ ...diag, windows, observedWindowId: 'other' }).ok
+  ).toBe(false);
+  expect(
+    checkDiagnostics({ ...diag, windows, observedWindowId: 'missing' }).ok
+  ).toBe(false);
+});
+
+test('scopes acquire and release fallback as their window changes, even with identical metrics', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const metrics = (windowId: string) =>
+    parseMetrics(
+      JSON.stringify({ ...fixtures.iPhoneDuoOuterPortrait, windowId })
+    )!;
+  const store = makeStore(metrics('one'));
+  const other = makeStore(metrics('two'));
+  const remove = registerStore(other);
+  try {
+    mockNativeAvailable = false;
+    renderHook(store, { delayMs: 1 });
+    await advance(1);
+    expect(other.getSnapshot().fallbackToBands).toBe(false);
+    publish(other, metrics('one'));
+    expect(other.getSnapshot().fallbackToBands).toBe(true);
+    publish(other, metrics('two'));
+    expect(other.getSnapshot().fallbackToBands).toBe(false);
+  } finally {
+    remove();
+  }
 });

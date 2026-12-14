@@ -13,9 +13,11 @@ import type { NativeProps } from './specs/GranularSafeAreaProviderViewNativeComp
 
 /** `false` on web and platforms without a native GranularSafeAreas implementation. */
 export const isNativeModuleAvailable = false;
+export const fallbackInsetsContext = null;
 
 export function NativeProviderView({
   onMetricsChange: _onMetricsChange,
+  paused: _paused,
   scopeId: _scopeId,
   ...props
 }: NativeProps & { ref?: Ref<HostInstance> }) {
@@ -97,6 +99,10 @@ export function subscribeToScroll(listener: () => unknown): () => void {
     scrollListeners.delete(listener);
     if (scrollListeners.size === 0) {
       target.removeEventListener('scroll', handleScroll, { capture: true });
+      if (scrollFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(scrollFrame);
+        scrollFrame = null;
+      }
     }
   };
 }
@@ -127,26 +133,44 @@ export function scrollAxesOf(
 ): ScrollAxes | null {
   const view = (globalThis as { window?: DomWindow }).window;
   if (Platform.OS !== 'web' || !view || !node) return null;
-  const axes = { vertical: false, horizontal: false };
+  // Computed styles are live, and a list may begin to overflow without its rows receiving onLayout.
+  const ancestors: {
+    element: DomElement;
+    style: ReturnType<DomWindow['getComputedStyle']>;
+  }[] = [];
   // Scrolling above the provider moves it along with the element, so it changes nothing.
   const stop = provider as unknown as DomElement | null;
   let element = (node as unknown as DomElement).parentElement;
   while (element && element !== stop) {
-    const { overflowX, overflowY } = view.getComputedStyle(element);
-    if (SCROLLING.has(overflowY) && element.scrollHeight > element.clientHeight)
-      axes.vertical = true;
-    if (SCROLLING.has(overflowX) && element.scrollWidth > element.clientWidth)
-      axes.horizontal = true;
+    ancestors.push({ element, style: view.getComputedStyle(element) });
     element = element.parentElement;
   }
-  return axes;
+  return {
+    get vertical() {
+      return ancestors.some(
+        ({ element: e, style }) =>
+          SCROLLING.has(style.overflowY) && e.scrollHeight > e.clientHeight
+      );
+    },
+    get horizontal() {
+      return ancestors.some(
+        ({ element: e, style }) =>
+          SCROLLING.has(style.overflowX) && e.scrollWidth > e.clientWidth
+      );
+    },
+  };
 }
 
 export function refreshNativeProvider(_view: HostInstance | null) {}
 
+type WebProbe = {
+  style: { cssText: string };
+  addEventListener?(type: 'transitionend', callback: () => void): void;
+  removeEventListener?(type: 'transitionend', callback: () => void): void;
+};
 type WebDocument = {
   body: { appendChild(node: unknown): void; removeChild(node: unknown): void };
-  createElement(tag: 'div'): { style: { cssText: string } };
+  createElement(tag: 'div'): WebProbe;
 };
 type WebWindow = {
   innerWidth: number;
@@ -157,14 +181,9 @@ type WebWindow = {
 };
 
 /** The web: the browser's safe-area insets, read from `env(safe-area-inset-*)`. */
-function webInsets(document: WebDocument, view: WebWindow): EdgeInsets {
-  const probe = document.createElement('div');
-  probe.style.cssText =
-    'position:fixed;visibility:hidden;pointer-events:none;' +
-    'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
-  document.body.appendChild(probe);
+function webInsets(probe: WebProbe, view: WebWindow): EdgeInsets {
+  // Computed styles are live. Detached elements lose their values in WebKit.
   const style = view.getComputedStyle(probe);
-  document.body.removeChild(probe);
   const read = (value: string | undefined) => parseFloat(value ?? '') || 0;
   return {
     top: read(style.paddingTop),
@@ -182,21 +201,39 @@ export function observeWindowMetrics(
   listener: (metrics: GranularSafeAreaMetrics) => void
 ): () => void {
   const globals = globalThis as { document?: WebDocument; window?: WebWindow };
-  if (Platform.OS === 'web' && globals.document && globals.window) {
+  if (Platform.OS === 'web' && globals.document?.body && globals.window) {
     const document = globals.document;
     const view = globals.window;
+    const probe = document.createElement('div');
+    // Listen for changes to env() even if the browser viewport keeps its size.
+    probe.style.cssText =
+      'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'transition:padding 0.01s;' +
+      'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(probe);
     const report = () =>
       listener(
         metricsFromInsets(
           view.innerWidth,
           view.innerHeight,
-          webInsets(document, view),
+          webInsets(probe, view),
           'web'
         )
       );
-    report();
-    view.addEventListener('resize', report);
-    return () => view.removeEventListener('resize', report);
+    const stop = () => {
+      view.removeEventListener('resize', report);
+      probe.removeEventListener?.('transitionend', report);
+      document.body.removeChild(probe);
+    };
+    try {
+      report();
+      probe.addEventListener?.('transitionend', report);
+      view.addEventListener('resize', report);
+      return stop;
+    } catch (error) {
+      stop();
+      throw error;
+    }
   }
   const report = () => {
     const { width, height } = Dimensions.get('window');

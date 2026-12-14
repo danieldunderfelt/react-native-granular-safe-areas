@@ -17,7 +17,7 @@ import {
   usesVerticalBarForControls,
   verticalBarColumn,
 } from './geometry';
-import { parseMetricsObject } from './metrics';
+import { parseMetricsObject, metricsWindowId } from './metrics';
 import type {
   Edge,
   GranularSafeAreaMetrics,
@@ -107,6 +107,15 @@ export function checkDiagnostics(
   return toReport(checkOutcome(diagnostics, options));
 }
 
+/** Unlike a standalone dump, the live hook knows if it measures the window. */
+export function checkStoreDiagnostics(
+  diagnostics: Json | null,
+  scopeId: number,
+  options: CheckDiagnosticsOptions
+): SafeAreaDiagnosticReport {
+  return toReport(checkOutcome(diagnostics, options, scopeId));
+}
+
 /** A report of `outcome`: its summary, its failed checks, and a timestamp. */
 function toReport(outcome: CheckOutcome): SafeAreaDiagnosticReport {
   const failedChecks = outcome.checks.filter(
@@ -139,7 +148,8 @@ export function platformName(
 
 function checkOutcome(
   diagnostics: Record<string, unknown> | null | undefined,
-  options: CheckDiagnosticsOptions
+  options: CheckDiagnosticsOptions,
+  scopeId?: number
 ): CheckOutcome {
   if (!isObject(diagnostics)) {
     return {
@@ -180,10 +190,10 @@ function checkOutcome(
   }
 
   if (raw.platform === 'android') {
-    return checkAndroidDiagnostics(raw, liveMetrics, liveRegions);
+    return checkAndroidDiagnostics(raw, liveMetrics, liveRegions, scopeId);
   }
   if (Array.isArray(raw.windows)) {
-    return checkIOSDiagnostics(raw, liveMetrics, liveRegions);
+    return checkIOSDiagnostics(raw, liveMetrics, liveRegions, scopeId);
   }
   return {
     ok: false,
@@ -213,13 +223,18 @@ const IOS_BAR_CONTROL_CLASSES = [
 function checkIOSDiagnostics(
   raw: Json,
   liveMetrics: GranularSafeAreaMetrics | null | undefined,
-  liveRegions: readonly SafeAreaRegion[] | undefined
+  liveRegions: readonly SafeAreaRegion[] | undefined,
+  scopeId?: number
 ): CheckOutcome {
   const checks: DiagnosticCheck[] = [];
   const device = isObject(raw.device) ? raw.device : null;
   const sdk = isObject(raw.sdk) ? raw.sdk : null;
   const windows = Array.isArray(raw.windows) ? raw.windows : [];
-  const primary = pickPrimaryIOSWindow(windows);
+  const scopedId = scopeId ? metricsWindowId(liveMetrics ?? null) : undefined;
+  const primary = pickPrimaryIOSWindow(
+    windows,
+    scopedId ?? raw.observedWindowId
+  );
   const metrics = primary ? parseMetricsObject(primary.metrics) : null;
 
   const rawMachine =
@@ -231,7 +246,7 @@ function checkIOSDiagnostics(
     checks.push({
       id: 'window',
       status: 'fail',
-      message: 'No visible key window with valid safe-area metrics.',
+      message: 'No observed window with valid safe-area metrics.',
     });
     return {
       ok: false,
@@ -280,7 +295,7 @@ function checkIOSDiagnostics(
   }
 
   const bandsOnly = checkMetricsFallback(metrics, checks);
-  checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks);
+  checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks, scopeId);
 
   const ok = checks.every((c) => c.status !== 'fail');
   return {
@@ -507,7 +522,8 @@ function checkIOSVerticalBar(
 function checkAndroidDiagnostics(
   raw: Json,
   liveMetrics: GranularSafeAreaMetrics | null | undefined,
-  liveRegions: readonly SafeAreaRegion[] | undefined
+  liveRegions: readonly SafeAreaRegion[] | undefined,
+  scopeId?: number
 ): CheckOutcome {
   const checks: DiagnosticCheck[] = [];
   const rawDevice = typeof raw.device === 'string' ? raw.device : null;
@@ -601,7 +617,7 @@ function checkAndroidDiagnostics(
   }
 
   const bandsOnly = checkMetricsFallback(metrics, checks);
-  checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks);
+  checkMetricsSync(metrics, regions, liveMetrics, liveRegions, checks, scopeId);
 
   const ok = checks.every((c) => c.status !== 'fail');
   return {
@@ -670,7 +686,8 @@ function checkMetricsSync(
   windowRegions: readonly SafeAreaRegion[],
   liveMetrics: GranularSafeAreaMetrics | null | undefined,
   liveRegions: readonly SafeAreaRegion[] | undefined,
-  checks: DiagnosticCheck[]
+  checks: DiagnosticCheck[],
+  scopeId?: number
 ) {
   if (liveMetrics === undefined && liveRegions === undefined) return;
 
@@ -687,20 +704,23 @@ function checkMetricsSync(
     const sameSize =
       Math.abs(liveMetrics.width - windowMetrics.width) <= 1 &&
       Math.abs(liveMetrics.height - windowMetrics.height) <= 1;
-    if (!sameSize) {
+    const scoped = scopeId === undefined ? !sameSize : scopeId !== 0;
+    const windowId = metricsWindowId(windowMetrics);
+    const liveId = metricsWindowId(liveMetrics);
+    if ((!sameSize && !scoped) || (windowId && liveId && windowId !== liveId)) {
       checks.push({
         id: 'metrics-sync',
-        status: 'pass',
-        message: `Store is scoped to a ${fmt(liveMetrics.width)}×${fmt(liveMetrics.height)} subrect (window is ${fmt(windowMetrics.width)}×${fmt(windowMetrics.height)}).`,
+        status: 'fail',
+        message: `Store (${fmt(liveMetrics.width)}×${fmt(liveMetrics.height)}) is out of sync with the observed window (${fmt(windowMetrics.width)}×${fmt(windowMetrics.height)}).`,
       });
       return;
     }
     const built = buildRegions(liveMetrics);
-    if (!sameStructuralRegions(built, windowRegions)) {
+    if (!scoped && !sameStructuralRegions(built, windowRegions)) {
       checks.push({
         id: 'metrics-sync',
         status: 'fail',
-        message: `Store reports ${built.length} region${plural(built.length)}, while the key window has ${windowRegions.length}; the observer may be stale or attached to another window.`,
+        message: `Store reports ${built.length} region${plural(built.length)}, while the observed window has ${windowRegions.length}; the observer may be stale or attached to another window.`,
       });
       return;
     }
@@ -725,7 +745,9 @@ function checkMetricsSync(
     checks.push({
       id: 'metrics-sync',
       status: 'pass',
-      message: `Store metrics match the key window (${windowRegions.length} region${plural(windowRegions.length)}).`,
+      message: scoped
+        ? `Store regions agree with the scoped metrics (${fmt(liveMetrics.width)}×${fmt(liveMetrics.height)}).`
+        : `Store metrics match the observed window (${windowRegions.length} region${plural(windowRegions.length)}).`,
     });
     return;
   }
@@ -736,13 +758,13 @@ function checkMetricsSync(
       checks.push({
         id: 'metrics-sync',
         status: 'fail',
-        message: `Store reports ${systemOnly.length} system region${plural(systemOnly.length)}, while the key window has ${windowRegions.length}.`,
+        message: `Store reports ${systemOnly.length} system region${plural(systemOnly.length)}, while the observed window has ${windowRegions.length}.`,
       });
     } else {
       checks.push({
         id: 'metrics-sync',
         status: 'pass',
-        message: `Store regions match the key window (${windowRegions.length} region${plural(windowRegions.length)}).`,
+        message: `Store regions match the observed window (${windowRegions.length} region${plural(windowRegions.length)}).`,
       });
     }
   }
@@ -755,9 +777,21 @@ function systemRegions(regions: readonly SafeAreaRegion[]): SafeAreaRegion[] {
   );
 }
 
-function pickPrimaryIOSWindow(windows: unknown[]): Json | null {
+function pickPrimaryIOSWindow(
+  windows: unknown[],
+  target: unknown
+): Json | null {
   const candidates = windows.filter(isObject);
   const hasMetrics = (w: Json) => parseMetricsObject(w.metrics) !== null;
+  if (typeof target === 'string') {
+    return (
+      candidates.find((w) => w.windowId === target && hasMetrics(w)) ?? null
+    );
+  }
+  const observed = candidates.find(
+    (w) => w.isObserved === true && hasMetrics(w)
+  );
+  if (observed) return observed;
   return (
     candidates.find(
       (w) => w.isKey === true && w.hidden !== true && hasMetrics(w)
@@ -819,6 +853,11 @@ function sameStructuralRegions(
       ra.kind === rb.kind &&
       ra.edge === rb.edge &&
       ra.side === rb.side &&
+      ra.orientation === rb.orientation &&
+      (ra.kinds ?? [ra.kind]).length === (rb.kinds ?? [rb.kind]).length &&
+      (ra.kinds ?? [ra.kind]).every((kind) =>
+        (rb.kinds ?? [rb.kind]).includes(kind)
+      ) &&
       close(ra.frame.x, rb.frame.x) &&
       close(ra.frame.y, rb.frame.y) &&
       close(ra.frame.width, rb.frame.width) &&
@@ -915,6 +954,16 @@ function parseRegionList(items: unknown[]): SafeAreaRegion[] {
       kind: item.kind as SafeAreaRegionKind,
       edge,
       ...(side && { side }),
+      ...((item.orientation === 'vertical' ||
+        item.orientation === 'horizontal') && {
+        orientation: item.orientation,
+      }),
+      ...(Array.isArray(item.kinds) && {
+        kinds: item.kinds.filter(
+          (kind): kind is SafeAreaRegionKind =>
+            typeof kind === 'string' && REGION_KINDS.has(kind)
+        ),
+      }),
       frame,
       ...(owner !== undefined && { owner }),
     });

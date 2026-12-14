@@ -10,18 +10,21 @@ import {
 } from './nativeBridge';
 import { registerStore } from './refresh';
 import { GranularSafeAreaStore } from './store';
-import type { GranularSafeAreaMetrics, Rect } from './types';
+import type { EdgeInsets, GranularSafeAreaMetrics, Rect } from './types';
 
-/** Where the store this module made is stopped, kept across evaluations of the module. */
-const DISPOSE_KEY = '__granularSafeAreasDisposeDefaultStore';
-const globals = globalThis as { [DISPOSE_KEY]?: () => void };
+let shared: ReturnType<typeof createWindowStore> | undefined;
+function windowStore() {
+  return (shared ??= createWindowStore());
+}
 
-// Fast Refresh evaluates this module again, which starts over with a new store. Stop the one the previous evaluation
-// made, which would otherwise keep following the window and being refreshed for nothing.
-globals[DISPOSE_KEY]?.();
-globals[DISPOSE_KEY] = undefined;
+/** Observation is owned by committed consumers. Suspended renders and SSR subscribe to nothing. */
+export function followWindow(): () => void {
+  return windowStore().follow();
+}
 
-let defaultStore: GranularSafeAreaStore | null = null;
+export function updateFallbackInsets(insets: EdgeInsets) {
+  windowStore().updateFallback(insets);
+}
 
 /**
  * The store for views outside any `SafeAreaScope`: the app's window, as a provider covering the whole
@@ -29,7 +32,14 @@ let defaultStore: GranularSafeAreaStore | null = null;
  * already right, and follows them from then on.
  */
 export function getDefaultStore(): GranularSafeAreaStore {
-  if (defaultStore) return defaultStore;
+  return windowStore().store;
+}
+
+function createWindowStore() {
+  let stop: (() => void) | undefined;
+  let following = 0;
+  let liveInsets: EdgeInsets | null = null;
+  let lastWindow: GranularSafeAreaMetrics | undefined;
   let window: Rect | null = null;
   const store = new GranularSafeAreaStore(() => window, refreshWindowMetrics);
   const nativeMissing =
@@ -41,7 +51,13 @@ export function getDefaultStore(): GranularSafeAreaStore {
       `Native GranularSafeAreas module is unavailable on ${Platform.OS} (not linked or unsupported runtime).`
     );
   }
-  const publish = (metrics: GranularSafeAreaMetrics) => {
+  const publishWindow = (reported: GranularSafeAreaMetrics) => {
+    if (!(reported.width > 0 && reported.height > 0)) return;
+    lastWindow = reported;
+    const metrics =
+      nativeMissing && liveInsets
+        ? { ...reported, insets: liveInsets }
+        : reported;
     window = { x: 0, y: 0, width: metrics.width, height: metrics.height };
     // Only for the warning, which only development builds show: the store works out the same for the device info.
     if (typeof __DEV__ !== 'undefined' && __DEV__ && !nativeMissing) {
@@ -55,16 +71,39 @@ export function getDefaultStore(): GranularSafeAreaStore {
     );
   };
   const initial = parseMetrics(getInitialWindowMetricsJSON());
-  if (initial) publish(initial);
-  const stopObserving = observeWindowMetrics(publish);
-  const unregister = registerStore(store);
-  defaultStore = store;
-  globals[DISPOSE_KEY] = () => {
-    stopObserving();
-    unregister();
-    if (defaultStore === store) defaultStore = null;
+  if (initial) publishWindow(initial);
+  return {
+    store,
+    current: () => (following ? store.getSnapshot().metrics : null),
+    updateFallback(insets: EdgeInsets) {
+      if (!nativeMissing || liveInsets === insets) return;
+      liveInsets = insets;
+      if (lastWindow) publishWindow(lastWindow);
+    },
+    follow() {
+      if (!following) {
+        const unsubscribe = observeWindowMetrics(publishWindow);
+        const unregister = registerStore(store);
+        stop = () => {
+          unregister();
+          liveInsets = null;
+          lastWindow = undefined;
+          unsubscribe();
+        };
+      }
+      following++;
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        if (--following === 0) {
+          const dispose = stop;
+          stop = undefined;
+          dispose?.();
+        }
+      };
+    },
   };
-  return store;
 }
 
 /**
@@ -73,8 +112,5 @@ export function getDefaultStore(): GranularSafeAreaStore {
  * its own native view afterwards, so an app that only uses scopes never has the window followed.
  */
 export function getWindowMetrics(): GranularSafeAreaMetrics | null {
-  return (
-    defaultStore?.getSnapshot().metrics ??
-    parseMetrics(getInitialWindowMetricsJSON())
-  );
+  return shared?.current() ?? parseMetrics(getInitialWindowMetricsJSON());
 }

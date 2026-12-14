@@ -1,42 +1,50 @@
 import {
-  useCallback,
+  createContext,
   useContext,
   useLayoutEffect,
-  useState,
   useSyncExternalStore,
 } from 'react';
 import {
-  activeEdges,
-  DEFAULT_AVOID,
-  edgeModes,
   insetsEqual,
-  placementToRect,
-  safeAreaViewInsets,
-  ZERO_INSETS,
   type GranularPlacement,
   type SystemBars,
 } from './geometry';
-import { getDefaultStore } from './defaultStore';
+import { fallbackInsetsContext } from './nativeBridge';
+import {
+  followWindow,
+  getDefaultStore,
+  updateFallbackInsets,
+} from './defaultStore';
 import { GranularSafeAreaContext } from './context';
+import { placementInsets } from './placement';
 import { useStoreSelector } from './selector';
 import type { SafeAreaDeviceInfo } from './device';
 import type { GranularSafeAreaSnapshot, GranularSafeAreaStore } from './store';
 import type {
-  Edge,
   EdgeInsets,
   Edges,
   GranularInsetsOptions,
   GranularSafeAreaMetrics,
   SafeAreaRegion,
-  SafeAreaRegionKind,
 } from './types';
+
+const NoInsets = createContext<EdgeInsets | null>(null);
 
 /**
  * The store of the nearest `SafeAreaScope`, or else the app's window's: no scope is needed, one only scopes a part of
  * the app (a mock device, a custom overlay).
  */
 export function useGranularSafeAreaStore(): GranularSafeAreaStore {
-  return useContext(GranularSafeAreaContext) ?? getDefaultStore();
+  const scope = useContext(GranularSafeAreaContext);
+  const store = scope ?? getDefaultStore();
+  const fallback = useContext(
+    !scope && fallbackInsetsContext ? fallbackInsetsContext : NoInsets
+  );
+  useLayoutEffect(() => (scope ? undefined : followWindow()), [scope]);
+  useLayoutEffect(() => {
+    if (fallback) updateFallbackInsets(fallback);
+  }, [fallback]);
+  return store;
 }
 
 /** The regions the OS draws over, in the nearest provider's coordinates. Re-renders whenever they change. */
@@ -155,64 +163,14 @@ export function useSafeAreaInsetsFor(
   options: SafeAreaInsetsForOptions = {}
 ): EdgeInsets {
   const store = useGranularSafeAreaStore();
-  const { top, right, bottom, left, width, height } = placement;
-  const edgesKey = activeEdges(edgeModes(options.edges)).join(',');
-  const avoidKey = (options.avoid ?? DEFAULT_AVOID).join(',');
-  const {
-    spacing = 0,
-    granular = false,
-    avoidScrollingEdges = false,
-    scrollable,
-  } = options;
-
-  const compute = useCallback((): EdgeInsets => {
-    const { metrics, regions, bands } = store.getSnapshot();
-    if (!metrics) return ZERO_INSETS;
-    const rect = placementToRect(
-      { top, right, bottom, left, width, height },
-      metrics
-    );
-    return safeAreaViewInsets(rect, {
-      regions,
-      bands,
-      granular,
-      avoidScrollingEdges,
-      scroll: {
-        vertical: scrollable === 'vertical',
-        horizontal: scrollable === 'horizontal',
-      },
-      edges: edgesKey ? (edgesKey.split(',') as Edge[]) : [],
-      avoid: avoidKey.split(',') as SafeAreaRegionKind[],
-      spacing,
-      bounds: metrics,
-    });
-  }, [
+  return useStoreSelector(
     store,
-    top,
-    right,
-    bottom,
-    left,
-    width,
-    height,
-    edgesKey,
-    avoidKey,
-    spacing,
-    granular,
-    avoidScrollingEdges,
-    scrollable,
-  ]);
+    pickSnapshot,
+    (snapshot) => placementInsets(snapshot, placement, options),
+    insetsEqual
+  );
+}
 
-  const [insets, setInsets] = useState(compute);
-  // Recompute when the regions or the placement change. Keep the same object while the result is the same, so the
-  // component doesn't re-render and anything memoized on it doesn't re-run.
-  useLayoutEffect(() => {
-    const update = () =>
-      setInsets((previous) => {
-        const next = compute();
-        return insetsEqual(previous, next) ? previous : next;
-      });
-    update();
-    return store.subscribe(update);
-  }, [store, compute]);
-  return insets;
+function pickSnapshot(snapshot: GranularSafeAreaSnapshot) {
+  return snapshot;
 }

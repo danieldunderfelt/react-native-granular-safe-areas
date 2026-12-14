@@ -1,3 +1,4 @@
+import { resizeAccessory } from './accessory';
 import {
   deviceInfoEqual,
   getDeviceInfo,
@@ -22,6 +23,8 @@ import {
 import type { HostInstance } from 'react-native';
 import { createBackButtonId } from './backButtonId';
 import { wholeBand } from './bands';
+import { metricsWindowId } from './metrics';
+import { storeEligibilityChanged } from './refresh';
 import { createOwnerId } from './owners';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from './types';
 
@@ -123,7 +126,7 @@ export class GranularSafeAreaStore {
   /** The owner id of the vertical bar back button's region: the button view registers under it natively. */
   readonly backButtonOwnerId = createOwnerId();
   private readonly listeners = new Set<() => unknown>();
-  private providerRect: { version: number; rect: Rect | null } | null = null;
+
   /** The refresh that's coming, if any, and when. */
   private pendingRefresh: {
     at: number;
@@ -134,6 +137,7 @@ export class GranularSafeAreaStore {
   private backButtonSlot: Rect | null = null;
   private nextOrder = 1;
   private derived: Derived | null = null;
+  private metricsKey: string | undefined;
 
   constructor(
     private readonly measureProvider: () => Rect | null,
@@ -164,13 +168,15 @@ export class GranularSafeAreaStore {
 
   /** The provider's rectangle in the root view. Measured at most once per version, however many elements ask. */
   getProviderRect(): Rect | null {
-    if (this.providerRect?.version !== this.snapshot.version) {
-      this.providerRect = {
+    let cached = providerRects.get(this);
+    if (cached?.version !== this.snapshot.version) {
+      cached = {
         version: this.snapshot.version,
         rect: this.measureProvider(),
       };
+      providerRects.set(this, cached);
     }
-    return this.providerRect.rect;
+    return cached.rect;
   }
 
   /**
@@ -184,6 +190,14 @@ export class GranularSafeAreaStore {
       ? buildRegions(metrics, { granular: false })
       : regions
   ) {
+    const previous = this.snapshot.metrics;
+    if (
+      metrics &&
+      (previous?.width !== metrics.width || previous.height !== metrics.height)
+    ) {
+      for (const [owner, region] of this.accessories)
+        this.accessories.set(owner, resizeAccessory(region, metrics));
+    }
     this.baseRegions = regions;
     this.baseBands = bands;
     this.update(metrics);
@@ -205,7 +219,10 @@ export class GranularSafeAreaStore {
   }
 
   setMocked(mocked: boolean) {
+    if (this.mocked === mocked) return;
     this.mocked = mocked;
+    storeEligibilityChanged(this);
+    this.notify();
   }
 
   /** The provider moved or resized: elements must measure again even though the regions are the same. */
@@ -255,12 +272,11 @@ export class GranularSafeAreaStore {
    */
   setAccessory(owner: number, region: SafeAreaRegion | null) {
     const current = this.accessories.get(owner);
-    if (
-      region === null ? !current : current && regionsEqual([current], [region])
-    )
-      return;
-    if (region) this.accessories.set(owner, region);
-    else this.accessories.delete(owner);
+    if (region) {
+      // Preserve a switch between inferred and explicit edges even if the edge is the same today.
+      this.accessories.set(owner, region);
+      if (current && regionsEqual([current], [region])) return;
+    } else if (!this.accessories.delete(owner)) return;
     this.update(this.snapshot.metrics);
   }
 
@@ -368,9 +384,12 @@ export class GranularSafeAreaStore {
     const fallingBack = this.fallbackToBands;
     // New metrics from the platform are new objects even when nothing changed: keep the ones the snapshot has, so
     // what's derived from them is reused.
-    const metricsChanged =
-      previous.metrics !== next &&
-      JSON.stringify(previous.metrics) !== JSON.stringify(next);
+    const windowChanged =
+      metricsWindowId(previous.metrics) !== metricsWindowId(next);
+    const key =
+      previous.metrics === next ? this.metricsKey : JSON.stringify(next);
+    const metricsChanged = windowChanged || key !== this.metricsKey;
+    this.metricsKey = key;
     const metrics = metricsChanged ? next : previous.metrics;
     const derived = this.derive(metrics, fallingBack);
     const { verticalBar } = derived;
@@ -499,6 +518,7 @@ export class GranularSafeAreaStore {
           ? previous.version + 1
           : previous.version,
     };
+    if (windowChanged) storeEligibilityChanged(this);
     this.notify();
   }
 
@@ -549,4 +569,15 @@ function stableSystemBars(previous: SystemBars, next: SystemBars): SystemBars {
     return previous;
   }
   return { tabBar, bottomBarInset, sharedTopBand, controls };
+}
+
+const providerRects = new WeakMap<
+  GranularSafeAreaStore,
+  { version: number; rect: Rect | null }
+>();
+
+/** DOM layout and scroll can move the provider between store updates. */
+export function measureProviderNow(store: GranularSafeAreaStore) {
+  providerRects.delete(store);
+  return store.getProviderRect();
 }

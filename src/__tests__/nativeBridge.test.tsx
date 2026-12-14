@@ -11,6 +11,7 @@ type NativeModuleMock = {
   getConstants: jest.Mock;
   getDiagnostics: jest.Mock;
   observeWindow: jest.Mock;
+  stopObservingWindow: jest.Mock;
   refreshWindow: jest.Mock;
   onWindowMetricsChange: jest.Mock;
 };
@@ -102,6 +103,7 @@ function nativeModule(): NativeModuleMock {
     })),
     getDiagnostics: jest.fn(() => Promise.resolve('{"diagnostics":true}')),
     observeWindow: jest.fn(),
+    stopObservingWindow: jest.fn(),
     refreshWindow: jest.fn(),
     onWindowMetricsChange: jest.fn(),
   };
@@ -212,6 +214,7 @@ describe('native bridge', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     stop();
     expect(remove).toHaveBeenCalledTimes(1);
+    expect(module.stopObservingWindow).toHaveBeenCalledTimes(1);
 
     expect(bridge.getInitialWindowMetricsJSON()).toBe(JSON.stringify(duo));
     bridge.refreshWindowMetrics();
@@ -267,4 +270,17 @@ describe('native bridge', () => {
       loadBridge('ios', null).getDiagnosticsJSON()
     ).resolves.toBeNull();
   });
+});
+
+test('failed native observation does not leak an event subscription', () => {
+  const module = nativeModule();
+  const remove = jest.fn();
+  module.onWindowMetricsChange.mockReturnValue({ remove });
+  module.observeWindow.mockImplementation(() => {
+    throw new Error('observe failed');
+  });
+  expect(() =>
+    loadBridge('ios', module).observeWindowMetrics(jest.fn())
+  ).toThrow('observe failed');
+  expect(remove).toHaveBeenCalledTimes(1);
 });

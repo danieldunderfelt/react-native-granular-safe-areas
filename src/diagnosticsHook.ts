@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -8,7 +9,7 @@ import {
 import { AppState, Platform } from 'react-native';
 import { getDeviceInfo } from './device';
 import {
-  checkDiagnostics,
+  checkStoreDiagnostics,
   platformName,
   type DiagnosticCheck,
   type SafeAreaDiagnosticReport,
@@ -16,6 +17,7 @@ import {
 import { detectMetricsFallback, warnGranularUnavailable } from './fallback';
 import { useGranularSafeAreaStore } from './hooks';
 import { getDiagnosticsJSON, isNativeModuleAvailable } from './nativeBridge';
+import { metricsWindowId } from './metrics';
 import { observeStores } from './refresh';
 import type { GranularSafeAreaStore } from './store';
 import type { GranularSafeAreaMetrics } from './types';
@@ -76,6 +78,7 @@ export type UseSafeAreaDiagnosticsResult = {
 function metricsSignature(metrics: GranularSafeAreaMetrics | null): string {
   if (!metrics) return 'null';
   return [
+    metricsWindowId(metrics),
     metrics.platform,
     Math.round(metrics.width),
     Math.round(metrics.height),
@@ -226,19 +229,27 @@ export function useSafeAreaDiagnostics(
     getSignature
   );
 
+  const getWindow = () => metricsWindowId(store.getSnapshot().metrics);
+  const observedId = useSyncExternalStore(
+    store.subscribe,
+    getWindow,
+    getWindow
+  );
+  const getMocked = () => store.isMocked;
+  const mocked = useSyncExternalStore(store.subscribe, getMocked, getMocked);
   const onIssueRef = useRef(onIssue);
   const onCheckRef = useRef(onCheck);
-  onIssueRef.current = onIssue;
-  onCheckRef.current = onCheck;
+  useLayoutEffect(() => {
+    onIssueRef.current = onIssue;
+    onCheckRef.current = onCheck;
+  });
 
   // This hook in the stores' fallback claims.
   const [holder] = useState(() => ({}));
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
-  const holdingRef = useRef(false);
-  /** While falling back: the stores this hook claimed, and the function that stops claiming new ones. */
   const heldRef = useRef<{
-    stores: Set<GranularSafeAreaStore>;
+    windowId: string | undefined;
     stop: () => void;
   } | null>(null);
   const syncRetriesRef = useRef(0);
@@ -250,36 +261,42 @@ export function useSafeAreaDiagnostics(
   >(null);
 
   const release = useCallback(() => {
-    holdingRef.current = false;
     const held = heldRef.current;
-    if (!held) return;
     heldRef.current = null;
-    held.stop();
-    for (const claimed of held.stores) releaseFallback(claimed, holder);
-  }, [holder]);
+    held?.stop();
+  }, []);
 
   const setFallback = useCallback(
     (failing: boolean) => {
-      if (failing && autoFallback) {
-        if (holdingRef.current) return;
-        holdingRef.current = true;
-        const stores = new Set<GranularSafeAreaStore>();
-        const hold = (target: GranularSafeAreaStore) => {
-          if (stores.has(target)) return;
-          stores.add(target);
-          claimFallback(target, holder);
-        };
-        hold(store);
-        // The check is of the window, so every store laid out in it falls back, not only this hook's: the default
-        // store, each SafeAreaScope, and those that mount while it fails. A mocked scope shows the metrics it was
-        // given, which the check says nothing about.
-        const stop = observeStores((other) => {
-          if (!other.isMocked) hold(other);
-        });
-        heldRef.current = { stores, stop };
-      } else if (holdingRef.current) {
+      if (!failing || !autoFallback || store.isMocked) {
         release();
+        return;
       }
+      const windowId = metricsWindowId(store.getSnapshot().metrics);
+      if (heldRef.current && heldRef.current.windowId === windowId) return;
+      release();
+      // The hook can also run against a store provided directly by the host.
+      claimFallback(store, holder);
+      const stop = observeStores((other, registered) => {
+        if (other === store) return;
+        const id = metricsWindowId(other.getSnapshot().metrics);
+        if (
+          registered &&
+          !other.isMocked &&
+          (!windowId || !id || id === windowId)
+        ) {
+          claimFallback(other, holder);
+        } else {
+          releaseFallback(other, holder);
+        }
+      });
+      heldRef.current = {
+        windowId,
+        stop: () => {
+          stop();
+          releaseFallback(store, holder);
+        },
+      };
     },
     [store, holder, autoFallback, release]
   );
@@ -328,8 +345,14 @@ export function useSafeAreaDiagnostics(
   const runCheck = useCallback(
     async (trigger: Trigger): Promise<SafeAreaDiagnosticReport> => {
       const runId = ++runIdRef.current;
-      const isCurrent = () => mountedRef.current && runId === runIdRef.current;
+      const wasMocked = store.isMocked;
       const initialSnapshot = store.getSnapshot();
+      const isCurrent = () =>
+        mountedRef.current &&
+        runId === runIdRef.current &&
+        store.isMocked === wasMocked &&
+        metricsWindowId(store.getSnapshot().metrics) ===
+          metricsWindowId(initialSnapshot.metrics);
 
       /** Hands a conclusive report on: to the state, to the callbacks, and to the checks that follow. */
       const finish = (next: SafeAreaDiagnosticReport) => {
@@ -343,8 +366,9 @@ export function useSafeAreaDiagnostics(
         } else {
           emitIssue(next);
           if (
+            isCurrent() &&
             trigger === 'auto' &&
-            holdingRef.current &&
+            heldRef.current &&
             failureRetriesRef.current < FAILURE_RETRIES
           ) {
             failureRetriesRef.current += 1;
@@ -356,7 +380,7 @@ export function useSafeAreaDiagnostics(
             );
           }
         }
-        callSafely('onCheck', onCheckRef.current, next);
+        if (isCurrent()) callSafely('onCheck', onCheckRef.current, next);
         return next;
       };
 
@@ -435,7 +459,7 @@ export function useSafeAreaDiagnostics(
       }
 
       const latest = store.getSnapshot();
-      const result = checkDiagnostics(raw, {
+      const result = checkStoreDiagnostics(raw, store.scopeId, {
         metrics: latest.metrics,
         regions: latest.regions,
       });
@@ -445,7 +469,7 @@ export function useSafeAreaDiagnostics(
       if (
         trigger === 'auto' &&
         !result.ok &&
-        !holdingRef.current &&
+        !heldRef.current &&
         result.failedChecks.every((check) => check.id === 'metrics-sync') &&
         syncRetriesRef.current < SYNC_RETRIES
       ) {
@@ -469,23 +493,42 @@ export function useSafeAreaDiagnostics(
     },
     [store, includeDiagnostics, emitIssue, setFallback, schedule, delayMs]
   );
-  runCheckRef.current = runCheck;
+  useLayoutEffect(() => {
+    runCheckRef.current = runCheck;
+  }, [runCheck]);
 
-  const checkNow = useCallback(() => runCheck('manual'), [runCheck]);
+  const checkNow = useCallback(
+    () => (runCheckRef.current ?? runCheck)('manual'),
+    [runCheck]
+  );
 
   const scheduleCheck = useCallback(
     () => schedule(delayMs),
     [schedule, delayMs]
   );
 
-  useEffect(() => {
+  // Invalidate pending promises synchronously at commit, even if a replacement
+  // check will not start (disabled) or is delayed by the settling timer.
+  useLayoutEffect(() => {
+    const generation = runIdRef;
     mountedRef.current = true;
+    syncRetriesRef.current = 0;
+    failureRetriesRef.current = 0;
     return () => {
       mountedRef.current = false;
+      generation.current++;
       cancelScheduled();
       release();
     };
-  }, [store, cancelScheduled, release]);
+  }, [
+    store,
+    enabled,
+    autoFallback,
+    mocked,
+    observedId,
+    cancelScheduled,
+    release,
+  ]);
 
   useEffect(() => {
     if (!enabled) {
@@ -500,6 +543,7 @@ export function useSafeAreaDiagnostics(
     enabled,
     autoFallback,
     signature,
+    mocked,
     scheduleCheck,
     cancelScheduled,
     setFallback,
@@ -514,7 +558,7 @@ export function useSafeAreaDiagnostics(
       const next = store.getSnapshot().metrics;
       if (next === metrics) return;
       metrics = next;
-      if (holdingRef.current) scheduleCheck();
+      if (heldRef.current) scheduleCheck();
     });
   }, [enabled, store, scheduleCheck]);
 

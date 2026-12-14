@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GranularSafeAreaSnapshot, GranularSafeAreaStore } from './store';
 
 /** Shallow equality: `Object.is`, or arrays and plain objects whose items or own keys are all `Object.is`. */
@@ -32,12 +32,6 @@ function isPlainObject(value: object): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-type Selection<S, T> = {
-  source: S;
-  selector: (source: S) => T;
-  value: T;
-};
-
 /**
  * A part of a store's snapshot: `pick` takes the part out of it, and the optional `selector` what the caller wants
  * from that. Re-renders only when the result changes by `isEqual` (shallow by default). Safe with inline selectors
@@ -50,21 +44,32 @@ export function useStoreSelector<S, T>(
   selector: ((source: S) => T) | undefined,
   isEqual: (a: T, b: T) => boolean = shallowEqual
 ): T {
-  const last = useRef<Selection<S, T> | null>(null);
-  const select = selector ?? (identity as (source: S) => T);
-  const getSelection = (): T => {
-    const source = pick(store.getSnapshot());
-    const previous = last.current;
-    if (previous && previous.source === source) {
-      if (previous.selector === select) return previous.value;
-    }
-    const next = select(source);
-    const value =
-      previous && isEqual(previous.value, next) ? previous.value : next;
-    last.current = { source, selector: select, value };
-    return value;
-  };
-  return useSyncExternalStore(store.subscribe, getSelection, getSelection);
+  // Keep the cache local to this render's selector. An interrupted render must
+  // never replace the cache used by the current tree's subscription.
+  const committed = useRef<{ value: T } | null>(null);
+  const getSelection = useMemo(() => {
+    const select = selector ?? (identity as (source: S) => T);
+    let last: { source: S; value: T } | undefined;
+    return () => {
+      const source = pick(store.getSnapshot());
+      if (last && Object.is(last.source, source)) return last.value;
+      const next = select(source);
+      const previous = last ?? committed.current;
+      const value =
+        previous && isEqual(previous.value, next) ? previous.value : next;
+      last = { source, value };
+      return value;
+    };
+  }, [store, pick, selector, isEqual]);
+  const value = useSyncExternalStore(
+    store.subscribe,
+    getSelection,
+    getSelection
+  );
+  useLayoutEffect(() => {
+    committed.current = { value };
+  }, [value]);
+  return value;
 }
 
 function identity<T>(value: T): T {

@@ -1,6 +1,9 @@
 import type { Ref } from 'react';
 import { Dimensions, Platform, View, type HostInstance } from 'react-native';
-import { initialWindowMetrics } from 'react-native-safe-area-context';
+import {
+  SafeAreaInsetsContext,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import { metricsFromInsets, ZERO_INSETS } from './geometry';
 import { parseMetrics } from './metrics';
 import NativeAnchor, {
@@ -25,9 +28,13 @@ import type { GranularSafeAreaMetrics, ScrollAxes } from './types';
 export const isNativeModuleAvailable = NativeGranularSafeAreas != null;
 
 const isIOS = Platform.OS === 'ios';
+export const fallbackInsetsContext = !isNativeModuleAvailable
+  ? SafeAreaInsetsContext
+  : null;
 
 function FallbackProviderView({
   onMetricsChange: _onMetricsChange,
+  paused: _paused,
   scopeId: _scopeId,
   ...props
 }: ProviderProps & { ref?: Ref<HostInstance> }) {
@@ -136,8 +143,16 @@ export function observeWindowMetrics(
     const metrics = parseMetrics(json);
     if (metrics) listener(metrics);
   });
-  NativeGranularSafeAreas.observeWindow();
-  return () => subscription.remove();
+  try {
+    NativeGranularSafeAreas.observeWindow();
+  } catch (error) {
+    subscription.remove();
+    throw error;
+  }
+  return () => {
+    subscription.remove();
+    NativeGranularSafeAreas?.stopObservingWindow?.();
+  };
 }
 
 export function refreshWindowMetrics() {

@@ -34,9 +34,7 @@ import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
 import type { GranularSafeAreaMetrics } from '../types';
 
-type Loaded = {
-  getDefaultStore: typeof import('../defaultStore').getDefaultStore;
-  getWindowMetrics: typeof import('../defaultStore').getWindowMetrics;
+type Loaded = typeof import('../defaultStore') & {
   refreshSafeAreas: typeof import('../refresh').refreshSafeAreas;
   resetDevWarnings: typeof import('../fallback').resetDevWarnings;
 };
@@ -46,8 +44,7 @@ function load(): Loaded {
   let loaded!: Loaded;
   jest.isolateModules(() => {
     loaded = {
-      getDefaultStore: require('../defaultStore').getDefaultStore,
-      getWindowMetrics: require('../defaultStore').getWindowMetrics,
+      ...require('../defaultStore'),
       refreshSafeAreas: require('../refresh').refreshSafeAreas,
       resetDevWarnings: require('../fallback').resetDevWarnings,
     };
@@ -79,8 +76,10 @@ afterEach(() => {
 describe('the default store', () => {
   it('starts from the window as it is, and follows it', () => {
     mockNative.initial = JSON.stringify(duo);
-    const { getDefaultStore } = load();
+    const { getDefaultStore, followWindow } = load();
     const store = getDefaultStore();
+    expect(mockNative.listener).toBeNull();
+    followWindow();
     expect(getDefaultStore()).toBe(store);
     expect(store.scopeId).toBe(0);
     expect(store.getSnapshot().regions).toEqual(buildRegions(duo));
@@ -108,7 +107,9 @@ describe('the default store', () => {
   });
 
   it('starts empty without initial metrics, until the window reports', () => {
-    const store = load().getDefaultStore();
+    const module = load();
+    const store = module.getDefaultStore();
+    module.followWindow();
     expect(store.getSnapshot().metrics).toBeNull();
     expect(store.getProviderRect()).toBeNull();
     mockNative.listener!(duo);
@@ -117,8 +118,8 @@ describe('the default store', () => {
 
   it('is refreshed by refreshSafeAreas', () => {
     jest.useFakeTimers();
-    const { getDefaultStore, refreshSafeAreas } = load();
-    getDefaultStore();
+    const { followWindow, refreshSafeAreas } = load();
+    followWindow();
     refreshSafeAreas();
     jest.advanceTimersByTime(0);
     expect(mockNative.refreshes).toBe(1);
@@ -137,7 +138,7 @@ describe('the default store', () => {
     mockNative.available = true;
     const second = load();
     second.resetDevWarnings();
-    second.getDefaultStore();
+    second.followWindow();
     // An older iOS: whole bands only.
     mockNative.listener!({ ...duo, reservedRegionsSupported: false });
     expect(warn).toHaveBeenCalledWith(
@@ -149,38 +150,47 @@ describe('the default store', () => {
     globals.__DEV__ = false;
     const third = load();
     third.resetDevWarnings();
-    third.getDefaultStore();
+    third.followWindow();
     mockNative.listener!({ ...duo, reservedRegionsSupported: false });
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('stops the store a previous evaluation of the module made, as after a Fast Refresh', () => {
+  it('only stops a shared observer after the last consumer leaves, independent of other module instances', () => {
     jest.useFakeTimers();
-    const before = load();
-    const old = before.getDefaultStore();
-    // Loading it stopped the store of the test before this one.
-    const stopped = mockNative.stopped;
-    const listener = jest.fn();
-    old.subscribe(listener);
-
-    const after = load();
-    // The old store no longer follows the window, nor is it refreshed.
-    expect(mockNative.stopped).toBe(stopped + 1);
-    before.refreshSafeAreas();
+    const first = load();
+    const stopOne = first.followWindow();
+    const listener = mockNative.listener;
+    const stopTwo = first.followWindow();
+    expect(load().getDefaultStore()).not.toBe(first.getDefaultStore());
+    stopOne();
+    expect(mockNative.listener).toBe(listener);
+    expect(mockNative.stopped).toBe(0);
+    stopTwo();
+    expect(mockNative.stopped).toBe(1);
+    first.refreshSafeAreas();
     jest.advanceTimersByTime(0);
     expect(mockNative.refreshes).toBe(0);
+  });
 
-    const current = after.getDefaultStore();
-    expect(current).not.toBe(old);
+  it('combines live context insets with subsequent dimension updates on unlinked native runtimes', () => {
+    mockNative.available = false;
+    const app = load();
+    const stop = app.followWindow();
     mockNative.listener!(duo);
-    expect(listener).not.toHaveBeenCalled();
-    expect(current.getSnapshot().regions).toEqual(buildRegions(duo));
+    const insets = { top: 10, left: 20, right: 0, bottom: 3 };
+    app.updateFallbackInsets(insets);
+    mockNative.listener!(fixtures.iPhoneDuoOuterLandscape);
+    expect(app.getWindowMetrics()).toMatchObject({
+      width: fixtures.iPhoneDuoOuterLandscape.width,
+      insets,
+    });
+    stop();
   });
 
   it("gives the window's metrics as they are now without following the window, unless something already does", () => {
     const landscape = fixtures.iPhoneDuoOuterLandscape;
     mockNative.initial = JSON.stringify(duo);
-    const { getDefaultStore, getWindowMetrics } = load();
+    const { followWindow, getWindowMetrics } = load();
     expect(getWindowMetrics()).toEqual(duo);
     // Read again each time, so after a rotation it's the new ones.
     mockNative.initial = JSON.stringify(landscape);
@@ -188,7 +198,7 @@ describe('the default store', () => {
     expect(mockNative.listener).toBeNull();
 
     // Once views outside any scope follow the window, it's what they follow.
-    getDefaultStore();
+    followWindow();
     mockNative.listener!(duo);
     expect(getWindowMetrics()).toBe(duo);
   });

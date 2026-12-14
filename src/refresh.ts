@@ -1,28 +1,36 @@
 import type { GranularSafeAreaStore } from './store';
 
-const stores = new Set<GranularSafeAreaStore>();
-const storeObservers = new Set<(store: GranularSafeAreaStore) => void>();
+type StoreObserver = (
+  store: GranularSafeAreaStore,
+  registered: boolean
+) => void;
 
-/** Keeps track of a store for {@link refreshSafeAreas}. Returns the function that stops. */
+const stores = new Set<GranularSafeAreaStore>();
+const storeObservers = new Set<StoreObserver>();
+
+/** When a store changes windows or starts/stops mocking, re-evaluate existing claims. */
+export function storeEligibilityChanged(store: GranularSafeAreaStore) {
+  if (stores.has(store)) {
+    for (const observer of storeObservers) observer(store, true);
+  }
+}
+
 export function registerStore(store: GranularSafeAreaStore): () => void {
   stores.add(store);
-  for (const observer of storeObservers) observer(store);
+  storeEligibilityChanged(store);
   return () => {
-    stores.delete(store);
+    if (!stores.delete(store)) return;
+    for (const observer of storeObservers) observer(store, false);
   };
 }
 
-/**
- * Calls `observer` with every store kept track of now, and with each one that comes after, until the returned
- * function is called: for what applies to every store, such as the diagnostics hook's fallback.
- */
-export function observeStores(
-  observer: (store: GranularSafeAreaStore) => void
-): () => void {
+/** A balanced registration stream. No observer has to retain the stores it sees. */
+export function observeStores(observer: StoreObserver): () => void {
   storeObservers.add(observer);
-  for (const store of stores) observer(store);
+  for (const store of stores) observer(store, true);
   return () => {
-    storeObservers.delete(observer);
+    if (!storeObservers.delete(observer)) return;
+    for (const store of stores) observer(store, false);
   };
 }
 
