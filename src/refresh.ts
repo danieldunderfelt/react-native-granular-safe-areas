@@ -8,6 +8,30 @@ type StoreObserver = (
 const stores = new Set<GranularSafeAreaStore>();
 const storeObservers = new Set<StoreObserver>();
 
+type Refresh = { at: number; timer: ReturnType<typeof setTimeout> };
+const scheduled = new WeakMap<GranularSafeAreaStore, Refresh>();
+
+/** Coalesce refreshes and keep them tied to the lifetime of the provider. */
+export function scheduleRefresh(
+  store: GranularSafeAreaStore,
+  at: number,
+  refresh: () => void
+) {
+  const pending = scheduled.get(store);
+  if (pending) {
+    if (pending.at <= at) return;
+    clearTimeout(pending.timer);
+  }
+  const timer = setTimeout(
+    () => {
+      scheduled.delete(store);
+      refresh();
+    },
+    Math.max(0, at - Date.now())
+  );
+  scheduled.set(store, { at, timer });
+}
+
 /** When a store changes windows or starts/stops mocking, re-evaluate existing claims. */
 export function storeEligibilityChanged(store: GranularSafeAreaStore) {
   if (stores.has(store)) {
@@ -20,6 +44,11 @@ export function registerStore(store: GranularSafeAreaStore): () => void {
   storeEligibilityChanged(store);
   return () => {
     if (!stores.delete(store)) return;
+    const pending = scheduled.get(store);
+    if (pending) {
+      clearTimeout(pending.timer);
+      scheduled.delete(store);
+    }
     for (const observer of storeObservers) observer(store, false);
   };
 }

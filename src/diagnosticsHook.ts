@@ -280,11 +280,7 @@ export function useSafeAreaDiagnostics(
       const stop = observeStores((other, registered) => {
         if (other === store) return;
         const id = metricsWindowId(other.getSnapshot().metrics);
-        if (
-          registered &&
-          !other.isMocked &&
-          (!windowId || !id || id === windowId)
-        ) {
+        if (registered && !other.isMocked && id === windowId) {
           claimFallback(other, holder);
         } else {
           releaseFallback(other, holder);

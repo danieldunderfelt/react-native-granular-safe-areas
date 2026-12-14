@@ -1,3 +1,4 @@
+import { registerStore } from '../refresh';
 import { createBackButtonId } from '../backButtonId';
 import { fixtures } from '../fixtures';
 import { buildRegions, safeAreaViewInsets } from '../geometry';
@@ -591,4 +592,23 @@ describe('GranularSafeAreaStore', () => {
       expect(store.getSnapshot().device.granularSupported).toBe(true);
     });
   });
+});
+
+test('unregistering a provider cancels its pending mount refresh and allows a later remount', () => {
+  jest.useFakeTimers();
+  try {
+    const { store, refresh } = makeStore();
+    const stop = registerStore(store);
+    store.requestMountRefresh();
+    stop();
+    jest.runOnlyPendingTimers();
+    expect(refresh).not.toHaveBeenCalled();
+    const again = registerStore(store);
+    store.requestMountRefresh();
+    jest.runOnlyPendingTimers();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    again();
+  } finally {
+    jest.useRealTimers();
+  }
 });

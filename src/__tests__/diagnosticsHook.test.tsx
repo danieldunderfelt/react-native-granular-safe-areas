@@ -883,3 +883,23 @@ test('scopes acquire and release fallback as their window changes, even with ide
     remove();
   }
 });
+
+test('an unidentified failing store cannot claim a different, identified window', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const metrics = parseMetrics(
+    JSON.stringify({
+      ...fixtures.iPhoneDuoOuterPortrait,
+      windowId: 'elsewhere',
+    })
+  )!;
+  const other = makeStore(metrics);
+  const remove = registerStore(other);
+  try {
+    mockNativeAvailable = false;
+    renderHook(makeStore(), { delayMs: 1 });
+    await advance(1);
+    expect(other.getSnapshot().fallbackToBands).toBe(false);
+  } finally {
+    remove();
+  }
+});

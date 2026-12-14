@@ -24,7 +24,7 @@ import type { HostInstance } from 'react-native';
 import { createBackButtonId } from './backButtonId';
 import { wholeBand } from './bands';
 import { metricsWindowId } from './metrics';
-import { storeEligibilityChanged } from './refresh';
+import { scheduleRefresh, storeEligibilityChanged } from './refresh';
 import { createOwnerId } from './owners';
 import type { GranularSafeAreaMetrics, Rect, SafeAreaRegion } from './types';
 
@@ -127,11 +127,6 @@ export class GranularSafeAreaStore {
   readonly backButtonOwnerId = createOwnerId();
   private readonly listeners = new Set<() => unknown>();
 
-  /** The refresh that's coming, if any, and when. */
-  private pendingRefresh: {
-    at: number;
-    timer: ReturnType<typeof setTimeout>;
-  } | null = null;
   private lastRefresh = -Infinity;
   private readonly backButtons = new Map<number, Registration>();
   private backButtonSlot: Rect | null = null;
@@ -251,19 +246,10 @@ export class GranularSafeAreaStore {
 
   /** Refreshes at `at` (a `Date.now()` time), unless a refresh is already coming by then. */
   private scheduleRefresh(at: number) {
-    if (this.pendingRefresh) {
-      if (this.pendingRefresh.at <= at) return;
-      clearTimeout(this.pendingRefresh.timer);
-    }
-    const timer = setTimeout(
-      () => {
-        this.pendingRefresh = null;
-        this.lastRefresh = Date.now();
-        this.refreshNative();
-      },
-      Math.max(0, at - Date.now())
-    );
-    this.pendingRefresh = { at, timer };
+    scheduleRefresh(this, at, () => {
+      this.lastRefresh = Date.now();
+      this.refreshNative();
+    });
   }
 
   /**
@@ -514,7 +500,11 @@ export class GranularSafeAreaStore {
       // Only what elements measure against: metrics that change nothing else (an inactive camera, a new OS version
       // string) don't make every element measure again.
       version:
-        regionsChanged || bandsChanged || sizeChanged || fallbackChanged
+        regionsChanged ||
+        bandsChanged ||
+        sizeChanged ||
+        fallbackChanged ||
+        windowChanged
           ? previous.version + 1
           : previous.version,
     };

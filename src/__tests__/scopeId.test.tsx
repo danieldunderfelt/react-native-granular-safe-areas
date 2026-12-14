@@ -249,3 +249,21 @@ describe('scopeId', () => {
     expect(viewScopeId(tree, 'view')).toBe(scopeId);
   });
 });
+
+test('independent package copies in one runtime cannot reuse live native owner or scope IDs', () => {
+  function allocate() {
+    let owner!: number;
+    let scope!: number;
+    jest.isolateModules(() => {
+      owner = require('../owners').createOwnerId();
+      scope = require('../scopeId').createScopeId();
+    });
+    return { owner, scope };
+  }
+  const a = allocate();
+  const b = allocate();
+  expect(a.owner).toBeLessThan(0);
+  expect(a.scope).toBeGreaterThan(0);
+  expect(a.scope).not.toBe(b.scope);
+  expect(a.owner).not.toBe(b.owner);
+});
