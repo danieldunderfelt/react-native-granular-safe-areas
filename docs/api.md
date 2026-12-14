@@ -12,6 +12,8 @@ Everything the package exports, by entry point. The [README](../README.md) expla
 
 ## Main entry
 
+See the [migration guide for 0.8.1 callers](../README.md#upgrading-from-081) for the previous option names.
+
 ### Drop-ins from `react-native-safe-area-context`
 
 Re-exported unchanged so one import covers everyday safe-area needs (`SafeAreaView` below is this library's granular
@@ -28,11 +30,11 @@ A granular drop-in for `react-native-safe-area-context`'s `SafeAreaView`. Takes 
 | --- | --- | --- | --- |
 | `edges` | `Edges` | all four, additive | Edges the view may be pushed in from: a list, or `{ top: 'additive' \| 'maximum' \| 'off', ... }` |
 | `mode` | `'padding' \| 'margin' \| 'offset' \| 'none'` | `'padding'` | How the insets are applied |
-| `granular` | `boolean \| 'dynamic'` | `false` | `false`: avoid whole inset bands. `true`: avoid only overlapping regions where laid out (acts like default in a scroll view). `'dynamic'`: follow the view as it moves, avoiding only what it overlaps right now (in a scroll view, requesting only edges on the scrolling axis keeps those edges) |
+| `tracking` | `SafeAreaTracking` | `'bands'` | `'bands'` avoids whole bands. `'regions'` uses the overlapping regions at layout, falling back to bands in scroll views. `'dynamic'` follows movement and checks current overlap |
 | `spacing` | `number` | `0` | Minimum clearance (in points) from what the view avoids. With `edges` omitted or a list, each edge gets the larger of its own padding/margin and the overlap plus `spacing` (`'maximum'`); explicit object edge modes (such as `{ right: 'additive' }`) are kept as given. A negative or non-finite value counts as `0`, and leaves the edges as they are |
 | `accessory` | `boolean \| Edge` | `false` | Marks the view as floating app UI that other views avoid where it's drawn on top of them (sheets/modals above it ignore it). `true` attaches to the nearest screen edge; pass an `Edge` to choose one |
 | `avoid` | `readonly SafeAreaRegionKind[]` | all but `'fold'` | Region kinds to avoid. A whole `inset` band is avoided when this includes any of its `kinds` (only `'inset'` when it has none). `[]` avoids nothing |
-| `avoidScrollingEdges` | `boolean` | `false` | Also avoid regions on edges a scroll view scrolls towards (e.g. a horizontal carousel avoiding the side column). A view that isn't dynamic keeps clear of the regions on both scrolling edges, wherever it could scroll to |
+| `scrollEdges` | `SafeAreaScrollEdges` | `'auto'` | How the view treats edges on a scrolling axis. Choose `'auto'`, `'avoid'` or `'ignore'` |
 | `avoidUnderlying` | `boolean` | `false` | Also avoid app UI drawn beneath the view (e.g. a transparent toast above a tab bar) |
 | `onInsetsChange` | `(insets: EdgeInsets) => void` | | Called with the view's insets, once measured and whenever they change |
 | `children` | `ReactNode \| ((context: SafeAreaRenderContext) => ReactNode)` | | Plain children, or a function receiving `{ insets, style }` for content that applies insets itself |
@@ -53,10 +55,15 @@ A granular drop-in for `react-native-safe-area-context`'s `SafeAreaView`. Takes 
 | Positive finite `spacing`, with omitted or listed edges | The enabled edges use `maximum` |
 | Explicit object edge modes | Keep those modes at any spacing. Omitted edges are off |
 | `margin` with an existing 16 pt margin against an 84 pt inset | `additive` measures outside the original margin and gives 100 pt total. `maximum` adds the residual 68 pt and gives 84 pt total |
-| `avoidScrollingEdges={true}` | Keeps requested edges on the scrolling axis |
-| `avoidScrollingEdges={false}` or omitted | Leaves those edges to the scroll view, except when a dynamic view requests only edges on that axis |
+| `scrollEdges="avoid"` | Keeps requested edges on the scrolling axis |
+| `scrollEdges="auto"` or omitted | Leaves those edges to the scroll view, except when a dynamic view requests only edges on that axis |
+| `scrollEdges="ignore"` | Always leaves edges on that scrolling axis to the scroll view. Other axes remain eligible |
 | Two accessories request `avoidUnderlying` | The upper one takes precedence to prevent a feedback loop |
 | Unknown bar occupancy | The column stays reserved and has no placement suggestions until its contents are known |
+
+The scroll policy applies independently to each scrolling axis. `edges` sets the eligible edges first.
+For a vertical list, `scrollEdges="avoid"` can give a static row both top and bottom insets because the
+row is measured across the scrolling extent. With `tracking="dynamic"` only its current overlap counts.
 
 Native dynamic views track ancestor transforms and exclude their own transform. Web tracking uses layout and
 scroll events. The initial JS measurement and the web estimate draw order from the tree, which can differ from
@@ -78,7 +85,7 @@ type SafeAreaRenderContext = {
 `FlatList`'s `contentContainerStyle` in the same component. Render `probe` inside the container and put `style` after
 its own style.
 
-- `options: UseSafeAreaStyleOptions`: `edges`, `mode`, `granular`, `avoidScrollingEdges`, `avoid`, `spacing`,
+- `options: UseSafeAreaStyleOptions`: `edges`, `mode`, `tracking`, `scrollEdges`, `avoid`, `spacing`,
   `avoidUnderlying`, `onInsetsChange`, and `style` (the component's own style, which `additive` and `maximum` edges
   build on, and `offset` builds its transform on).
 - Returns `SafeAreaStyle`: `{ style: ViewStyle | null; insets: EdgeInsets; probe: ReactElement }`. `probe` is an
@@ -102,7 +109,7 @@ enclosing view's `spacing`, `'maximum'` / `'additive'` edge modes, shorthands (`
 ### `SafeAreaDefaults`
 
 Default props for every `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle` inside it: `edges`, `mode`,
-`granular`, `avoid`, `spacing` (`SafeAreaDefaultsOptions`). A view's own props win, and nested defaults merge on top of
+`tracking`, `scrollEdges`, `avoid`, `spacing` (`SafeAreaDefaultsOptions`). A view's own props win, and nested defaults merge on top of
 outer ones. It measures nothing and isn't a provider.
 
 ### `SafeAreaScope`
@@ -130,23 +137,33 @@ There is no host for clipping or draw-order checks, so all published accessories
 
 - `placement: GranularPlacement`: any of `top`, `right`, `bottom`, `left`, `width`, `height`, in the screen (or scope).
   Missing values stretch to the edges; `{}` (the default) is the whole screen.
-- `options: SafeAreaInsetsForOptions`: `edges`, `granular?: boolean` (`false` default), `avoidScrollingEdges`, `avoid`,
+- `options: SafeAreaInsetsForOptions`: `edges`, `tracking`, `scrollEdges`, `avoid`,
   `spacing`, and `scrollable?: 'vertical' | 'horizontal'` (when the element is in a scroll view).
+
+Pass these options directly. `SafeAreaDefaults` applies to views and style probes. For `tracking: 'dynamic'`
+supply the current placement on every update. The hook calculates overlap at that position without installing a
+scroll listener. For the other tracking modes, a supplied `scrollable` axis uses the full scrolling extent.
+
+### Shared snapshot types
+
+TypeScript exposes regions, metrics, device info, bars and the testing store snapshot as read-only, including
+nested geometry and collections. Copy the data you need to change. Selectors retain the inferred type of any
+new object you construct. The library shares references and does not freeze caller-owned objects.
 
 ### `useSafeAreaRegions(): readonly SafeAreaRegion[]`
 
 What the OS and the app draw over, on the screen (or scope).
 
 ```ts
-type SafeAreaRegion = {
+type SafeAreaRegion = Readonly<{
   kind: SafeAreaRegionKind; // 'inset' | 'status' | 'cutout' | 'controls' | 'accessory' | 'fold'
   edge: Edge | null; // the edge it hugs; null for a floating one (a fold)
   side?: Edge; // for a corner region (iPad window controls, Duo corner status cluster), the other edge it hugs
-  frame: Rect; // cameras and folds are clipped to the scope
+  frame: Readonly<Rect>; // cameras and folds are clipped to the scope
   orientation?: 'vertical' | 'horizontal'; // for a fold: which way the whole fold runs, not just the part in the scope
   kinds?: readonly SafeAreaRegionKind[]; // for an `inset` band: what's known to be in it, which `avoid` matches; absent, only 'inset'
   owner?: number; // the view drawing app UI; absent for system UI, which covers everything
-};
+}>;
 ```
 
 A `fold` region exists only while the fold divides the app (on the iPhone Duo, while the hinge is partly open), as
@@ -172,7 +189,7 @@ When a `selector` is passed, results are compared shallowly by default (`Object.
 inline selectors returning a new object don't cause extra re-renders.
 
 ```ts
-type SafeAreaDeviceInfo = {
+type SafeAreaDeviceInfo = Readonly<{
   type: 'phone' | 'tablet' | 'foldable' | 'desktop' | 'web' | 'unknown';
   posture: 'standard' | 'folded' | 'unfolded' | 'half-opened' | 'windowed';
   platform: 'ios' | 'android' | 'web' | 'unknown';
@@ -182,14 +199,14 @@ type SafeAreaDeviceInfo = {
   isSplitView: boolean; // true in a Split View pane: a window cut at the hinge, not a scope that only borders or reaches it
   model: string | null; // e.g. 'iPhone19,4', 'Google Pixel 10'
   systemVersion: string | null; // e.g. '27.2' (iOS), '37' (Android API level)
-};
+}>;
 
-type SafeAreaFold = {
-  frame: Rect; // fold/hinge rect clipped to scope bounds
+type SafeAreaFold = Readonly<{
+  frame: Readonly<Rect>; // fold/hinge rect clipped to scope bounds
   orientation: 'vertical' | 'horizontal'; // book hinge vs tabletop hinge
   active: boolean; // agrees with posture === 'half-opened': a closed hinge never is, a partly open one always is
   placement: 'interior' | Edge; // 'interior' when crossing the window, or 'left' | 'right' | 'top' | 'bottom' (e.g. Split View)
-};
+}>;
 ```
 
 ### `useSystemBars(selector?, isEqual?)`
@@ -204,39 +221,39 @@ When a `selector` is passed, results are compared shallowly by default; each nes
 unchanged.
 
 ```ts
-type SystemBars = {
+type SystemBars = Readonly<{
   tabBar: SystemTabBar;
   bottomBarInset: number | null; // iOS 27.1+: how far above the bottom edge UIKit floats a 48 pt bottom bar to align with the system tab bar
   sharedTopBand: SharedTopBand | null; // where a custom top bar can share the top band alongside a single corner status cluster (Duo inner portrait, closed horizontal-bar mode)
   controls: SystemControls | null; // the strip where the system puts its controls (Duo vertical bar, Android caption bar)
-};
+}>;
 
-type SystemTabBar = {
+type SystemTabBar = Readonly<{
   edge: Edge; // where the system puts a tab bar here (visible tab bar edge, vertical bar edge on closed Duo / Split View, 'top' on regular-width iPad, 'bottom' elsewhere)
-  frame: Rect | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
-};
+  frame: Readonly<Rect> | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
+}>;
 
-type SharedTopBand = {
+type SharedTopBand = Readonly<{
   height: number; // height of the top safe-area band
   left: number; // horizontal inset to leave clear on the left
   right: number; // horizontal inset to leave clear on the right
   center: number; // vertical center line (y in scope coordinates) UIKit aligns top-bar controls and status items on
-};
+}>;
 
-type SystemControls = {
+type SystemControls = Readonly<{
   edge: Edge; // the edge the strip runs along
-  strip: Rect; // the whole strip: the inset band on that edge
-  occupied: Rect[]; // the status cluster, the system's controls, the system back button, and the end beyond where controls go; ones that overlap are merged, ones that only touch kept apart
-  free: Rect[]; // stretches nothing occupies, from start to end
+  strip: Readonly<Rect>; // the whole strip: the inset band on that edge
+  occupied: readonly Readonly<Rect>[]; // the status cluster, the system's controls, the system back button, and the end beyond where controls go; ones that overlap are merged, ones that only touch kept apart
+  free: readonly Readonly<Rect>[]; // stretches nothing occupies, from start to end
   itemSize: number; // the size of the system's own controls in the strip
   availableSlots: number; // how many `itemSize` buttons fit across `free` (assuming 8 pt inter-item spacing)
   center: number; // the line the system centers its controls on: an x for a vertical strip, a y for a horizontal one
-  status: Rect | null; // the status/camera cluster across the strip's width, or null when there's none
+  status: Readonly<Rect> | null; // the status/camera cluster across the strip's width, or null when there's none
   statusEdge: 'start' | 'end' | null; // which end of the strip `status` sits at ('start' = top, 'end' = bottom in closed Duo landscape-right)
   start: number; // where the system's controls start along the strip (top of the back button's slot on the Duo; on Android, where its first window button starts)
-  cameras: Rect[]; // active camera housings in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
+  cameras: readonly Readonly<Rect>[]; // active camera housings in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
   hasBars: boolean; // true when the system puts navigation/tab bar controls here (false in full-screen Duo open landscape)
-};
+}>;
 ```
 
 ### `ScrollEdgeBleed`
@@ -303,9 +320,22 @@ JS stack, a tab navigator's own screens) nothing draws them: render the screen i
 | `maxVerticalItems` | `number \| 'auto'` | | Maximum interactive items before collapsing excess items into an overflow `menu`. `'auto'` computes the stable column capacity from column height, status cluster, back button, and vertical tab bar; where the column has no room left, it leaves out the items that can go into a menu rather than add an overflow button over the tab bar (a number keeps the overflow button). Items that can't go into a menu (custom elements, a `menu` item without its `menu`) always stay |
 | `overflowMenu` | `OverflowMenuOptions` | `{ label: 'More', icon: { type: 'sfSymbol', name: 'ellipsis' } }` | Customizes the collapsed overflow menu button when `maxVerticalItems` triggers |
 | `fallback` | `Partial<Options>` | `{ headerShown: false }` | Header options where the system has no place for its controls, set as given on top of the screen's own |
-| `enabled` | `boolean` | `true` | `false` always uses `fallback` |
+| `enabled` | `boolean` | `true` | `false` selects `fallback`. A blurred route can hold a disabled native header until focus returns |
 
-Returns `{ shown: boolean }`.
+Returns `UseSystemHeaderItemsResult<Item>`. A typed navigator supplies the item type. The default is `SystemHeaderItem`.
+
+```ts
+type UseSystemHeaderItemsResult<Item = SystemHeaderItem> = {
+  readonly shown: boolean;
+  readonly omittedLeftItems: readonly Item[];
+  readonly omittedRightItems: readonly Item[];
+};
+```
+
+`shown` indicates that the native header is active. When `maxVerticalItems: 'auto'` leaves a side without
+room for an overflow button, its omitted list contains the original buttons and menus in input order.
+Spacing, custom elements and actions reachable through the overflow menu are excluded. Both lists are empty
+for a fallback, a disabled header, a numeric limit or an uncapped header. The Jest hook follows the same rules.
 
 ### Functions
 
@@ -315,9 +345,16 @@ Returns `{ shown: boolean }`.
 
 ### Types
 
+```ts
+type SafeAreaTracking = 'bands' | 'regions' | 'dynamic';
+type SafeAreaScrollEdges = 'auto' | 'avoid' | 'ignore';
+```
+
+`GranularInsetsOptions` groups `tracking`, `scrollEdges`, `avoid` and `spacing`. All four are optional.
+
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
-`GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaGranularMode`, `GranularPlacement`, `SafeAreaRegion`,
+`GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaTracking`, `SafeAreaScrollEdges`, `GranularPlacement`, `SafeAreaRegion`,
 `SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side always reports `tabBarFrame`: `null`
 without a tab bar, and always on Android; metrics without it have no tab bar. iOS reports frames and insets to 0.01 pt),
 `AndroidInsetSources` (`bars`, `caption`, `cutout`, `waterfall`, the part of the cutout that's a curved display edge,
@@ -332,8 +369,8 @@ in which a band stays whole; zeros before API 30 and from older native sides), `
 
 ### `AnimatedSafeAreaView`
 
-A `SafeAreaView` whose insets Reanimated applies on the UI thread. Takes every prop of `SafeAreaView` (`granular`,
-`granular="dynamic"`, `accessory`, `spacing`, `avoidUnderlying`, function `children`, etc.), plus:
+A `SafeAreaView` whose insets Reanimated applies on the UI thread. Takes every prop of `SafeAreaView` (`tracking`,
+`scrollEdges`, `accessory`, `spacing`, `avoidUnderlying`, function `children`, etc.), plus:
 
 | Prop | Type | |
 | --- | --- | --- |
@@ -485,7 +522,11 @@ plus `FixtureName`, `MockSystemHeaderItems`, and `MockSystemHeaderItem`.
 | `fixtures` | Recorded metrics: `iPhoneDuoOuterPortrait`, `iPhoneDuoOuterPortraitWithTabBar`, `iPhoneDuoOuterPortraitWithNativeHeader`, `iPhoneDuoOuterLandscape`, `iPhoneDuoOuterLandscapeCameraAtBottom`, `iPhoneDuoInnerLandscape`, `iPhoneDuoInnerSplitLeft`, `iPhoneDuoInnerSplitLeftWithTabBar`, `iPhoneDuoInnerSplitRight`, `iPhoneDuoInnerBookFold`, `iPhoneDuoInnerPortrait`, `iPhone18ProPortrait`, `iPadProFullScreen`, `iPadProWindow`, `pixel10Portrait`, `pixel10Landscape` |
 | `useGranularSafeAreaMetrics()`, `useGranularSafeAreaStore()` | The raw metrics and the store the hooks read (its `scopeId` is its `SafeAreaScope`'s, `0` for the window's) |
 
-Types: `BuildRegionsOptions`, `ElementInsetsOptions`, `GranularPlacement`, `SafeAreaFold`, `SafeAreaViewInsetsOptions`,
+`safeAreaViewInsets(element, options)` takes `tracking` and `scrollEdges` with the same defaults as a view.
+Provide `scroll: { vertical, horizontal }` to describe the enclosing scroll views. The separate
+`buildRegions(metrics, { granular: false })` builds the unrefined list used for `options.bands`.
+
+Types: `SafeAreaTracking`, `SafeAreaScrollEdges`, `BuildRegionsOptions`, `ElementInsetsOptions`, `GranularPlacement`, `SafeAreaFold`, `SafeAreaViewInsetsOptions`,
 `SharedTopBand`, `SystemBars`, `SystemControls`, `SystemTabBar`, `GetDeviceInfoOptions`, `SafeAreaDeviceInfo`,
 `SafeAreaDevicePosture`, `SafeAreaDeviceType`, `SafeAreaFallbackInfo`, `SafeAreaUnavailableReason`,
 `CheckDiagnosticsOptions`, `DiagnosticCheck`, `DiagnosticCheckStatus`, `SafeAreaDiagnosticReport`, `FixtureName`,

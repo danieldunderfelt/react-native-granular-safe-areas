@@ -6,8 +6,9 @@ Safe areas that know where the OS UI actually is, and what's covering what.
 
 On the iPhone Duo outer display, the camera, the status bar and the system's vertical tab bar all live in one column on
 the right edge. UIKit reports that column as a flat `right: 84` inset. You can pad everything by 84 pt and lose a fifth
-of the screen, or ignore it and put buttons under the status bar. This library avoids both: it works out which parts of
-the column are occupied and pushes in only the elements that overlap them. Backgrounds still run to the edge.
+of the screen, or ignore it and put buttons under the status bar. With `tracking="regions"`, a fixed view moves its
+content clear of just the parts of the column it overlaps. Use `tracking="dynamic"` for moving views. The default,
+`tracking="bands"`, keeps content aligned along the whole inset. Backgrounds still run to the edge.
 
 ```
 iPhone Duo, closed (466 × 678 pt)
@@ -34,7 +35,8 @@ It does more than the Duo needs, on every iPhone:
 It builds on [react-native-safe-area-context](https://github.com/appandflow/react-native-safe-area-context) and
 re-exports its everyday drop-ins (`SafeAreaProvider`, `useSafeAreaInsets`, `useSafeAreaFrame`, `initialWindowMetrics`,
 and its inset types), so one import covers standard safe-area needs. Its `SafeAreaView` is a granular drop-in for that
-library's. See the [API reference](docs/api.md) for every export across all entry points.
+library's. See the [API reference](docs/api.md) for every export across all entry points, or
+[upgrade from 0.8.1](#upgrading-from-081) if you already use the library.
 
 > **Status: early.** Built and tested on the iPhone Duo (physical hardware and simulator, Xcode 27.2, iOS 27.2), on the
 > iPhone 18 Pro and iPad Pro simulators, and on the Pixel 10 emulator (Android 17).
@@ -73,6 +75,30 @@ config.module.rules.push({
 });
 ```
 
+## Upgrading from 0.8.1
+
+This release replaces two view options. Update `SafeAreaView`, `AnimatedSafeAreaView`, `useSafeAreaStyle`,
+`useSafeAreaInsetsFor` and your defaults. Rebuild the native app so the scroll policy works on both platforms.
+
+| 0.8.1 | New API |
+| --- | --- |
+| `granular={false}` | `tracking="bands"`, the default |
+| `granular` or `granular={true}` | `tracking="regions"` |
+| `granular="dynamic"` | `tracking="dynamic"` |
+| `avoidScrollingEdges={true}` | `scrollEdges="avoid"` |
+| `avoidScrollingEdges={false}` or omitted | `scrollEdges="auto"`, the default. Choose `"ignore"` to suppress scrolling edges even for dynamic single-axis views |
+| `SafeAreaGranularMode` | `SafeAreaTracking`. The scroll policy type is `SafeAreaScrollEdges` |
+
+In option objects, use `{ tracking: 'regions', scrollEdges: 'avoid' }`. For a boolean variable use
+`tracking={isFloating ? 'regions' : 'bands'}`. The `mode` prop still controls padding, margin, offset or none.
+
+The `/testing` helper `safeAreaViewInsets` also takes `tracking` and `scrollEdges`. Its old `dynamic: true`
+maps to `tracking: 'dynamic'`. The separate `buildRegions(metrics, { granular: false })` option still builds
+whole bands. `SafeAreaScope refine={false}` still turns off region refinement for a subtree.
+
+[Header results](#header-buttons-drawn-by-the-system) now include actions left out of automatic overflow.
+[Shared snapshot types](#regions-system-bars-and-device-info) are read-only.
+
 ## Usage
 
 ### `SafeAreaView`
@@ -88,54 +114,54 @@ import { SafeAreaView } from 'react-native-granular-safe-areas';
 <SafeAreaView edges={['left', 'right']} style={styles.row}>…</SafeAreaView>
 
 // A header: the background runs under the status cluster, the content moves in next to it.
-<SafeAreaView granular edges={['top', 'left', 'right']} style={styles.header}>…</SafeAreaView>
+<SafeAreaView tracking="regions" edges={['top', 'left', 'right']} style={styles.header}>…</SafeAreaView>
 
 // A floating button: moved as a whole, and only if something is actually beside it.
-<SafeAreaView granular mode="offset" spacing={8} style={styles.fab}>…</SafeAreaView>
+<SafeAreaView tracking="regions" mode="offset" spacing={8} style={styles.fab}>…</SafeAreaView>
 
 // A badge on a scrolling card: moves in only while it passes the status cluster or a bar.
-<SafeAreaView granular="dynamic" mode="offset" edges={['left', 'right']} style={styles.badge}>…</SafeAreaView>
+<SafeAreaView tracking="dynamic" mode="offset" edges={['left', 'right']} style={styles.badge}>…</SafeAreaView>
 ```
 
-### Bands, granular and dynamic
+### Choosing how to track obstacles
 
-Every view measures where it is and works out the inset it needs there. What it avoids, and when it measures, is up to
-you:
+`tracking` decides which obstacles count. `mode` decides how the view applies the result.
 
-| `granular` | Avoids | Measured | Use it for |
-| --- | --- | --- | --- |
-| `false` (default) | The whole inset band on each edge it overlaps (on the iPhone Duo, the full side column), and anything outside the bands, such as a transparent navigation bar | When laid out | Most things, and anything in a scroll view that shouldn't move around |
-| `true` (`granular`) | Only the regions it overlaps where it's laid out: the status cluster, a camera, a bar | When laid out | Fixed UI: headers, floating buttons, bottom bars, overlays, maps |
-| `'dynamic'` | Only the regions it overlaps right now | As it moves | Content that moves past the OS UI and should dodge it, such as a badge on a scrolling card |
+| `tracking` | What the view avoids | Typical use |
+| --- | --- | --- |
+| `"bands"` (default) | The whole inset band along each overlapping edge, plus other obstacles such as floating bars | Full-width rows that should stay aligned |
+| `"regions"` | Individual regions where the view is laid out. Inside a scrolling container it uses bands so the layout stays stable | Fixed headers, maps, floating controls |
+| `"dynamic"` | The regions that overlap the current position as the view moves | Badges on scrolling cards and controls on moving panels |
 
-"When laid out" means when the view mounts, when its layout changes, and when the OS UI changes (rotation, folding, a
-bar appearing, the Dynamic Island growing). Movement is a design decision, so a view without `granular="dynamic"` never
-moves as you scroll or animate. A screen sliding in or out with navigation counts as moving: the view is measured where
-the screen comes to rest, and before the first frame from React Native's layout, so nothing jumps as it arrives.
+All three respond to layout and system UI changes, including rotation, folding and newly visible bars.
+When the platform only knows an entire band, that band is the smallest available region.
+See [Moving content](#moving-content) for how transforms and animations affect measurement.
 
-A band runs the full length of its edge, so a default view stays clear of the OS UI wherever it moves along that edge:
-a row in a list keeps clear of the side column however far it scrolls, and nothing reflows while you scroll. This
-follows Apple's guidance for scrolling content.
+### Scrolling edges
 
-Scroll views are detected (any React Native `ScrollView`, so `FlatList`, `SectionList`, FlashList and the rest too):
+A vertical list scrolls towards the top and bottom. A horizontal carousel scrolls towards the left and right.
+`scrollEdges` decides which of those edges the child should handle. Edges disabled by `edges` stay disabled.
 
-- The bands on the edges the content scrolls towards are left to the scroll view's content inset. Otherwise a row
-  measured at the bottom would keep the home indicator's inset as it scrolls up.
-  - To avoid the side column inside a horizontal carousel, use `granular="dynamic"` with horizontal edges
-    (`edges={['right']}` or `edges={['left', 'right']}`), or pass `avoidScrollingEdges` (which works for any `edges`
-    and static views too). A view that isn't dynamic doesn't move as it scrolls, so with `avoidScrollingEdges` it
-    keeps clear of the regions on both scrolling edges, wherever it could scroll to: a row in a vertical list gets the
-    top and the bottom insets. Pass only the `edges` you need, or use `granular="dynamic"`.
-- A view that is out of sight when it's measured, further down the list, gets the inset it will need on screen.
-- Clipping inside the scroll view (a row or a rounded card with `overflow: hidden`) scrolls along with the content, so
-  it doesn't limit where the view can be seen along the scroll axis: every row in a list lines up, whichever ones
-  happen to be next to the status cluster.
-- `granular` acts like the default there, because the view's position along the scroll axis isn't fixed. Use
-  `granular="dynamic"` for granular content in a scroll view.
-- A pager (`pagingEnabled`) is measured where its pages come to rest.
+| `scrollEdges` | Behavior on each scrolling axis |
+| --- | --- |
+| `"auto"` (default) | Leave it to the scroll view's content inset, except when `tracking="dynamic"` and all active edges lie on that axis. In that case the child avoids those edges. |
+| `"avoid"` | Keep the requested edges, including when the view also requests edges on the other axis. |
+| `"ignore"` | Always leave the scrolling edges to the scroll view, including for a dynamic view requesting only those edges. |
 
-On a device the library doesn't fully understand, there's nothing finer than the bands, so all three behave like a
-regular safe area.
+For example, inside a horizontal carousel this badge moves away from the right edge only while a region covers it.
+
+```tsx
+<SafeAreaView tracking="dynamic" edges={['right']} mode="offset">
+  <Badge />
+</SafeAreaView>
+```
+
+If the carousel already pads its content on the right, set `scrollEdges="ignore"` on the badge. If a badge
+needs to avoid both top and right, set `edges={['top', 'right']}` and `scrollEdges="avoid"` to keep both.
+
+Static views measure across the visible scrolling extent, including rows first measured off screen.
+With `scrollEdges="avoid"` a static row in a vertical list can therefore get both top and bottom insets.
+Restrict `edges` if only one end matters. A pager (`pagingEnabled`) is measured where its pages come to rest.
 
 ### Applying the insets
 
@@ -178,7 +204,7 @@ right, the view has no padding of its own, so the content ends flush against it.
 case a view is in, give it `spacing`:
 
 ```tsx
-<SafeAreaView granular edges={['top', 'right']} spacing={16} style={styles.card}>…</SafeAreaView>
+<SafeAreaView tracking="regions" edges={['top', 'right']} spacing={16} style={styles.card}>…</SafeAreaView>
 ```
 
 With `spacing`, each edge gets whichever is larger: the view's own padding (or margin), or the overlap plus `spacing`.
@@ -198,7 +224,7 @@ view that fills the root and measures it natively, the same way a `SafeAreaView`
 import { useSafeAreaStyle } from 'react-native-granular-safe-areas';
 
 function Button({ style, children, ...props }: ButtonProps) {
-  const safeArea = useSafeAreaStyle({ edges: ['left', 'right'], granular: true, style: styles.button });
+  const safeArea = useSafeAreaStyle({ edges: ['left', 'right'], tracking: 'regions', style: styles.button });
   return (
     <Pressable {...props} style={(state) => [styles.button, resolve(style, state), safeArea.style]}>
       {safeArea.probe}
@@ -219,7 +245,7 @@ as laid out, without its own `transform`, so animating it never feeds back into 
 
 ### Moving content
 
-`granular="dynamic"` follows layout, scrolling and movement of ancestors. Native measurement excludes the
+`tracking="dynamic"` follows layout, scrolling and movement of ancestors. Native measurement excludes the
 view's own transform to avoid feedback. To track a gesture or animation, transform a parent of the safe-area view.
 On iOS the view observes its ancestors and measures before Core Animation commits, with a follow-up check for
 late changes. Android checks dynamic views before drawing. The web follows layout and scroll events. A CSS
@@ -238,7 +264,7 @@ Use padding for that layout. Supply transforms in array form when combining them
 ### Animating with Reanimated
 
 `react-native-granular-safe-areas/reanimated` is an optional entry point; the main entry never imports Reanimated.
-`AnimatedSafeAreaView` takes everything `SafeAreaView` takes (`granular`, `granular="dynamic"`, `accessory`, `spacing`,
+`AnimatedSafeAreaView` takes everything `SafeAreaView` takes (`tracking`, `scrollEdges`, `accessory`, `spacing`,
 `avoidUnderlying`, function children, and all), plus:
 
 - `transition` animates every change of the insets with any Reanimated animation, for `offset` and `padding`:
@@ -252,7 +278,7 @@ Use padding for that layout. Supply transforms in array form when combining them
     return withSpring(to);
   }
 
-  <AnimatedSafeAreaView granular="dynamic" mode="offset" edges={['left', 'right']} transition={spring} style={styles.badge}>
+  <AnimatedSafeAreaView tracking="dynamic" mode="offset" edges={['left', 'right']} transition={spring} style={styles.badge}>
     <Text>Check-in open</Text>
   </AnimatedSafeAreaView>
   ```
@@ -266,7 +292,7 @@ Use padding for that layout. Supply transforms in array form when combining them
     opacity: withTiming(insets.value.right > 0 ? 0.9 : 1),
   }));
 
-  <AnimatedSafeAreaView granular="dynamic" mode="none" insets={insets} style={[styles.badge, style]} />
+  <AnimatedSafeAreaView tracking="dynamic" mode="none" insets={insets} style={[styles.badge, style]} />
   ```
 
 The native view reports new insets as an event that Reanimated handles on the UI thread as it's dispatched, the
@@ -281,7 +307,7 @@ or a CSS stacking context. When two accessories overlap, the one drawn on top wi
 request `avoidUnderlying`. This prevents a cycle in which each tries to move away from the other.
 
 - **System UI** is drawn on top of everything: the status bar and the iPhone Duo's status cluster, cameras and the
-  Dynamic Island, the home indicator. Every view avoids it.
+  Dynamic Island, the home indicator. Views avoid it according to their selected edges and region kinds.
 - **App UI** (navigation and tab bars, the Duo's vertical bar items, the system back button, and your own accessories)
   only covers what's drawn beneath it.
 
@@ -322,7 +348,7 @@ the OS UI itself:
 ```tsx
 import { SafeAreaView } from 'react-native-granular-safe-areas';
 
-<SafeAreaView accessory granular edges={['left', 'right', 'bottom']} style={styles.boardingPass}>
+<SafeAreaView accessory tracking="regions" edges={['left', 'right', 'bottom']} style={styles.boardingPass}>
   <BoardingPassButton />
 </SafeAreaView>
 ```
@@ -331,9 +357,9 @@ Content in the same screen moves clear of it; sheets and modals on top of it ign
 the view to the screen edge it's closest to, so content beneath it moves away from that edge; pass an edge
 (`accessory="bottom"`) to choose another.
 
-An accessory's region is where it's laid out, with its own transform, but not its ancestors': while its screen slides
-in or out, the region stays where the screen comes to rest. Make it `granular="dynamic"` to follow what moves around it
-too.
+The region follows the visible part of the accessory, including its own offset and clipping. A hidden or fully
+clipped accessory releases its space. Use `tracking="dynamic"` when the accessory itself must continually adjust
+to obstacles during movement.
 
 ### Insets for the content of a view
 
@@ -407,7 +433,7 @@ import { useSafeAreaInsets, useSafeAreaInsetsFor } from 'react-native-granular-s
 function Header() {
   const { top } = useSafeAreaInsets();
   // A full-width strip at the top. On the Duo, `right` is 84 only because the status cluster is beside it.
-  const insets = useSafeAreaInsetsFor({ top: 0, height: top + 56 }, { granular: true });
+  const insets = useSafeAreaInsetsFor({ top: 0, height: top + 56 }, { tracking: 'regions' });
   return (
     <View style={{ height: top + 56, paddingTop: insets.top, paddingRight: 16 + insets.right }}>
       ...
@@ -416,25 +442,31 @@ function Header() {
 }
 ```
 
-Describe the position the way you would absolutely position the element on the screen. Missing sides stretch to the
-edges, so `{ top: 0, height: 56 }` is a full-width strip, and with no placement at all you get the same insets as
-`useSafeAreaInsets()`. Nothing tells it the element is in a scroll view, so say so with `scrollable: 'vertical'` or
-`'horizontal'`.
+Describe the position as you would absolutely position the element. Missing sides stretch to the scope's
+edges, so `{ top: 0, height: 56 }` spans its width. Omitting the placement measures the entire scope, including
+published app UI. Pass `scrollable: 'vertical'` or `'horizontal'` to apply the [scrolling rules](#scrolling-edges).
+With `tracking: 'dynamic'` supply the current position on each update. This hook has no host to follow and
+installs no scroll listener. Pass its options directly, independently of `SafeAreaDefaults`.
 
 ### Regions, system bars and device info
 
-`useSafeAreaRegions()` returns what the OS and the app draw over, on the screen:
+The library shares snapshots between consumers. TypeScript treats device info, bars, regions and metrics
+as read-only, down to nested frames and arrays. If you need to sort or edit a value, copy the relevant parts
+first. For example, `[...controls.free].sort((a, b) => b.height - a.height)` leaves the original order intact.
+A selector can still create an object of your own.
+
+`useSafeAreaRegions()` returns the regions the OS and the app draw over in the current window or scope.
 
 ```ts
-type SafeAreaRegion = {
+type SafeAreaRegion = Readonly<{
   kind: 'inset' | 'status' | 'cutout' | 'controls' | 'accessory' | 'fold';
   edge: 'top' | 'right' | 'bottom' | 'left' | null; // the edge it hugs; null for a floating one (a fold)
   side?: 'top' | 'right' | 'bottom' | 'left'; // for a corner region, the other edge it hugs
-  frame: { x: number; y: number; width: number; height: number }; // clipped to the scope
+  frame: Readonly<Rect>; // in scope coordinates
   orientation?: 'vertical' | 'horizontal'; // for a fold: which way the whole fold runs
-  kinds?: SafeAreaRegionKind[]; // for an inset band: what's known to be in it, such as ['inset', 'status', 'cutout']
+  kinds?: readonly SafeAreaRegionKind[]; // for an inset band: what's known to be in it, such as ['inset', 'status', 'cutout']
   owner?: number; // the view drawing app UI; absent for system UI, which covers everything
-};
+}>;
 ```
 
 | Kind | What it is |
@@ -458,9 +490,9 @@ type SafeAreaRegion = {
   with the system tab bar.
 - `sharedTopBand`: `{ height, left, right, center } | null`. Non-null when the top safe-area band holds only a single
   corner status cluster (iPhone Duo inner display in portrait, or folded in horizontal-bar mode). `center` is the
-  vertical midline (y in window/scope coordinates) that UIKit aligns top-bar controls and the status items on. In
-  granular mode, a short header level with that corner status cluster automatically moves sideways past it instead of
-  losing the full 82 pt top band, while a view whose own top padding already clears the band keeps its full width.
+  vertical midline (y in window/scope coordinates) that UIKit aligns top-bar controls and the status items on.
+  With `tracking="regions"`, a short header at that height moves its content sideways past the cluster and retains
+  the full 82 pt top band. A header whose own top padding already clears the band keeps its full width.
   It also keeps clear of the rounded corner at the other end of the band (16 pt on the Duo inner display), which
   `left` and `right` leave out: they're the cluster's width on its side and 0 on the other.
 - `controls`: the strip along one edge where the system puts its controls and yours may join (the iPhone Duo's vertical
@@ -488,7 +520,7 @@ const HEADER_HEIGHT = 48;
 const { top: topInset } = useSafeAreaInsets();
 const sharedTopBand = useSystemBars((bars) => bars.sharedTopBand);
 const headerTop = sharedTopBand ? sharedTopBand.center - HEADER_HEIGHT / 2 : topInset + 8;
-// <SafeAreaView granular edges={['left', 'right']} style={{ position: 'absolute', top: headerTop, left: 0, right: 0, paddingHorizontal: 16 }}>
+// <SafeAreaView tracking="regions" edges={['left', 'right']} style={{ position: 'absolute', top: headerTop, left: 0, right: 0, paddingHorizontal: 16 }}>
 //   <HeaderRow />
 // </SafeAreaView>
 
@@ -528,13 +560,13 @@ area, so UIKit's scroll-edge blur and scroll indicator extend cleanly under the 
 apps). No-op on other devices and platforms.
 
 **Floating UI above whichever tab bar there is** doesn't need `useSystemBars()`, though. UIKit's tab bar is a
-`controls` region wherever it is, so a granular view in `offset` mode moves clear of it by exactly as much as it
+`controls` region wherever it is, so a view with `tracking="regions"` and `mode="offset"` moves clear of it by exactly as much as it
 overlaps:
 
 ```tsx
 // Pinned to the bottom right. Over a bottom tab bar it moves up; on the Duo, where the tab bar is in the column
 // beside it, it moves left; with no tab bar it stays.
-<SafeAreaView granular mode="offset" edges={['bottom', 'right']} spacing={8} style={styles.fab}>
+<SafeAreaView tracking="regions" mode="offset" edges={['bottom', 'right']} spacing={8} style={styles.fab}>
   <ScanButton />
 </SafeAreaView>
 ```
@@ -595,7 +627,7 @@ else, including a regular iPhone and the Duo open full-screen in landscape or po
 | `onPress` | | Called when the system's button is pressed |
 | `enabled` | `true` | Turn the system's button off, e.g. while the screen can't go back |
 | `icon` | `'back'` | `'back'` (chevron) or `'close'` (cross, for modals) |
-| `accessibilityLabel` | `'Back'` / `'Close'` | |
+| `accessibilityLabel` | Child label, then Back or Close | An explicit label wins. iOS uses localized app strings when available |
 | `children` | | Your own back button (hidden while the system shows its own), or a function `(shown) => ReactNode` that always renders |
 | `keepSpace` | `false` | Keep your button laid out (invisible, untouchable, hidden from screen readers) while the system shows its own, instead of unmounting it, so a header row keeps its title where it was. Does not apply to function children |
 
@@ -630,7 +662,8 @@ import { useSystemHeaderItems } from 'react-native-granular-safe-areas';
 
 function TripDetails() {
   const navigation = useNavigation();
-  const { shown } = useSystemHeaderItems(navigation, {
+  const { shown, omittedRightItems } = useSystemHeaderItems(navigation, {
+    maxVerticalItems: 'auto',
     headerRightItems: [
       { type: 'button', label: 'Share', icon: { type: 'sfSymbol', name: 'square.and.arrow.up' }, onPress: share },
     ],
@@ -638,7 +671,8 @@ function TripDetails() {
   return (
     <>
       <Hero />
-      {shown ? null : <FloatingButtons />}
+      {shown ? null : <FloatingBackButton />}
+      {!shown || omittedRightItems.length > 0 ? <ShareButton onPress={share} /> : null}
     </>
   );
 }
@@ -646,16 +680,24 @@ function TripDetails() {
 
 - **Where the system puts bar controls in the side column** (the iPhone Duo closed, or inner Split View): UIKit's back
   button, and your items below it, in the vertical bar. Touches go through the empty header, and your own header still
-  reaches the top. `shown` is `true`: hide your own back button and header buttons.
+  reaches the top. `shown` is `true`. Hide your own back button and any actions the header handles.
 - **Everywhere else** the screen gets `fallback`, `{ headerShown: false }` by default, and your header shows its own
   buttons. It switches when the system UI changes, such as when the Duo opens. Where the screen never had the system's
   header (a regular iPhone, Android), `fallback` is set as given, on top of the screen's own options, and nothing else
   is touched.
 
+**Keep actions reachable when space runs out.** With `maxVerticalItems: 'auto'`, both sides share the
+available slots. If a side has no room even for an overflow button, `omittedLeftItems` or `omittedRightItems`
+contains its original buttons and menus in input order. Actions accessible through More are already handled.
+The arrays are empty for fixed limits, disabled headers and fallback layouts. In the example above Share
+is the only right action, so the screen can show it separately whenever that array has an item.
+
 The items are those of `unstable_headerRightItems` (and `headerLeftItems` for `unstable_headerLeftItems`): buttons,
 menus, spacing, SF Symbols, badges. Passing a typed `NativeStackNavigationProp` automatically types the items and
 `fallback`. Inline items and handlers are fine: the header is only set again when what it shows changes (for a custom
-item, its element's props, not its handlers or `ref`), and handlers always call the latest code. The back button pops the screen natively; intercept it with `usePreventRemove`. Set
+item, its element's props, not its handlers or `ref`), and handlers call the latest committed code. For otherwise identical
+actions, use stable identifiers where the navigator supports them. If a stale menu press is ambiguous after a reorder,
+the library ignores it. The back button pops the screen natively. Intercept it with `usePreventRemove`. Set
 `headerBackVisible: false` to leave it out.
 
 | Option | Default | |
@@ -665,7 +707,7 @@ item, its element's props, not its handlers or `ref`), and handlers always call 
 | `maxVerticalItems` | | Cap interactive items before collapsing extras into an overflow menu; `'auto'` computes the stable column capacity from the column height, status cluster, back button, and vertical tab bar. With `'auto'`, where the column has no room left, items that can go into a menu are left out rather than put in an overflow button over the tab bar; pass a number to keep the overflow button. Items that can't go into a menu (custom elements, a `menu` item without its `menu`) always stay |
 | `overflowMenu` | `{ label: 'More', icon: ellipsis }` | Customizes the overflow menu button created by `maxVerticalItems` |
 | `fallback` | `{ headerShown: false }` | The screen's header options where the system has no place for its controls, set as given on top of the screen's own |
-| `enabled` | `true` | `false` always uses `fallback` |
+| `enabled` | `true` | `false` selects `fallback`. A blurred route can hold its disabled native header until focus returns |
 
 Where the system's header shows, it sets the screen's header options, so header options that matter there belong in
 `fallback`, not elsewhere for that screen (`navigation.setOptions`, `<Stack.Screen options>`). When it switches to
@@ -687,12 +729,12 @@ Router, a `_layout` with `<Stack />` instead of `<Slot />`, even for a single sc
 | Option | Default | |
 | --- | --- | --- |
 | `edges` | all four | Edges the element may be pushed in from, as a list or per edge |
-| `granular` | `false` | `false` (whole bands), `true` (only overlapping regions where laid out), or `'dynamic'` (`SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`: follows the view as it moves) |
+| `tracking` | `'bands'` | `'bands'` for whole bands, `'regions'` at layout or `'dynamic'` as the position changes |
 | `mode` | `'padding'` | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. `padding`, `margin`, `offset` or `none` |
 | `spacing` | `0` | Minimum clearance (in points) from what the element avoids; with `edges` omitted or a list, views and `useSafeAreaStyle` use `'maximum'` edges. Below 0, or not a finite number, it's 0 |
 | `accessory` | `false` | `SafeAreaView` and `AnimatedSafeAreaView`. `true` or an `Edge`; marks the view as floating app UI other views avoid |
 | `avoid` | everything except `'fold'` | Region kinds to avoid: `inset`, `status`, `cutout`, `controls`, `accessory`, `fold`. A whole band counts when any of its `kinds` is listed. `[]` avoids nothing |
-| `avoidScrollingEdges` | `false` | Also avoid regions on edges a scroll view scrolls towards (e.g. a horizontal carousel avoiding the side column) |
+| `scrollEdges` | `'auto'` | `'avoid'` keeps scrolling edges, `'ignore'` drops them, and `'auto'` uses the [scrolling rules](#scrolling-edges) |
 | `avoidUnderlying` | `false` | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. Also avoid app UI drawn beneath the view |
 | `onInsetsChange` | | `SafeAreaView`, `AnimatedSafeAreaView`, and `useSafeAreaStyle`. Called with the view's insets, once measured and whenever they change |
 | `scrollable` | | `useSafeAreaInsetsFor` only. `'vertical'` or `'horizontal'` |
@@ -729,13 +771,12 @@ that render *inside* a native header (custom `headerRight` content): they overla
 
 An app that already handles the top and bottom with `useSafeAreaInsets()` doesn't have to change any of that. Keep
 those callers, and let this library handle only the side columns, where the iPhone Duo's status cluster and vertical
-bar are. `SafeAreaDefaults` sets defaults (`edges`, `mode`, `granular`, `avoid`, `spacing`) once instead of on every
-view:
+bar are. `SafeAreaDefaults` sets defaults (`edges`, `mode`, `tracking`, `scrollEdges`, `avoid`, `spacing`) for a subtree.
 
 ```tsx
 import { SafeAreaDefaults } from 'react-native-granular-safe-areas';
 
-<SafeAreaDefaults edges={['left', 'right']} granular spacing={16}>
+<SafeAreaDefaults edges={['left', 'right']} tracking="regions" spacing={16}>
   <App />
 </SafeAreaDefaults>
 ```
@@ -746,7 +787,7 @@ nested defaults add to the ones around them. It isn't a provider: it measures no
 1. Swap the import of `SafeAreaView` from react-native-safe-area-context for this library's. Its `edges` are still
    respected, so views that pass their own keep behaving as before.
 2. Put `SafeAreaView`s (or `useSafeAreaStyle`) on what reaches the side edges: headers, bars, rows, floating buttons.
-   Anything in a scroll view avoids the whole side column, so lists line up.
+   Rows in a vertical list with these defaults avoid the whole side column, so they line up.
 3. Wrap custom back buttons in `SystemBackButton`.
 
 Elsewhere the side insets are a phone's in landscape (the camera side) and an Android cutout, which these views now
@@ -770,7 +811,7 @@ keep clear of as well.
 - **pause hidden screens**: `active={false}` pauses incoming native metric updates (keeping the last active metrics).
   The scope stops its native metrics monitor while paused or mocked. It refreshes when tracking resumes.
   This controls the provider. Mounted dynamic children can still track movement.
-- **set defaults**: `defaults={{ edges: ['left', 'right'], granular: true }}` applies `SafeAreaDefaults` for the views
+- **set defaults**: `defaults={{ edges: ['left', 'right'], tracking: 'regions' }}` applies `SafeAreaDefaults` for the views
   inside.
 - **scope a custom overlay**: views and `useSafeAreaInsetsFor` inside it in React measure relative to it, even where a
   portal or a modal presented from inside it takes them. Views outside it, including other views in the same window,
@@ -985,7 +1026,7 @@ pnpm example android # an emulator with a punch-hole camera, such as a Pixel
 
 The example has:
 
-- a trip screen modelled on a real app that broke on the Duo: default rows, granular floating controls, dynamic badges
+- a trip screen modelled on a real app that broke on the Duo: default rows, region-aware floating controls, dynamic badges
   that spring in, a boarding pass bar with `accessory`, a manual header and the system back button
 - a JS bottom sheet, a native form sheet and a full-screen modal, opened from the trip screen: each overlay's footer
   only keeps clear of what covers it
@@ -995,7 +1036,7 @@ The example has:
   `Pressable`, using `useSafeAreaStyle`
 - the same trip screen inside native tabs
 - edge markers, a marker every 40 pt down the right edge that shows which ones move as the system UI changes
-- moving elements: default, granular, dynamic and springy pills moved by a Reanimated animation
+- moving elements: bands, regions, dynamic and springy pills moved by a Reanimated animation
 - native header items you can add and remove, to watch the vertical bar grow and shrink
 - the probe
 
