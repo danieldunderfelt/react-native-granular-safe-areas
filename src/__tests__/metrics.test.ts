@@ -1,11 +1,66 @@
 import { getDeviceInfo } from '../device';
 import { fixtures } from '../fixtures';
-import { buildRegions, metricsFromInsets } from '../geometry';
-import { parseMetrics } from '../metrics';
+import {
+  buildRegions,
+  metricsForSubrect,
+  metricsFromInsets,
+} from '../geometry';
+import { metricsWindowId, parseMetrics, parseMetricsObject } from '../metrics';
 
 const parse = (json: object) => parseMetrics(JSON.stringify(json))!;
 
 describe('parseMetrics', () => {
+  it('rejects unusable sizes and negative safe-area insets', () => {
+    const metrics = fixtures.iPhoneDuoOuterPortrait;
+    for (const n of [0, -20, Infinity, NaN]) {
+      expect(parseMetricsObject({ ...metrics, width: n })).toBeNull();
+      expect(parseMetricsObject({ ...metrics, height: n })).toBeNull();
+    }
+    for (const edge of ['left', 'right', 'top', 'bottom']) {
+      expect(
+        parseMetricsObject({
+          ...metrics,
+          insets: { ...metrics.insets, [edge]: -1 },
+        })
+      ).toBeNull();
+    }
+  });
+
+  it('keeps valid fields when optional measurements and ownership are invalid', () => {
+    const metrics = fixtures.iPhoneDuoOuterPortrait;
+    const frame = { x: 0, y: 24, width: 466, height: 58 };
+    const owners = [-1, 0, 1.5, 2147483648, 1, 2147483647];
+    const result = parse({
+      ...metrics,
+      barRegionInsets: { ...metrics.insets, top: -1 },
+      systemBars: owners.map((owner) => ({ ...frame, owner })),
+    });
+    expect(result.barRegionInsets).toBeNull();
+    expect(result.insets).toEqual(metrics.insets);
+    expect(result.systemBars).toEqual([
+      frame,
+      frame,
+      frame,
+      frame,
+      { ...frame, owner: 1 },
+      { ...frame, owner: 2147483647 },
+    ]);
+  });
+
+  it('retains the native window identity privately when projecting a scope', () => {
+    const metrics = parse({
+      ...fixtures.iPhone18ProPortrait,
+      windowId: 'scene-A',
+    });
+    expect(metrics).not.toHaveProperty('windowId');
+    expect(metricsWindowId(metrics)).toBe('scene-A');
+    expect(
+      metricsWindowId(
+        metricsForSubrect(metrics, { x: 10, y: 20, width: 200, height: 300 })
+      )
+    ).toBe('scene-A');
+    expect(metricsWindowId(parse({ ...metrics, windowId: 3 }))).toBeUndefined();
+  });
   it('drops rectangles without an area, which would otherwise be avoided', () => {
     const metrics = parse({
       ...fixtures.iPhone18ProPortrait,

@@ -38,7 +38,7 @@ export const CLEARANCE_TOLERANCE = 0.01;
 export const maxX = (r: Rect) => r.x + r.width;
 export const maxY = (r: Rect) => r.y + r.height;
 
-/** True when the two rectangles share a positive area. Touching edges don't count. */
+/** Also counts a fold line crossing a rectangle. Touching edges don't count. */
 export function overlaps(a: Rect, b: Rect): boolean {
   return a.x < maxX(b) && b.x < maxX(a) && a.y < maxY(b) && b.y < maxY(a);
 }
@@ -109,8 +109,9 @@ export function rectOf(r: Rect): Rect {
   return { x: r.x, y: r.y, width: r.width, height: r.height };
 }
 
-export function translate(r: Rect, dx: number, dy: number): Rect {
-  return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
+/** Preserve metadata such as system bar ownership and fold activity across changes of origin. */
+export function translate<T extends Rect>(r: T, dx: number, dy: number): T {
+  return { ...r, x: r.x + dx, y: r.y + dy };
 }
 
 /** The part of `band` level with `frame` along its edge, across the band's whole depth. */

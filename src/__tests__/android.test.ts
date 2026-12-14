@@ -199,6 +199,28 @@ describe('buildRegions on Android', () => {
     ]);
   });
 
+  it('keeps independent caption button owners at the same position', () => {
+    const frame = { x: 0, y: 0, width: 48, height: 40 };
+    const metrics = {
+      ...desktop,
+      systemBars: [
+        { ...frame, owner: 1 },
+        { ...frame, owner: 2 },
+      ],
+    };
+    const regions = buildRegions(metrics);
+    const bands = buildRegions(metrics, { granular: false });
+    for (const granular of [false, true]) {
+      const options = { bounds: metrics, regions, bands, granular };
+      expect(
+        safeAreaViewInsets(frame, { ...options, covers: (id) => id === 2 })
+      ).toEqual({ ...ZERO, top: 40 });
+      expect(
+        safeAreaViewInsets(frame, { ...options, covers: () => false })
+      ).toEqual(ZERO);
+    }
+  });
+
   it('keeps an opaque caption bar whole', () => {
     const opaque = android({
       ...desktop,

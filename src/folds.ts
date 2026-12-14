@@ -1,5 +1,6 @@
-import { clip } from './rect';
+import { clip, EDGE_TOLERANCE, maxX, maxY } from './rect';
 import type {
+  Edge,
   GranularSafeAreaMetrics,
   Rect,
   ReservedRegionFrame,
@@ -54,4 +55,76 @@ export function foldRegions(
       { kind: 'fold', edge: null, frame, ...(orientation && { orientation }) },
     ];
   });
+}
+
+/** Which way a fold region runs: its own `orientation`, or else the longer side of its frame. */
+export function foldAxis(
+  region: SafeAreaRegion
+): 'vertical' | 'horizontal' | null {
+  return region.orientation ?? foldOrientation(region.frame);
+}
+
+/** Describes the primary display fold or hinge dividing or bordering the provider. */
+export type SafeAreaFold = {
+  /** The fold or hinge rectangle in the provider's coordinate space, clipped to the provider bounds. */
+  frame: Rect;
+  /** `'vertical'` for a book-like vertical hinge, `'horizontal'` for a tabletop horizontal hinge. */
+  orientation: 'vertical' | 'horizontal';
+  /** Whether the hinge is currently active (e.g. partially folded / book / tabletop posture). */
+  active: boolean;
+  /**
+   * Where the fold sits in the provider: `'interior'` when it crosses the inside of the window, or the physical window
+   * edge it hugs (`'left'`, `'right'`, `'top'`, `'bottom'`, such as an iPhone Duo Split View half).
+   */
+  placement: 'interior' | Edge;
+};
+
+/**
+ * Returns the primary fold or hinge division intersecting the provider (preferring an active division when multiple
+ * are present), or `null` when the display has no fold division.
+ */
+export function getSafeAreaFold(
+  metrics: GranularSafeAreaMetrics | null
+): SafeAreaFold | null {
+  if (!metrics || metrics.width <= 0 || metrics.height <= 0) return null;
+  const bounds = { x: 0, y: 0, width: metrics.width, height: metrics.height };
+  const valid = metrics.divisions.flatMap((d) => {
+    const clipped = clip(d, bounds);
+    return clipped
+      ? [
+          {
+            frame: clipped,
+            active: isDivisionActive(metrics, d),
+            // The whole fold's, as for its region: the part inside the provider can be wider than tall.
+            orientation: foldOrientation(d) ?? 'vertical',
+          },
+        ]
+      : [];
+  });
+  const chosen = valid.find((d) => d.active) ?? valid[0];
+  if (!chosen) return null;
+  // Active by the same rule as the fold regions and the device's `'half-opened'` posture.
+  const { frame, active, orientation } = chosen;
+  const tolerance = EDGE_TOLERANCE;
+  let placement: 'interior' | Edge = 'interior';
+  if (orientation === 'vertical') {
+    if (frame.x <= tolerance && maxX(frame) < metrics.width - tolerance) {
+      placement = 'left';
+    } else if (
+      maxX(frame) >= metrics.width - tolerance &&
+      frame.x > tolerance
+    ) {
+      placement = 'right';
+    }
+  } else {
+    if (frame.y <= tolerance && maxY(frame) < metrics.height - tolerance) {
+      placement = 'top';
+    } else if (
+      maxY(frame) >= metrics.height - tolerance &&
+      frame.y > tolerance
+    ) {
+      placement = 'bottom';
+    }
+  }
+  return { frame, orientation, active, placement };
 }

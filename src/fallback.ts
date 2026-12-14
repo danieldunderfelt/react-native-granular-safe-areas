@@ -131,7 +131,9 @@ export function detectMetricsFallback(
     case 'floating-bar-unrecognized':
       return {
         reason: issue.reason,
-        message: `UIKit bar containers are visible on the ${issue.edge} edge, but no floating bar items were recognized.`,
+        message: metrics.systemBars.length
+          ? `UIKit did not identify all floating bar items on the ${issue.edge} edge.`
+          : `UIKit bar containers are visible on the ${issue.edge} edge, but no floating bar items were recognized.`,
         isIssue: true,
       };
   }

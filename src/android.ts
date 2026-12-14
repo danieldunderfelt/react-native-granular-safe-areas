@@ -1,7 +1,7 @@
 import { layOutStrip } from './controls';
 import { foldRegions } from './folds';
-import { wholeBand } from './bands';
-import type { BuildRegionsOptions, SystemControls } from './geometry';
+import { wholeBand, type BuildRegionsOptions } from './bands';
+import type { SystemControls } from './geometry';
 import {
   acrossBand,
   bandRect,
@@ -106,14 +106,24 @@ function refineBand(
       }));
     }
     case 'caption': {
-      const buttons = buttonsIn(edge, band, metrics);
-      // A caption bar without buttons reported: the platform is too old to say where they are.
-      if (buttons.length === 0) return null;
-      return mergeAlong(edge, buttons).map((frame) => ({
-        kind: 'controls',
-        edge,
-        frame,
-      }));
+      // Merge the system's buttons, but retain any supplied host ownership through overlap checks.
+      const buttons: Rect[] = [];
+      const owned: SafeAreaRegion[] = [];
+      for (const bar of metrics.systemBars) {
+        const frame = acrossBand(edge, band, bar);
+        if (!frame) continue;
+        if (bar.owner === undefined) buttons.push(frame);
+        else owned.push({ kind: 'controls', edge, frame, owner: bar.owner });
+      }
+      if (!buttons.length && !owned.length) return null;
+      return [
+        ...mergeAlong(edge, buttons).map((frame): SafeAreaRegion => ({
+          kind: 'controls',
+          edge,
+          frame,
+        })),
+        ...owned,
+      ];
     }
     case null:
       return null;

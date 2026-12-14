@@ -1,4 +1,4 @@
-import { metricsFromInsets } from './geometry';
+import { metricsFromInsets, withWindowId } from './windowMetrics';
 import type {
   AndroidInsetSources,
   EdgeInsets,
@@ -6,6 +6,7 @@ import type {
   Rect,
   ReservedRegionFrame,
 } from './types';
+export { metricsWindowId } from './windowMetrics';
 
 type Json = Record<string, unknown>;
 
@@ -54,6 +55,7 @@ function parseInsets(v: unknown): EdgeInsets | null {
   const left = num(v.left);
   if (top === null || right === null || bottom === null || left === null)
     return null;
+  if (top < 0 || right < 0 || bottom < 0 || left < 0) return null;
   return { top, right, bottom, left };
 }
 
@@ -127,7 +129,8 @@ export function parseMetricsObject(
   const width = num(data.width);
   const height = num(data.height);
   const insets = parseInsets(data.insets);
-  if (width === null || height === null || !insets) return null;
+  if (width === null || height === null || width <= 0 || height <= 0 || !insets)
+    return null;
 
   // Each platform breaks the bands down its own way, so metrics from one the library doesn't know (a newer native side
   // on another OS) can't be read as another's: they're its regular insets and nothing else, as on the web. Metrics that
@@ -148,7 +151,7 @@ export function parseMetricsObject(
     ) {
       plain.systemVersion = data.systemVersion;
     }
-    return plain;
+    return withWindowId(plain, data.windowId);
   }
 
   const metrics: GranularSafeAreaMetrics = {
@@ -173,7 +176,15 @@ export function parseMetricsObject(
           const rect = parseRect(r);
           if (!rect) return [];
           const owner = isObject(r) ? num(r.owner) : null;
-          return [owner !== null ? { ...rect, owner } : rect];
+          // UIKit bar owners are positive Int32s. Zero means system UI and negatives are reserved for JS.
+          return [
+            owner !== null &&
+            Number.isInteger(owner) &&
+            owner > 0 &&
+            owner <= 0x7fffffff
+              ? { ...rect, owner }
+              : rect,
+          ];
         })
       : [],
     // Unknown counts as visible: it keeps the band whole unless a vertical bar was found.
@@ -229,5 +240,5 @@ export function parseMetricsObject(
   if (windowControls) metrics.windowControls = windowControls;
   const android = parseAndroid(data.android);
   if (android) metrics.android = android;
-  return metrics;
+  return withWindowId(metrics, data.windowId);
 }
