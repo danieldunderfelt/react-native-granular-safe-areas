@@ -194,7 +194,7 @@ type SafeAreaDeviceInfo = Readonly<{
   posture: 'standard' | 'folded' | 'unfolded' | 'half-opened' | 'windowed';
   platform: 'ios' | 'android' | 'web' | 'unknown';
   granularSupported: boolean;
-  verticalBarEdge: 'left' | 'right' | null; // physical side edge where the system puts navigation/tab bar controls (closed Duo, inner Split View); null elsewhere (including Duo open landscape)
+  verticalBarEdge: 'left' | 'right' | null; // side for vertical controls on the Duo when closed or open in landscape, including Split View. Null for horizontal bars
   fold: SafeAreaFold | null; // primary fold or hinge dividing or bordering the scope, Android's seamless (zero-width) ones too
   isSplitView: boolean; // true in a Split View pane: a window cut at the hinge, not a scope that only borders or reaches it
   model: string | null; // e.g. 'iPhone19,4', 'Google Pixel 10'
@@ -229,7 +229,7 @@ type SystemBars = Readonly<{
 }>;
 
 type SystemTabBar = Readonly<{
-  edge: Edge; // where the system puts a tab bar here (visible tab bar edge, vertical bar edge on closed Duo / Split View, 'top' on regular-width iPad, 'bottom' elsewhere)
+  edge: Edge; // visible tab bar edge, or the Duo's vertical bar edge when closed or open in landscape, 'top' on regular-width iPad, 'bottom' elsewhere
   frame: Readonly<Rect> | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
 }>;
 
@@ -252,7 +252,7 @@ type SystemControls = Readonly<{
   statusEdge: 'start' | 'end' | null; // which end of the strip `status` sits at ('start' = top, 'end' = bottom in closed Duo landscape-right)
   start: number; // where the system's controls start along the strip (top of the back button's slot on the Duo; on Android, where its first window button starts)
   cameras: readonly Readonly<Rect>[]; // active camera housings in the strip, top to bottom (check `statusEdge === 'start'` before aligning top-of-screen UI with `cameras[0]`)
-  hasBars: boolean; // true when the system puts navigation/tab bar controls here (false in full-screen Duo open landscape)
+  hasBars: boolean; // true when the strip takes controls, even when the bars are hidden
 }>;
 ```
 
@@ -269,8 +269,10 @@ apps). No-op on regular iPhones, iPads, Android, and Web. Takes `ViewProps`, plu
 
 ### `SystemBackButton`
 
-A system back button where the platform has a place for one in its own controls (the iPhone Duo's vertical bar), in
-place of your own.
+A system back button in the iPhone Duo's vertical bar, in place of your own. On the full-screen inner display in
+landscape the button stays under the status cluster on the right, including on screens that hide the tabs.
+During a swipe back, `useSystemBars()` reports the incoming tabs wherever UIKit draws them. The outgoing
+screen keeps its existing back button and header layout until the gesture ends.
 
 | Prop | Type | Default | |
 | --- | --- | --- | --- |
@@ -296,10 +298,11 @@ Header buttons drawn by the system for a native-stack screen (React Navigation o
 `expo-router`) or screen props; a typed `NativeStackNavigationProp` automatically types the items and `fallback`, while
 an untyped navigation object accepts `SystemHeaderItem` and `Record<string, unknown>`.
 
-Where UIKit puts bar controls in the side column (the iPhone Duo closed, or inner-display Split View), the screen gets a
-transparent, empty native header with your items, and UIKit draws its back button and the items in the vertical bar;
-`shown` is `true`. Elsewhere (including the Duo open full-screen in landscape, where the navigation bar sits at the top)
-it gets `fallback`, and so does the screen when the component that calls it unmounts while the screen stays.
+Where UIKit uses a side column, the screen gets a transparent, empty native header and `shown` is `true`.
+UIKit draws its back button and your items in the vertical bar. On the Duo this includes the outer display,
+the right column in full-screen inner landscape and the outer edge of either Split View pane. Elsewhere,
+including the Duo open in portrait, the screen gets `fallback`. It also gets `fallback` if the component that
+calls the hook unmounts while the screen stays.
 
 Where the screen has never had the system's header, `fallback` is set as given, on top of the screen's own options, and
 no other key is touched. When it switches from the system's header to `fallback` (or the component unmounts while the
@@ -355,8 +358,9 @@ type SafeAreaScrollEdges = 'auto' | 'avoid' | 'ignore';
 `SafeAreaViewProps`, `SafeAreaRenderContext`, `SafeAreaDefaultsOptions`, `SafeAreaStyle`, `UseSafeAreaStyleOptions`,
 `ParentSafeArea`, `ParentSafeAreaStyleOptions`, `SafeAreaScopeProps`, `SafeAreaInsetsForOptions`,
 `GranularInsetsOptions`, `SafeAreaMode`, `SafeAreaTracking`, `SafeAreaScrollEdges`, `GranularPlacement`, `SafeAreaRegion`,
-`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side always reports `tabBarFrame`: `null`
-without a tab bar, and always on Android; metrics without it have no tab bar. iOS reports frames and insets to 0.01 pt),
+`SafeAreaRegionKind`, `ScrollAxes`, `GranularSafeAreaMetrics` (the native side reports `tabBarFrame` as `null`
+without a tab bar and always on Android. Metrics without it have no tab bar. iOS reports frames and insets to
+0.01 pt and sets `tabBarInTransition` to `true` for temporary bottom tabs during a swipe back in a vertical layout),
 `AndroidInsetSources` (`bars`, `caption`, `cutout`, `waterfall`, the part of the cutout that's a curved display edge,
 in which a band stays whole; zeros before API 30 and from older native sides), `ReservedRegionFrame`,
 `SystemBarFrame`, `SafeAreaDeviceInfo`, `SafeAreaDeviceType`, `SafeAreaDevicePosture`, `SafeAreaFold`, `SystemBars`,

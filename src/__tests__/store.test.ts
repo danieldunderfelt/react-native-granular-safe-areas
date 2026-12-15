@@ -2,6 +2,7 @@ import { registerStore } from '../refresh';
 import { createBackButtonId } from '../backButtonId';
 import { fixtures } from '../fixtures';
 import { buildRegions, safeAreaViewInsets } from '../geometry';
+import { parseMetricsObject } from '../metrics';
 import {
   GranularSafeAreaStore,
   MOUNT_REFRESH_INTERVAL,
@@ -312,6 +313,49 @@ describe('GranularSafeAreaStore', () => {
       };
       store.publish(buildRegions(liveActivity), liveActivity);
       expect(store.getSnapshot().backButton?.frame.y).toBe(290);
+    });
+
+    it('holds a swipe-back slot only in the same store, window and layout', () => {
+      const { store } = makeStore();
+      const inner = { ...fixtures.iPhoneDuoInnerLandscape, windowId: 'A' };
+      const swipe = {
+        ...inner,
+        tabBarEdge: 'bottom',
+        tabBarFrame: { x: -285, y: 586, width: 951, height: 83 },
+        tabBarInTransition: true,
+        systemBars: [{ x: 0, y: 586, width: 666, height: 83 }],
+      };
+      const publish = (data: object) => {
+        const metrics = parseMetricsObject(data);
+        if (!metrics) throw new Error('Invalid test metrics');
+        store.publish(buildRegions(metrics), metrics);
+      };
+      register(store, { slotOccupied: false });
+      publish(swipe);
+      expect(store.getBackButtonSlot()).toBeNull();
+      for (const change of [
+        { windowId: 'B' },
+        { width: 950 },
+        { height: 668 },
+        { divisions: [] },
+        { divisions: fixtures.iPhoneDuoInnerBookFold.divisions },
+        { verticalBarEdge: 'leading' },
+        { verticalBarEdge: null },
+        { tabBarInTransition: 'true' },
+      ]) {
+        publish(inner);
+        const button = store.getSnapshot().backButton;
+        expect(button).not.toBeNull();
+        publish(swipe);
+        expect(store.getSnapshot().backButton).toBe(button);
+        const other = makeStore().store;
+        other.publish([], store.getSnapshot().metrics);
+        expect(other.getBackButtonSlot()).toBeNull();
+        publish({ ...swipe, ...change });
+        expect(store.getBackButtonSlot()).toBeNull();
+        publish(swipe);
+        expect(store.getBackButtonSlot()).toBeNull();
+      }
     });
 
     it('tracks the vertical bar back button slot independently of other screens UIKit bars and respects per-screen slotOccupied', () => {

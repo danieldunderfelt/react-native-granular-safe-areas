@@ -119,6 +119,8 @@ export type GranularSafeAreaMetrics = Readonly<{
    * present. Absent when no UIKit tab bar is visible or on other platforms.
    */
   tabBarEdge?: Edge;
+  /** iOS can temporarily lay out the incoming tabs along the bottom during an interactive swipe back. */
+  tabBarInTransition?: boolean;
   /**
    * iOS: the frame of the currently visible UIKit tab bar (`UITabBar` or floating tab platter), in the provider's
    * coordinates, or `null` when no UIKit tab bar is visible. The native side always reports it (`null` on Android);

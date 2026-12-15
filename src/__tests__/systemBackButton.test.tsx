@@ -52,6 +52,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { GranularSafeAreaContext } from '../context';
 import { fixtures } from '../fixtures';
 import { buildRegions } from '../geometry';
+import { AnchorView } from '../nativeBridge';
 import { GranularSafeAreaStore } from '../store';
 import { SystemBackButton } from '../SystemBackButton';
 import { BackButtonStandIn } from '../BackButtonStandIn';
@@ -202,6 +203,45 @@ describe('SystemBackButton (native iOS host)', () => {
 
     act(() => mainAnchor!.props.onButtonPress());
     expect(onMainBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Back under the status cluster when a push hides the inner Duo tabs and a pop restores them', () => {
+    const inner = fixtures.iPhoneDuoInnerLandscape;
+    const platter = { x: 879, y: 483, width: 48, height: 162 };
+    const tabs = {
+      ...inner,
+      tabBarEdge: 'right',
+      tabBarFrame: platter,
+      systemBars: [platter],
+      barContainersVisible: true,
+      barItemsKnown: true,
+    } satisfies GranularSafeAreaMetrics;
+    const store = storeWith(tabs);
+    const slot = store.getBackButtonSlot();
+    expect(slot).toEqual({ x: 879, y: 124, width: 48, height: 48 });
+    const tree = render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <SystemBackButton onPress={() => {}}>
+          <View testID="fallback" />
+        </SystemBackButton>
+      </GranularSafeAreaContext.Provider>
+    );
+
+    for (const metrics of [inner, tabs]) {
+      act(() => store.publish(buildRegions(metrics), metrics));
+      expect(store.getBackButtonSlot()).toBe(slot);
+      expect(store.getSnapshot().systemBars.tabBar).toEqual({
+        edge: 'right',
+        frame: metrics.tabBarFrame ?? null,
+      });
+      expect(store.getSnapshot().device.verticalBarEdge).toBe('right');
+      expect(hostNodes(tree, 'fallback')).toHaveLength(0);
+      expect(tree.root.findByType(AnchorView).props.button).toMatchObject({
+        ...slot,
+        shown: true,
+        interactive: true,
+      });
+    }
   });
 
   it('does not jump when another route or underlying screen introduces a UIKit header bar into window metrics', () => {

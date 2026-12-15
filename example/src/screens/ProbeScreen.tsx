@@ -1,3 +1,4 @@
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useState } from 'react';
 import {
   Button,
@@ -19,12 +20,14 @@ import {
   type SafeAreaDiagnosticReport,
 } from 'react-native-granular-safe-areas/diagnostics';
 import { useGranularSafeAreaMetrics } from 'react-native-granular-safe-areas/testing';
+import type { RootStackParamList } from '../navigation';
 
 /**
  * Phase 0 probe: shows the live regions and metrics, collects the full native diagnostics, and checks that granular
  * safe areas and system bar controls are being reported properly.
  */
 export function ProbeScreen() {
+  const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const device = useSafeAreaDevice();
   const metrics = useGranularSafeAreaMetrics();
   const regions = useSafeAreaRegions();
@@ -57,6 +60,12 @@ export function ProbeScreen() {
     >
       <SafeAreaView edges={['left', 'right']} style={styles.content}>
         <Button title="Collect diagnostics" onPress={collect} />
+        {navigation.getState().type === 'tab' ? (
+          <Button
+            title="Open trip without tabs"
+            onPress={() => navigation.navigate('Trip')}
+          />
+        ) : null}
         {diagnostics ? (
           <Button
             title="Share diagnostics"

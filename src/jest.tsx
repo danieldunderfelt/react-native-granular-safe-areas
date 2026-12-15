@@ -67,7 +67,6 @@ import { fixtures, type FixtureName } from './fixtures';
 import {
   activeEdges,
   buildRegions,
-  getVerticalBar,
   insetsEqual,
   placementToRect,
   safeAreaViewInsets,
@@ -631,10 +630,12 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   > = {}
 ): UseSystemHeaderItemsResult<HeaderItemOf<NavigationOptionsOf<Nav>>> {
   const store = useStore();
-  const { metrics, fallbackToBands } = useSnapshot();
-  const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
-  const shown =
-    (options.enabled ?? true) && bar !== null && bar.acceptsControls;
+  const metrics = useSyncExternalStore(
+    store.subscribe,
+    store.getHeaderMetrics,
+    store.getHeaderMetrics
+  );
+  const shown = (options.enabled ?? true) && metrics !== null;
   // Registered once the render is committed, as on the device: a render that throws or suspends never shows its
   // items, so it can't leave them behind for later tests.
   const [entry] = useState<HeaderEntry>(() => ({
@@ -663,13 +664,6 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   return headerItemsResult({ options, shown, autoBudget });
 }
 
-function isHeaderEntryActive(entry: HeaderEntry): boolean {
-  if (!entry.shown) return false;
-  const { metrics, fallbackToBands } = entry.store.getSnapshot();
-  const bar = !fallbackToBands && metrics ? getVerticalBar(metrics) : null;
-  return bar !== null && bar.acceptsControls;
-}
-
 /**
  * The items the system would show in its own controls, as the screen passed them to `useSystemHeaderItems`, with its
  * latest handlers: from the most recently mounted screen whose items are shown. `null` when none is, such as without
@@ -689,10 +683,10 @@ export function getSystemHeaderItems<
 >(): MockSystemHeaderItems<Item> | null {
   for (let i = headerEntries.length - 1; i >= 0; i--) {
     const entry = headerEntries[i]!;
-    if (!isHeaderEntryActive(entry)) continue;
+    const metrics = entry.store.getHeaderMetrics();
+    if (!entry.shown || !metrics) continue;
     const { options } = entry;
     const headerBackVisible = options.headerBackVisible ?? true;
-    const { metrics } = entry.store.getSnapshot();
     const budget = autoHeaderBudget(metrics, options);
     const { headerRightItems, headerLeftItems } = entry.handlers.items(budget);
     return {

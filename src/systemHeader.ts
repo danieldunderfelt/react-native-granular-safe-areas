@@ -5,7 +5,6 @@ import {
   type ReactElement,
 } from 'react';
 import { Platform } from 'react-native';
-import { getVerticalBar } from './geometry';
 import {
   autoHeaderBudget,
   collapseVerticalHeaderItems,
@@ -107,11 +106,10 @@ export type UseSystemHeaderItemsOptions<
   /** Customizes the overflow menu button created when `maxVerticalItems` collapses excess items. */
   overflowMenu?: OverflowMenuOptions;
   /**
-   * The screen's header options where the system has no place for its controls (everywhere except the iPhone Duo
-   * closed, or inner-display Split View). Defaults to `{ headerShown: false }`: your own header. Where the screen has
-   * never had the system's header, it's set as given, over the screen's own options. Switching to it from the system's
-   * header resets each option that header set and `fallback` leaves out to native-stack's default, and `headerShown`
-   * to `false`.
+   * The screen's header options where the system has no place for its controls, such as the Duo open in portrait.
+   * Defaults to `{ headerShown: false }` for your own header. If the screen has never had the system's header,
+   * `fallback` overrides only the options it supplies. When switching from the system's header, options that it
+   * set and `fallback` leaves out return to native-stack's defaults, with `headerShown` set to `false`.
    */
   fallback?: Partial<Options>;
   /** `false` selects `fallback`. A blurred route can keep its native header until focus returns. Defaults to `true`. */
@@ -193,23 +191,6 @@ function fallbackOptions(
   return options;
 }
 
-/**
- * Whether the system puts navigation/header controls in the vertical bar column where the screen is (the iPhone Duo
- * closed, or wherever UIKit actually uses the column for bars — not open in landscape where the navigation bar sits
- * at the top). Only iOS draws UIKit's bar items there; a mocked Duo layout elsewhere doesn't count.
- */
-function useHasVerticalBar(): boolean {
-  const store = useGranularSafeAreaStore();
-  const hasVerticalBar = () => {
-    const { metrics, fallbackToBands } = store.getSnapshot();
-    if (Platform.OS !== 'ios' || !metrics || fallbackToBands) return false;
-    const bar = getVerticalBar(metrics);
-    return bar !== null && bar.acceptsControls;
-  };
-  // Also the server snapshot: without one, React throws while rendering on the server or for a static export.
-  return useSyncExternalStore(store.subscribe, hasVerticalBar, hasVerticalBar);
-}
-
 type FocusAwareNavigation = HeaderNavigation & {
   isFocused?: () => boolean;
   addListener?: (event: string, listener: () => void) => (() => void) | void;
@@ -220,7 +201,7 @@ type FocusAwareNavigation = HeaderNavigation & {
  * their own (`headerShown: false`). Pass the screen's `navigation`: from React Navigation's or Expo Router's
  * `useNavigation()`, or the screen's props. A typed one (`NativeStackNavigationProp`) types the items and `fallback`.
  *
- * Where the system has a place for its controls (the iPhone Duo closed, or inner-display Split View), the screen gets a
+ * Where the system has a place for its controls (the iPhone Duo closed or open in landscape), the screen gets a
  * native header that is transparent and empty, with your items: UIKit puts its back button and the items in the
  * vertical bar, as Liquid Glass, exactly as for a screen with a native header. Touches go through the empty header, and
  * your own header still reaches the top. Everywhere else the screen gets `fallback` (by default `{ headerShown: false }`),
@@ -249,7 +230,14 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
 ): UseSystemHeaderItemsResult<HeaderItemOf<NavigationOptionsOf<Nav>>> {
   const store = useGranularSafeAreaStore();
   const { enabled = true } = options;
-  const hasVerticalBar = useHasVerticalBar();
+  // Only iOS can draw UIKit's items. A mocked Duo layout elsewhere doesn't count.
+  const canShowHeader = () =>
+    Platform.OS === 'ios' && store.getHeaderMetrics() !== null;
+  const hasVerticalBar = useSyncExternalStore(
+    store.subscribe,
+    canShowHeader,
+    canShowHeader
+  );
   const nav = navigation as FocusAwareNavigation;
   const isFocused =
     typeof nav.isFocused === 'function' ? nav.isFocused() : true;
@@ -270,9 +258,7 @@ export function useSystemHeaderItems<Nav extends HeaderNavigation>(
   }, [nav, held, release]);
 
   const getAutoBudget = () => {
-    return shown
-      ? autoHeaderBudget(store.getSnapshot().metrics, options)
-      : null;
+    return shown ? autoHeaderBudget(store.getHeaderMetrics(), options) : null;
   };
   const autoBudget = useSyncExternalStore(
     store.subscribe,

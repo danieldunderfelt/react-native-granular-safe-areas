@@ -75,7 +75,7 @@ describe('getDeviceInfo', () => {
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerLandscape)).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      verticalBarEdge: null,
+      verticalBarEdge: 'right',
       fold: { active: false },
       granularSupported: true,
     });
@@ -83,18 +83,18 @@ describe('getDeviceInfo', () => {
     expect(
       getDeviceInfo({
         ...fixtures.iPhoneDuoInnerLandscape,
-        tabBarEdge: 'right',
+        tabBarEdge: 'bottom',
       })
     ).toMatchObject({
       type: 'foldable',
       posture: 'unfolded',
-      verticalBarEdge: 'right',
+      verticalBarEdge: null,
     });
 
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerBookFold)).toMatchObject({
       type: 'foldable',
       posture: 'half-opened',
-      verticalBarEdge: null,
+      verticalBarEdge: 'right',
       fold: { active: true },
       granularSupported: true,
     });
@@ -327,7 +327,7 @@ describe('getDeviceInfo', () => {
     expect(halfOpen).toMatchObject({
       type: 'foldable',
       posture: 'half-opened',
-      verticalBarEdge: null,
+      verticalBarEdge: 'right',
       fold: { active: true },
     });
 
@@ -357,7 +357,7 @@ describe('getDeviceInfo', () => {
     });
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerLandscape)).toMatchObject({
       isSplitView: false,
-      verticalBarEdge: null,
+      verticalBarEdge: 'right',
     });
     expect(getDeviceInfo(fixtures.iPhoneDuoInnerPortrait)).toMatchObject({
       isSplitView: false,

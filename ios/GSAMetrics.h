@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface GSAWindowBars : NSObject
 @property (nonatomic, readonly) NSArray<UIView *> *barViews;
 @property (nonatomic, readonly) NSArray<UIView *> *tabBarViews;
+/// Layers that host bars and screens. UIKit can swap their children without moving or hiding a known bar.
+@property (nonatomic, readonly) NSSet<CALayer *> *barHostLayers;
 @property (nonatomic, readonly) BOOL containersVisible;
 @property (nonatomic, readonly) BOOL barItemsKnown;
 - (instancetype)init NS_UNAVAILABLE;

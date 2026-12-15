@@ -93,11 +93,50 @@ type Registration = BackButtonRegistration & { order: number };
 /** How often safe-area views mounting can make the native side re-read the system UI, in milliseconds. */
 export const MOUNT_REFRESH_INTERVAL = 300;
 
+/** The layout of a screen's own back button and header items. */
+type HeaderLayout = { metrics: GranularSafeAreaMetrics; bar: VerticalBar };
+
+function headerLayout(
+  metrics: GranularSafeAreaMetrics | null,
+  previous: HeaderLayout | null
+): HeaderLayout | null {
+  if (!metrics) return null;
+  const bar = getVerticalBar(metrics);
+  if (!bar) return null;
+  if (bar.acceptsControls) return { metrics, bar };
+
+  // During an interactive pop the incoming screen can have bottom tabs until it reaches the side edge. Report
+  // those tabs as measured, but keep the outgoing screen's header and its item budget until the gesture settles.
+  if (
+    !previous ||
+    !metrics.tabBarInTransition ||
+    metrics.tabBarEdge !== 'bottom'
+  ) {
+    return null;
+  }
+  const last = previous.metrics;
+  const sameLayout =
+    metricsWindowId(metrics) === metricsWindowId(last) &&
+    metrics.width === last.width &&
+    metrics.height === last.height &&
+    metrics.verticalBarEdge === last.verticalBarEdge &&
+    bar.edge === previous.bar.edge &&
+    bar.top === previous.bar.top &&
+    bar.bottom === previous.bar.bottom &&
+    bar.centerX === previous.bar.centerX &&
+    metrics.divisions.length === last.divisions.length &&
+    metrics.divisions.every((division, index) => {
+      const old = last.divisions[index];
+      return old && old.active === division.active && rectsEqual(old, division);
+    });
+  return sameLayout ? previous : null;
+}
+
 /** What the store works out from one metrics object. */
 type Derived = {
   metrics: GranularSafeAreaMetrics | null;
   fallingBack: boolean;
-  verticalBar: VerticalBar | null;
+  header: HeaderLayout | null;
   device: SafeAreaDeviceInfo;
   /** The system bars, for the back button frame they were worked out with. */
   systemBars: { backButton: Rect | null; value: SystemBars } | null;
@@ -154,6 +193,10 @@ export class GranularSafeAreaStore {
    * vertical bar accepting controls or while falling back to bands. Keeps its reference while unchanged.
    */
   getBackButtonSlot = (): Readonly<Rect> | null => this.backButtonSlot;
+
+  /** The metrics used to place the screen's header items, or null when there's no usable vertical bar. */
+  getHeaderMetrics = (): GranularSafeAreaMetrics | null =>
+    this.derived?.header?.metrics ?? null;
 
   subscribe = (listener: () => unknown): (() => void) => {
     this.listeners.add(listener);
@@ -344,8 +387,8 @@ export class GranularSafeAreaStore {
   }
 
   /**
-   * What the store works out from the metrics alone, once per metrics object: everything else that changes the
-   * snapshot (an accessory moving, a back button registering) reuses it.
+   * Resolve the layout once per metrics update. Accessory and back button registrations reuse it, including
+   * any header held through an interactive pop.
    */
   private derive(
     metrics: GranularSafeAreaMetrics | null,
@@ -358,7 +401,9 @@ export class GranularSafeAreaStore {
     const derived: Derived = {
       metrics,
       fallingBack,
-      verticalBar: !fallingBack && metrics ? getVerticalBar(metrics) : null,
+      header: fallingBack
+        ? null
+        : headerLayout(metrics, cached?.header ?? null),
       device: getDeviceInfo(metrics, { fallbackToBands: fallingBack }),
       systemBars: null,
     };
@@ -379,7 +424,7 @@ export class GranularSafeAreaStore {
     this.metricsKey = key;
     const metrics = metricsChanged ? next : previous.metrics;
     const derived = this.derive(metrics, fallingBack);
-    const { verticalBar } = derived;
+    const verticalBar = derived.header?.bar;
     const slot = verticalBar ? verticalBarBackButtonSlot(verticalBar) : null;
     const slotChanged = !rectsEqual(this.backButtonSlot, slot);
     if (slotChanged) {

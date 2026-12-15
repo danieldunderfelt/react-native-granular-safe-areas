@@ -3,6 +3,7 @@
 #import "GSAMetrics.h"
 
 static void *GSABarLayerContext = &GSABarLayerContext;
+static void *GSABarHostContext = &GSABarHostContext;
 
 /// Layer properties that change when a bar grows, shrinks, moves, hides or fades. UIKit sets the model values at the
 /// start of an animation, so a change is seen as soon as it begins, not when it ends.
@@ -98,6 +99,7 @@ static void GSAObserveApplicationState(void)
   BOOL _barReportScheduled;
   /// Layers of the cached bars, observed so a bar changing size or visibility reports straight away.
   NSArray<CALayer *> *_Nullable _observedLayers;
+  NSSet<CALayer *> *_Nullable _observedBarHosts;
   CGSize _lastBoundsSize;
   CGRect _lastFrameInWindow;
   /// Window trait registration for nested provider views whose own traits can lag or omit `verticalBarEdge` during
@@ -335,7 +337,11 @@ static void GSAObserveApplicationState(void)
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change
                        context:(void *)context
 {
-  if (context == GSABarLayerContext) {
+  if (context == GSABarHostContext) {
+    // UIKit may swap one platter for another. Reading only the old views in between would report an empty bar.
+    // Wait for the coalesced scan, even if it is throttled.
+    [self rescanBars];
+  } else if (context == GSABarLayerContext) {
     // A known bar changed; its frame is read fresh from the cached view, so no re-scan is needed.
     [self barChanged];
   } else {
@@ -351,7 +357,10 @@ static void GSAObserveApplicationState(void)
     return;
   }
   [self rescanBars];
-  [self scheduleUpdate];
+  if (_barsCache != nil) {
+    // Other changes (e.g. new insets) need a report even if the scan has to wait.
+    [self scheduleUpdate];
+  }
 }
 
 - (void)resetReported
@@ -372,19 +381,16 @@ static void GSAObserveApplicationState(void)
   [self setWatchdogRunning:NO];
 }
 
-/// Has the next report scan for bars again: on the next main-queue turn, or once `GSARescanInterval` has passed since
-/// the last scan.
+/// Schedules a fresh scan and report for the next main-queue turn, or once `GSARescanInterval` has passed.
 - (void)rescanBars
 {
-  if (_barsCache == nil) {
+  if (_barsCache != nil && _rescanScheduled) {
     return;
   }
   const CFTimeInterval wait = _lastScanTime + GSARescanInterval - CACurrentMediaTime();
-  if (wait <= 0) {
+  if (_barsCache == nil || wait <= 0) {
     _barsCache = nil;
-    return;
-  }
-  if (_rescanScheduled) {
+    [self scheduleUpdate];
     return;
   }
   _rescanScheduled = YES;
@@ -468,6 +474,7 @@ static void GSAObserveApplicationState(void)
     return;
   }
   [self observeBars:_barsCache.barViews];
+  [self observeBarHosts:_barsCache.barHostLayers];
   [self setWatchdogRunning:YES];
 
   NSString *payload = GSAJSONString(metrics);
@@ -496,7 +503,7 @@ static void GSAObserveApplicationState(void)
   if ([layers isEqualToArray:_observedLayers ?: @[]]) {
     return;
   }
-  [self stopObservingBars];
+  [self stopObservingBarLayers];
   for (CALayer *layer in layers) {
     for (NSString *key in GSAObservedBarKeys()) {
       [layer addObserver:self forKeyPath:key options:0 context:GSABarLayerContext];
@@ -506,7 +513,7 @@ static void GSAObserveApplicationState(void)
   _observedLayers = layers;
 }
 
-- (void)stopObservingBars
+- (void)stopObservingBarLayers
 {
   for (CALayer *layer in _observedLayers) {
     for (NSString *key in GSAObservedBarKeys()) {
@@ -514,6 +521,30 @@ static void GSAObserveApplicationState(void)
     }
   }
   _observedLayers = nil;
+}
+
+- (void)observeBarHosts:(NSSet<CALayer *> *_Nullable)hosts
+{
+  if (_observedBarHosts == hosts) {
+    return;
+  }
+  for (CALayer *layer in _observedBarHosts) {
+    if (![hosts containsObject:layer]) {
+      [layer removeObserver:self forKeyPath:@"sublayers" context:GSABarHostContext];
+    }
+  }
+  for (CALayer *layer in hosts) {
+    if (![_observedBarHosts containsObject:layer]) {
+      [layer addObserver:self forKeyPath:@"sublayers" options:0 context:GSABarHostContext];
+    }
+  }
+  _observedBarHosts = hosts;
+}
+
+- (void)stopObservingBars
+{
+  [self stopObservingBarLayers];
+  [self observeBarHosts:nil];
 }
 
 #pragma mark - Watchdog
@@ -575,7 +606,8 @@ static void GSAObserveApplicationState(void)
     monitor->_lastScanTime = CACurrentMediaTime();
     // Nothing to remeasure in an unchanged empty hierarchy. Avoid rebuilding and serializing every scope.
     if (previous != nil && previous.barViews.count == 0 && bars.barViews.count == 0 &&
-        previous.containersVisible == bars.containersVisible && previous.barItemsKnown == bars.barItemsKnown) {
+        previous.containersVisible == bars.containersVisible && previous.barItemsKnown == bars.barItemsKnown &&
+        [previous.barHostLayers isEqualToSet:bars.barHostLayers]) {
       continue;
     }
     [monitor scheduleUpdate];

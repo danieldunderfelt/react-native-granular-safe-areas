@@ -299,14 +299,14 @@ describe('spacing, wherever the padding lives', () => {
 });
 
 describe('getTabBarEdge', () => {
-  it('is the vertical bar edge on the iPhone Duo closed, and bottom when open in landscape', () => {
+  it('uses the vertical bar edge on the Duo closed or open in landscape, even without visible tabs', () => {
     expect(getTabBarEdge(fixtures.iPhoneDuoOuterPortrait)).toBe('right');
     expect(getTabBarEdge(fixtures.iPhoneDuoOuterPortraitWithTabBar)).toBe(
       'right'
     );
     expect(getTabBarEdge(fixtures.iPhoneDuoOuterLandscape)).toBe('left');
-    expect(getTabBarEdge(fixtures.iPhoneDuoInnerLandscape)).toBe('bottom');
-    expect(getTabBarEdge(fixtures.iPhoneDuoInnerBookFold)).toBe('bottom');
+    expect(getTabBarEdge(fixtures.iPhoneDuoInnerLandscape)).toBe('right');
+    expect(getTabBarEdge(fixtures.iPhoneDuoInnerBookFold)).toBe('right');
   });
 
   it('follows UIKit’s actual tab bar placement when reported', () => {

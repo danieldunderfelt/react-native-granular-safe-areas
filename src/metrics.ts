@@ -209,6 +209,14 @@ export function parseMetricsObject(
   const tabBarFrame = parseRect(data.tabBarFrame);
   if (tabBarFrame) metrics.tabBarFrame = tabBarFrame;
   else if (data.tabBarFrame === null) metrics.tabBarFrame = null;
+  if (
+    metrics.platform === 'ios' &&
+    tabBarFrame &&
+    metrics.tabBarEdge === 'bottom' &&
+    data.tabBarInTransition === true
+  ) {
+    metrics.tabBarInTransition = true;
+  }
   if (data.idiom === 'phone' || data.idiom === 'pad')
     metrics.idiom = data.idiom;
   if (

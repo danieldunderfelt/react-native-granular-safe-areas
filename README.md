@@ -480,11 +480,12 @@ type SafeAreaRegion = Readonly<{
 
 `useSystemBars(selector?)` returns all system chrome around the app — `{ tabBar, bottomBarInset, sharedTopBand, controls }` — and accepts an optional selector (shallow-compared by default, so inline selectors returning plain objects don't trigger extra re-renders):
 
-- `tabBar`: `{ edge, frame }`. `edge` is where the system puts a tab bar here whether or not the app has one (the visible
-  UIKit tab bar's edge, `'right'`/`'left'` on closed Duo or inner Split View, `'top'` in a regular-width iPad window,
-  `'bottom'` everywhere else). `frame` is the visible UIKit tab bar's `{ x, y, width, height }` in window/scope
-  coordinates, or `null` when none is visible. It comes only from what the platform reports (`tabBarFrame` in the
-  metrics; Android has no system tab bar, so it's always `null` there), never from other bars.
+- `tabBar`: `{ edge, frame }`. `edge` follows the visible UIKit tab bar or tells you where one would go. On the Duo
+  it's the side column when closed, the right column when open full-screen in landscape, and the outer edge of
+  each Split View pane. A regular-width iPad window uses `'top'`. The default elsewhere is `'bottom'`, including
+  the Duo open in portrait. `frame` is the visible UIKit tab bar's `{ x, y, width, height }` in window/scope
+  coordinates, or `null` when none is visible. It comes directly from `tabBarFrame` in the platform metrics.
+  Android has no system tab bar, so its frame is always `null`.
 - `bottomBarInset`: on iOS 27.1+, UIKit's `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` (or `null`
   elsewhere) — how far above the bottom edge UIKit floats a 48 pt bottom bar so a custom composer or action bar aligns
   with the system tab bar.
@@ -499,8 +500,9 @@ type SafeAreaRegion = Readonly<{
   bar, or an Android desktop caption bar that the app draws under), or `null`: `edge`, `strip`, `occupied` (stretches
   that overlap merged, ones that only touch kept apart), `free`, `itemSize`, `availableSlots`, `center`, `status`,
   `statusEdge` (`'start' | 'end' | null`), `start` (on Android, where its first window button starts), `cameras`, and
-  `hasBars` (`true` on closed Duo, inner Split View, and Android desktop caption bars; `false` in full-screen Duo open
-  landscape where the strip only holds the status cluster).
+  `hasBars`. The `hasBars` flag says whether the strip takes controls, even while the bars are hidden. It's `true`
+  for the Duo's vertical bar and Android desktop caption bars. It's `false` when UIKit places tabs on another
+  edge or the only visible bar is a horizontal bottom bar.
 
 ```tsx
 import {
@@ -536,7 +538,7 @@ const top = camera ? camera.y + camera.height / 2 - BUTTON_SIZE / 2 : 12;
 ```tsx
 import { useSafeAreaDevice } from 'react-native-granular-safe-areas';
 
-// Non-null only when UIKit puts navigation/tab bar controls in a side column (closed Duo, or inner Split View):
+// The side for navigation and tab controls on the Duo when closed or open in landscape, including Split View.
 const verticalBarEdge = useSafeAreaDevice((device) => device.verticalBarEdge);
 
 // Adapt layout to device posture, fold geometry, and Split View:
@@ -608,11 +610,15 @@ import { SystemBackButton } from 'react-native-granular-safe-areas';
 </SystemBackButton>
 ```
 
-Where the system puts bar controls in the side column (the Duo closed, or inner Split View), your button is hidden and a
-system glass button shows there, at the size UIKit uses for its own (`48 × 48`, centered on the camera). Everywhere
-else, including a regular iPhone and the Duo open full-screen in landscape or portrait, your button stays as it is.
+Where UIKit puts controls in the side column, a system glass button replaces your button at UIKit's own size
+(`48 × 48`). This includes the closed Duo, the outer edge of each Split View pane and the full-screen inner
+display in landscape. In full-screen landscape, Back stays under the status cluster on the right when you push
+a screen that hides the tabs. In `useSystemBars()`, `tabBar.frame` becomes `null` and `tabBar.edge` stays `'right'`.
+With horizontal bars, as on a regular iPhone or the Duo open in portrait, your own button stays in place.
 
-- **Part of the screen.** The button is drawn in the screen it belongs to, so it slides in and out with it.
+- **Part of the screen.** The button slides in and out with its screen. During a swipe back, UIKit can temporarily
+  put the incoming screen's tabs along the bottom. `useSystemBars()` reports those visible tabs. The outgoing
+  screen keeps its back button and header items in the column until you finish or cancel the swipe.
 - **Follows the status cluster**, and moves when it grows (a Live Activity).
 - **Other views avoid it** as a `controls` region; a sheet over it ignores it.
 - **One at a time.** Every screen can offer one; the most recent screen that is showing wins. Screens below the top of
@@ -678,13 +684,13 @@ function TripDetails() {
 }
 ```
 
-- **Where the system puts bar controls in the side column** (the iPhone Duo closed, or inner Split View): UIKit's back
-  button, and your items below it, in the vertical bar. Touches go through the empty header, and your own header still
-  reaches the top. `shown` is `true`. Hide your own back button and any actions the header handles.
+- **On the Duo when closed or open in landscape**, including Split View, UIKit puts the back button in the vertical
+  bar with your items below it. Touches go through the empty header, and your own header still reaches the top.
+  `shown` is `true`. Hide your own back button and any actions the header handles.
 - **Everywhere else** the screen gets `fallback`, `{ headerShown: false }` by default, and your header shows its own
-  buttons. It switches when the system UI changes, such as when the Duo opens. Where the screen never had the system's
-  header (a regular iPhone, Android), `fallback` is set as given, on top of the screen's own options, and nothing else
-  is touched.
+  buttons. It switches when the system UI changes, such as when the open Duo rotates to portrait. Where the screen
+  never had the system's header (a regular iPhone, Android), `fallback` is set as given, on top of the screen's own
+  options, and nothing else is touched.
 
 **Keep actions reachable when space runs out.** With `maxVerticalItems: 'auto'`, both sides share the
 available slots. If a side has no room even for an overflow button, `omittedLeftItems` or `omittedRightItems`
@@ -711,7 +717,7 @@ the library ignores it. The back button pops the screen natively. Intercept it w
 
 Where the system's header shows, it sets the screen's header options, so header options that matter there belong in
 `fallback`, not elsewhere for that screen (`navigation.setOptions`, `<Stack.Screen options>`). When it switches to
-`fallback` (the Duo opens, or the component that calls it unmounts while the screen stays, behind a feature flag, say),
+`fallback` (the open Duo rotates to portrait, or the component that calls it unmounts while the screen stays),
 each option the system's header set that `fallback` leaves out goes back to native-stack's default, and `headerShown`
 to `false`: React Navigation can't bring back a screen's own value once `setOptions` replaced it. It needs a
 native-stack version with `unstable_headerRightItems`. On screens that use it, `SystemBackButton` isn't needed.
@@ -751,7 +757,8 @@ The regions follow the system UI as it changes, and every view and hook updates 
 | Rotation, folding and unfolding, Split View, window resizing | Layout, safe-area and trait callbacks |
 | The camera area growing or shrinking (Dynamic Island with a Live Activity), the fold becoming active, the inner camera turning on | UIKit's reserved-region change tracking |
 | A UIKit bar growing, shrinking, moving, hiding or fading: vertical bar items added or removed, a large title collapsing, a tab bar hidden | Key-value observation of the bar, as soon as the change starts. A bar that keeps changing (a large title collapsing) is reported at most every 0.1 s, and once more when it settles |
-| Bars appearing or disappearing with navigation or a tab switch | A re-scan when safe-area views mount (not rows mounting in a scroll view as it scrolls), and a shared foreground check once a second for newly appearing bars. Views mounting together share one: the first re-scan comes right away, and any asked for within 300 ms come as one at the end of that time |
+| Bars entering or leaving the window on a push, pop or tab switch | The native monitor watches the layers that host screens and bars. When UIKit adds or removes a child, monitors in the same window share a new scan |
+| Safe-area views mounting outside scrolling lists | The first mount requests a scan right away. Further requests within 300 ms share one scan at the end of that time |
 | Anything that changed while the app was in the background | Re-scan when the scene becomes active |
 
 On iOS each foreground window with an active monitor gets one shared scan per second, even when it
@@ -989,8 +996,10 @@ What the Duo simulator showed, and the library relies on:
   stack's root screen.
 - **Tab bar controllers** keep an empty, full-height `UITabBar` in the column while the tabs are drawn in the platter;
   the library ignores it.
-- **Bar items are centered on the camera** (x 418), not on the column (x 424), which is where the system back button
-  goes too.
+- **Button placement** aligns with the camera at x 418 on the closed Duo in portrait. On the full-screen inner display in
+  landscape (`951 × 669`), the tab bar and header items align at x 903. The first slot starts at y 124 with the
+  standard status cluster and moves down if the cluster grows. The hinge in the middle distinguishes this layout
+  from Split View. Both use vertical controls.
 
 On Android, the native side reports the window's insets broken down by what's in them (the status and navigation
 bars, a caption bar, the display cutout), the cutout's camera housings, the window buttons of a caption bar (Android
@@ -1034,7 +1043,9 @@ The example has:
   the vertical bar instead, through `useSystemHeaderItems`
 - a settings list: rounded rows that clip themselves, kept in line with `spacing`, and a button whose root is a
   `Pressable`, using `useSafeAreaStyle`
-- the same trip screen inside native tabs
+- the same trip screen inside native tabs. To test a push that hides the tabs, select **Probe** and tap
+  **Open trip without tabs**. On the Duo open in landscape, Back stays below the status cluster. Tap it to
+  bring back the tabs in the same column.
 - edge markers, a marker every 40 pt down the right edge that shows which ones move as the system UI changes
 - moving elements: bands, regions, dynamic and springy pills moved by a Reanimated animation
 - native header items you can add and remove, to watch the vertical bar grow and shrink

@@ -151,8 +151,8 @@ export type SystemControls = Readonly<{
    */
   cameras: readonly Readonly<Rect>[];
   /**
-   * Whether the system puts navigation/tab bar controls in this strip (`true` on the iPhone Duo closed and Android
-   * desktop caption bars; `false` on the Duo open in landscape where the strip holds only the status cluster).
+   * Whether the system puts controls in this strip, even when hidden. This includes the Duo's vertical bar
+   * (closed or open in landscape) and Android desktop caption bars.
    */
   hasBars: boolean;
 }>;
@@ -211,9 +211,8 @@ export function getSystemControls(
 /** The system tab bar: the edge the system puts one on here, and where UIKit draws the one it shows, if any. */
 export type SystemTabBar = Readonly<{
   /**
-   * The edge the system puts a tab bar on here, whether or not the app shows one: where UIKit actually laid out its
-   * visible tab bar, the vertical bar's edge when UIKit uses the column for bars (the iPhone Duo closed), the top of an
-   * iPad window of regular width, and the bottom everywhere else.
+   * The visible tab bar's edge, or where the system would put one. The Duo uses its vertical bar edge when closed
+   * or open in landscape. A regular-width iPad window uses the top. Defaults to the bottom elsewhere.
    */
   edge: Edge;
   /** The frame of the visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */

@@ -308,7 +308,7 @@ describe('the Jest mock', () => {
     });
   });
 
-  it('keeps bottom tab bar and custom back buttons on Duo open in landscape while still reporting the status strip', () => {
+  it('puts tabs, the system back button and header items in the right column on the open Duo in landscape', () => {
     const seen = jest.fn();
     const tree = render(
       <SafeAreaScope mock={fixtures.iPhoneDuoInnerLandscape}>
@@ -321,20 +321,20 @@ describe('the Jest mock', () => {
     );
     expect(seen).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        edge: 'bottom',
+        edge: 'right',
         controls: 'right',
         deviceType: 'foldable',
         devicePosture: 'unfolded',
       })
     );
-    // Both SystemBackButton and HeaderScreen keep the app's own back button visible.
-    expect(tree.root.findAllByType('mine-back-button' as never)).toHaveLength(
-      2
+    expect(tree.root.findAllByType('mine-back-button')).toHaveLength(0);
+    expect(hostByTestId(tree, 'SystemBackButton').props.systemImage).toBe(
+      'chevron.backward'
     );
-    expect(
-      tree.root.findAllByProps({ testID: 'SystemBackButton' })
-    ).toHaveLength(0);
-    expect(getSystemHeaderItems()).toBeNull();
+    expect(getSystemHeaderItems()).toMatchObject({
+      headerBackVisible: true,
+      headerRightItems: [{ label: 'Share' }],
+    });
   });
 
   it('gives way when disabled', () => {
@@ -591,6 +591,13 @@ describe('the Jest mock', () => {
 
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerLandscape));
     expect(seen).toHaveBeenLastCalledWith({
+      verticalBarEdge: 'right',
+      hasBars: true,
+      controlsHaveBottomBarInset: false,
+    });
+
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerPortrait));
+    expect(seen).toHaveBeenLastCalledWith({
       verticalBarEdge: null,
       hasBars: false,
       controlsHaveBottomBarInset: false,
@@ -786,7 +793,7 @@ describe('selectors in the Jest mock', () => {
       posture: 'half-opened',
       platform: 'ios',
       granularSupported: true,
-      verticalBarEdge: null,
+      verticalBarEdge: 'right',
       fold: {
         frame: { x: 455.5, y: 0, width: 40, height: 669 },
         orientation: 'vertical',

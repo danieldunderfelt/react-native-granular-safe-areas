@@ -399,6 +399,28 @@ describe('checkDiagnostics', () => {
     );
   });
 
+  it('checks unknown floating controls on the full-screen inner Duo even without a visible tab bar', () => {
+    const metrics = {
+      ...fixtures.iPhoneDuoInnerLandscape,
+      barContainersVisible: true,
+      barItemsKnown: false,
+    };
+    expect(detectMetricsFallback(metrics)?.reason).toBe(
+      'floating-bar-unrecognized'
+    );
+    const result = checkDiagnostics({
+      device: { machine: 'iPhone19,4', model: 'iPhone', systemVersion: '27.2' },
+      sdk: { iphoneOSVersionMaxAllowed: 270200, hasIOS27_1SDK: 1 },
+      windows: [{ isKey: true, hidden: false, metrics }],
+    });
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ id: 'floating-bar-container', status: 'fail' })
+    );
+    expect(result.regions).toContainEqual(
+      expect.objectContaining({ kind: 'inset', edge: 'right' })
+    );
+  });
+
   it('passes on Duo open in landscape with a horizontal bottom tab bar and status-only right column', () => {
     const metrics: GranularSafeAreaMetrics = {
       ...fixtures.iPhoneDuoInnerLandscape,

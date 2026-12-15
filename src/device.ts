@@ -33,9 +33,8 @@ export type SafeAreaDeviceInfo = Readonly<{
    */
   granularSupported: boolean;
   /**
-   * The physical side edge where the system puts its navigation and tab bar controls in a vertical bar (the iPhone Duo
-   * closed, where sheets float clear of the bottom), or `null` where it doesn't (including the Duo open in landscape,
-   * where the side column only holds the status cluster).
+   * The physical side edge for navigation and tab bar controls, or `null` for horizontal bars. On the Duo this
+   * includes the outer display and the inner display in landscape, both full-screen and in Split View.
    */
   verticalBarEdge: 'left' | 'right' | null;
   /**

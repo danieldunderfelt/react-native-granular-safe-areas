@@ -55,8 +55,8 @@ export function hasEdgeDivision(
 }
 
 /**
- * Whether a vertical fold division (a book hinge) crosses the interior of the window rather than hugging one of its
- * side edges. A horizontal division is never one, whatever its extent.
+ * Whether a vertical fold division (a book hinge) crosses the interior of the window. This distinguishes a full-screen
+ * window from a Split View pane. UIKit can put controls in a side column in either layout.
  *
  * On the iPhone Duo inner display full-screen (`951 × 669`), the hinge division sits in the middle (`x = 455.5`,
  * `width = 40`). In Split View (`469 × 669`), each half window touches the hinge along one side edge (`x = 455.5`,
@@ -420,11 +420,9 @@ function hasHorizontalBottomBar(
 }
 
 /**
- * Whether UIKit uses the vertical bar column for navigation and tab bar controls, rather than only for the status
- * cluster. On the iPhone Duo closed (outer display) and in Split View on the inner display (left or right half),
- * UIKit places the back button, header items and tab bar in the side column. On the Duo open full-screen in landscape,
- * `verticalBarEdge` is still reported for the status cluster while UIKit places the tab bar along the bottom and the
- * navigation bar along the top.
+ * Whether UIKit uses the side column for the back button, header items and tab bar. On the Duo this includes the
+ * outer display, Split View and the full-screen inner display in landscape, where controls sit below the status
+ * cluster on the right. When a push hides the bars, the vertical bar edge still identifies the controls column.
  */
 export function usesVerticalBarForControls(
   metrics: GranularSafeAreaMetrics
@@ -434,20 +432,12 @@ export function usesVerticalBarForControls(
   }
   const edge = resolveVerticalBarEdge(metrics);
   if (!edge) return false;
-  const column = verticalBarColumn(edge, metrics);
   // Direct observation from UIKit's visible tab bar wins.
-  if (metrics.tabBarEdge && metrics.tabBarEdge !== edge) return false;
-  if (metrics.tabBarEdge === edge) return true;
-  // Direct observation from UIKit's visible bar items in the column.
-  if (columnBars(column, metrics).length > 0) return true;
-  // A horizontal bottom bar in `systemBars` (when `tabBarEdge` wasn't reported) proves bars are horizontal.
-  if (hasHorizontalBottomBar(metrics, column)) return false;
-  // Without visible bars to observe (e.g. pushed screen with hidden tab bar and custom header, or JS navigation):
-  // - Outer display (`divisions.length === 0`) and inner Split View (division hugs one window edge) use the column
-  //   for bars.
-  // - Full-screen inner display in landscape has a division crossing the interior of the window and keeps the column
-  //   for the status cluster only.
-  return !hasVerticalInteriorDivision(metrics);
+  if (metrics.tabBarEdge) return metrics.tabBarEdge === edge;
+  if (metrics.systemBars.length === 0) return true;
+  const column = verticalBarColumn(edge, metrics);
+  if (metrics.systemBars.some((bar) => isInColumn(bar, column))) return true;
+  return !hasHorizontalBottomBar(metrics, column);
 }
 
 /** The system's vertical bar: the column on one side that holds the status cluster and any bar items. */
@@ -471,8 +461,7 @@ export type VerticalBar = {
   /** The active cameras in the column, top to bottom. */
   cameras: Rect[];
   /**
-   * Whether UIKit uses this column for navigation and tab bar controls. `false` when the column holds only the
-   * status cluster (such as the iPhone Duo open in landscape).
+   * Whether UIKit uses this column for navigation and tab bar controls, including when those bars are hidden.
    */
   acceptsControls: boolean;
 };
@@ -545,10 +534,9 @@ function columnCameras(column: Rect, metrics: GranularSafeAreaMetrics): Rect[] {
 }
 
 /**
- * The edge the system puts a tab bar on where these metrics are, whether or not the app shows one: where UIKit
- * actually laid out its visible tab bar when present, the vertical bar's edge when UIKit uses the column for bars
- * (the iPhone Duo closed), the top of an iPad window of regular width, and the bottom everywhere else (including the
- * Duo open in landscape and portrait, Android and the web). `bottom` without metrics.
+ * The edge of the visible UIKit tab bar, or where one would go. The Duo uses the vertical bar edge when closed or
+ * open in landscape (the right edge full-screen, the outer edge in Split View). A regular-width iPad window uses
+ * the top. Defaults to the bottom elsewhere, including the Duo open in portrait and when metrics are unavailable.
  */
 export function getTabBarEdge(metrics: GranularSafeAreaMetrics | null): Edge {
   if (metrics?.platform !== 'ios') return 'bottom';
@@ -588,8 +576,7 @@ export const VERTICAL_BAR_ITEM_SIZE = 48;
 
 /**
  * The vertical bar's back button slot (right below the status cluster), without checking whether UIKit currently draws
- * a bar item somewhere in the window at that position. `null` when UIKit doesn't use the column for bars (such as the
- * Duo open in landscape) or when there isn't room for a button.
+ * a bar item somewhere in the window at that position. `null` when UIKit uses horizontal bars or there isn't room.
  */
 export function verticalBarBackButtonSlot(bar: VerticalBar): Rect | null {
   if (!bar.acceptsControls) return null;
@@ -605,8 +592,8 @@ export function verticalBarBackButtonSlot(bar: VerticalBar): Rect | null {
 
 /**
  * Where a back button goes in the vertical bar: the top slot, right below the status cluster, where UIKit puts the
- * back button of a navigation controller. `null` when UIKit doesn't use the column for bars (such as the Duo open in
- * landscape), without a vertical bar, or when a UIKit bar item already sits there (a native header shows its own).
+ * back button of a navigation controller. `null` when the slot is unavailable or a UIKit bar item already sits there
+ * (a native header shows its own).
  */
 export function verticalBarBackButtonFrame(bar: VerticalBar): Rect | null {
   const frame = verticalBarBackButtonSlot(bar);

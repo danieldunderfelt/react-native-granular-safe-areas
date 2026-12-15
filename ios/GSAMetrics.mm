@@ -348,12 +348,24 @@ static NSArray<UIView *> *GSAOwnFloatingContainers(UIViewController *controller)
   return containers.allObjects;
 }
 
+/// A bar can leave with any of its wrappers. Watch the parents up to the window, sharing common paths.
+static void GSACollectBarHosts(UIView *host, NSMutableSet<CALayer *> *hosts)
+{
+  for (; host != nil; host = host.superview) {
+    if ([hosts containsObject:host.layer]) {
+      break;
+    }
+    [hosts addObject:host.layer];
+  }
+}
+
 /// Every visible navigator must have its own recognized container. A platter in another presentation cannot
 /// establish that UIKit exposed this controller's controls, or that its vertical bar is just a placeholder.
 static void GSACheckControllers(
     UIViewController *controller,
     NSHashTable<UIView *> *recognized,
     NSHashTable<UIView *> *placeholders,
+    NSMutableSet<CALayer *> *hosts,
     BOOL *visible,
     BOOL *known,
     NSUInteger depth)
@@ -369,6 +381,9 @@ static void GSACheckControllers(
   UITabBarController *tabs = [controller isKindOfClass:UITabBarController.class] ? (UITabBarController *)controller : nil;
   UINavigationController *nav =
       [controller isKindOfClass:UINavigationController.class] ? (UINavigationController *)controller : nil;
+  if (nav != nil || tabs != nil || controller.parentViewController == nil) {
+    GSACollectBarHosts(controller.view, hosts);
+  }
   if ((tabs != nil || (nav != nil && (!nav.isNavigationBarHidden || !nav.isToolbarHidden))) &&
       GSAIsVisible(controller.view)) {
     *visible = YES;
@@ -389,7 +404,12 @@ static void GSACheckControllers(
     }
   }
   for (UIViewController *child in controller.childViewControllers) {
-    GSACheckControllers(child, recognized, placeholders, visible, known, depth + 1);
+    // Keep watching where UIKit inserts screens even on a pushed screen with no visible bars. A pop can bring
+    // the tabs back without mounting any React views. Start above the content so rows and buttons don't rescan.
+    if ((nav != nil || tabs != nil) && child.viewIfLoaded.window != nil) {
+      GSACollectBarHosts(child.view.superview, hosts);
+    }
+    GSACheckControllers(child, recognized, placeholders, hosts, visible, known, depth + 1);
   }
 }
 
@@ -571,20 +591,20 @@ static NSString *_Nullable GSARootVerticalBarEdgeFallback(UIView *view, UIWindow
   return nil;
 }
 
-/// The physical edge and frame (in `view`'s coordinates) where UIKit actually placed a visible tab bar (`UITabBar` or
-/// floating tab platter), or `NO` when no tab bar is visible.
-static BOOL GSATabBarInfoForView(
+/// Records the physical edge and frame of a visible UITabBar or floating tab platter in `view`'s coordinates.
+static void GSAAddTabBarInfo(
     UIView *view,
     UIWindow *window,
     GSAWindowBars *windowBars,
     UIEdgeInsets insets,
     NSString *_Nullable barEdge,
-    NSString *_Nullable __autoreleasing *outEdge,
-    CGRect *outFrame)
+    NSMutableDictionary *metrics)
 {
+  // Only UIKit can tell a tab bar from a toolbar or a group of header items. Report its absence explicitly.
+  metrics[@"tabBarFrame"] = NSNull.null;
   const CGSize size = view.bounds.size;
   if (size.width <= 0 || size.height <= 0) {
-    return NO;
+    return;
   }
   BOOL hasSideColumn = NO;
   BOOL columnOnRight = NO;
@@ -634,27 +654,32 @@ static BOOL GSATabBarInfoForView(
         edge = midY <= size.height / 2 ? @"top" : @"bottom";
       }
     }
-    if (outEdge != NULL) {
-      *outEdge = edge;
+    metrics[@"tabBarEdge"] = edge;
+    metrics[@"tabBarFrame"] = GSARect(frame);
+    if (hasSideColumn && [edge isEqualToString:@"bottom"]) {
+      // During a swipe back UIKit lays out the incoming tabs horizontally until their screen reaches the column.
+      // They are visible, but their temporary placement doesn't describe the outgoing screen's header.
+      id<UIViewControllerTransitionCoordinator> transition = GSATransitionCoordinator(bar);
+      if (transition.initiallyInteractive && !GSAIsSizeTransition(transition)) {
+        metrics[@"tabBarInTransition"] = @YES;
+      }
     }
-    if (outFrame != NULL) {
-      *outFrame = frame;
-    }
-    return YES;
+    return;
   }
-  return NO;
 }
 
 @implementation GSAWindowBars
 
 - (instancetype)initWithBarViews:(NSArray<UIView *> *)barViews
                      tabBarViews:(NSArray<UIView *> *)tabBarViews
+                   barHostLayers:(NSSet<CALayer *> *)barHostLayers
                containersVisible:(BOOL)containersVisible
                    barItemsKnown:(BOOL)barItemsKnown
 {
   if (self = [super init]) {
     _barViews = barViews;
     _tabBarViews = tabBarViews;
+    _barHostLayers = barHostLayers;
     _containersVisible = containersVisible;
     _barItemsKnown = barItemsKnown;
   }
@@ -672,11 +697,12 @@ static BOOL GSATabBarInfoForView(
     GSACollectBars(window, bars, 0, recognized);
   }
   NSHashTable<UIView *> *placeholders = [NSHashTable weakObjectsHashTable];
+  NSMutableSet<CALayer *> *hosts = [NSMutableSet new];
   BOOL containersVisible = NO;
   BOOL known = recognized.count > 0;
   for (UIViewController *controller = window.rootViewController; controller != nil;
        controller = controller.presentedViewController) {
-    GSACheckControllers(controller, recognized, placeholders, &containersVisible, &known, 0);
+    GSACheckControllers(controller, recognized, placeholders, hosts, &containersVisible, &known, 0);
   }
   // Empty transparent navigation bars own no top strip, even on a phone without floating bar containers.
   NSIndexSet *empty = [bars indexesOfObjectsPassingTest:^BOOL(UIView *bar, NSUInteger index, BOOL *stop) {
@@ -687,6 +713,7 @@ static BOOL GSATabBarInfoForView(
   NSMutableArray<UIView *> *floatingTabBars = [NSMutableArray new];
   NSMutableArray<UIView *> *uiTabBars = [NSMutableArray new];
   for (UIView *bar in bars) {
+    GSACollectBarHosts(bar.superview, hosts);
     if ([bar isKindOfClass:UITabBar.class]) {
       [uiTabBars addObject:bar];
     } else if (!GSAIsBarView(bar) && GSAHasTabBarClass(bar, 0)) {
@@ -697,6 +724,7 @@ static BOOL GSATabBarInfoForView(
   [tabBarViews addObjectsFromArray:uiTabBars];
   return [[self alloc] initWithBarViews:bars
                             tabBarViews:tabBarViews
+                          barHostLayers:hosts
                       containersVisible:containersVisible
                           barItemsKnown:known];
 }
@@ -876,16 +904,7 @@ NSDictionary *_Nullable GSAMetricsForView(UIView *view, GSAWindowBars *_Nullable
   metrics[@"systemBars"] = systemBars;
   metrics[@"barContainersVisible"] = @(windowBars.containersVisible);
   metrics[@"barItemsKnown"] = @(windowBars.barItemsKnown);
-  NSString *tabBarEdge = nil;
-  CGRect tabBarFrame = CGRectZero;
-  if (GSATabBarInfoForView(view, window, windowBars, insets, barEdge, &tabBarEdge, &tabBarFrame)) {
-    metrics[@"tabBarEdge"] = tabBarEdge;
-    metrics[@"tabBarFrame"] = GSARect(tabBarFrame);
-  } else {
-    // `null` rather than left out: only UIKit can tell a tab bar from a toolbar or a group of header items, so JS
-    // never has to guess.
-    metrics[@"tabBarFrame"] = NSNull.null;
-  }
+  GSAAddTabBarInfo(view, window, windowBars, insets, barEdge, metrics);
 
   return metrics;
 }

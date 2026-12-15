@@ -293,39 +293,71 @@ describe('useSystemHeaderItems', () => {
     });
   });
 
-  it('switches when the system UI changes, such as the Duo opening to portrait or landscape', () => {
+  it('keeps the vertical header when the Duo opens in landscape and switches back for horizontal bars', () => {
     const { store, navigation, shown, render } = setup(
       fixtures.iPhoneDuoOuterPortrait
     );
     render({});
     expect(shown).toHaveBeenLastCalledWith(true);
 
-    // Open in landscape: the side column only holds the status cluster, so the screen keeps its own header/back button.
-    const openedLandscape = {
-      ...fixtures.iPhoneDuoInnerLandscape,
-      tabBarEdge: 'bottom' as const,
+    // The full-screen inner display still has a column for header items without a visible tab bar.
+    const inner = fixtures.iPhoneDuoInnerLandscape;
+    publish(store, inner);
+    expect(shown).toHaveBeenLastCalledWith(true);
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+
+    // A visible horizontal tab bar overrides the column.
+    publish(store, {
+      ...inner,
+      tabBarEdge: 'bottom',
       systemBars: [{ x: 250, y: 585, width: 451, height: 60 }],
-    };
-    act(() =>
-      store.publish(
-        buildRegions(openedLandscape),
-        openedLandscape,
-        buildRegions(openedLandscape, { granular: false })
-      )
-    );
+    });
     expect(shown).toHaveBeenLastCalledWith(false);
     expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
 
-    const openedPortrait = fixtures.iPhoneDuoInnerPortrait;
-    act(() =>
-      store.publish(
-        buildRegions(openedPortrait),
-        openedPortrait,
-        buildRegions(openedPortrait, { granular: false })
-      )
-    );
+    publish(store, fixtures.iPhoneDuoInnerPortrait);
     expect(shown).toHaveBeenLastCalledWith(false);
     expect(lastOptions(navigation)).toMatchObject({ headerShown: false });
+  });
+
+  it('keeps the outgoing header and its item budget while a swipe reveals temporary bottom tabs', () => {
+    const inner = fixtures.iPhoneDuoInnerLandscape;
+    const { store, navigation, shown, render } = setup(inner);
+    render({
+      maxVerticalItems: 'auto',
+      headerRightItems: Array.from({ length: 12 }, (_, i): Item => ({
+        type: 'button',
+        label: `Action ${i}`,
+        onPress() {},
+      })),
+    });
+    const items = () =>
+      (lastOptions(navigation).unstable_headerRightItems as () => unknown[])();
+    expect(items().at(-1)).toMatchObject({ type: 'menu', label: 'More' });
+    const slot = store.getBackButtonSlot();
+    const bottomTabs = {
+      ...inner,
+      tabBarEdge: 'bottom',
+      tabBarFrame: { x: -285, y: 586, width: 951, height: 83 },
+      systemBars: [{ x: 0, y: 586, width: 666, height: 83 }],
+      barContainersVisible: true,
+    } satisfies GranularSafeAreaMetrics;
+    publish(store, { ...bottomTabs, tabBarInTransition: true });
+    expect(store.getSnapshot().systemBars.tabBar).toEqual({
+      edge: 'bottom',
+      frame: bottomTabs.systemBars[0],
+    });
+    expect(store.getSnapshot().systemBars.controls?.hasBars).toBe(false);
+    expect(store.getBackButtonSlot()).toBe(slot);
+    expect(shown).toHaveBeenLastCalledWith(true);
+    expect(items().at(-1)).toMatchObject({ type: 'menu', label: 'More' });
+
+    // Canceling the swipe leaves the header untouched. Settled bottom tabs still take precedence.
+    publish(store, inner);
+    expect(navigation.setOptions).toHaveBeenCalledTimes(1);
+    publish(store, bottomTabs);
+    expect(store.getBackButtonSlot()).toBeNull();
+    expect(shown).toHaveBeenLastCalledWith(false);
   });
 
   it('sets the header again only when what it shows changes, and calls the latest handlers', () => {

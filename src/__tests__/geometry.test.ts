@@ -1236,28 +1236,25 @@ describe('verticalBarBackButtonFrame', () => {
     });
   });
 
-  it('does not claim a back button slot on the inner display in landscape when the column only holds the status cluster', () => {
+  it('reserves the slot below the status cluster on the full-screen inner display even without visible bars', () => {
     const bar = getVerticalBar(fixtures.iPhoneDuoInnerLandscape);
-    expect(bar?.acceptsControls).toBe(false);
-    expect(bar && verticalBarBackButtonFrame(bar)).toBeNull();
+    const slot = { x: 879, y: 124, width: 48, height: 48 };
+    expect(bar?.acceptsControls).toBe(true);
+    expect(bar && verticalBarBackButtonSlot(bar)).toEqual(slot);
+    expect(bar && verticalBarBackButtonFrame(bar)).toEqual(slot);
+  });
 
-    // If UIKit does put bar items in the column (e.g. a vertical tab bar platter), the slot is active.
-    const withColumnBars = getVerticalBar({
-      ...fixtures.iPhoneDuoInnerLandscape,
-      tabBarEdge: 'right',
-      systemBars: [{ x: 879, y: 460, width: 48, height: 162 }],
-      barContainersVisible: true,
-      barItemsKnown: true,
-    });
-    expect(withColumnBars?.acceptsControls).toBe(true);
-    expect(
-      withColumnBars && verticalBarBackButtonFrame(withColumnBars)
-    ).toEqual({
-      x: 879,
-      y: 124,
-      width: 48,
-      height: 48,
-    });
+  it('respects a horizontal bar on the full-screen inner display with or without a reported tab edge', () => {
+    const inner = fixtures.iPhoneDuoInnerLandscape;
+    for (const metrics of [
+      { ...inner, tabBarEdge: 'bottom' },
+      { ...inner, systemBars: [{ x: 250, y: 585, width: 451, height: 60 }] },
+    ] satisfies GranularSafeAreaMetrics[]) {
+      const bar = getVerticalBar(metrics);
+      expect(bar?.acceptsControls).toBe(false);
+      expect(bar && verticalBarBackButtonSlot(bar)).toBeNull();
+      expect(getTabBarEdge(metrics)).toBe('bottom');
+    }
   });
 
   it('does not claim a back button slot when UIKit placed the tab bar along the bottom', () => {
@@ -1622,7 +1619,7 @@ describe('getSystemControls on the iPhone Duo', () => {
 
   it('has no camera where it is off, open in landscape, and refines the status strip alongside a bottom tab bar', () => {
     const controls = getSystemControls(fixtures.iPhoneDuoInnerLandscape)!;
-    expect(controls.hasBars).toBe(false);
+    expect(controls.hasBars).toBe(true);
     expect(controls.statusEdge).toBe('start');
     expect(controls.cameras).toEqual([]);
     expect(controls.status).toEqual({ x: 867, y: 0, width: 84, height: 124 });
@@ -2007,8 +2004,7 @@ describe('iPhone Duo inner display Split View', () => {
     expect(resolveVerticalBarEdge(right)).toBe('right');
     expect(getTabBarEdge(right)).toBe('right');
 
-    // Unlike full-screen inner landscape (whose division crosses the interior), right Split View's division hugs the
-    // left edge, so UIKit uses the right column for controls even when no system bars are visible yet.
+    // The column stays on the right when the hinge moves to the left edge of the window.
     const bar = getVerticalBar(right)!;
     expect(bar).toEqual({
       edge: 'right',
