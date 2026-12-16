@@ -3,6 +3,7 @@ import type { BuildRegionsOptions } from './bands';
 import { layOutStrip } from './controls';
 import {
   getVerticalBar,
+  getTabBarBottom,
   getTabBarEdge,
   getTabBarFrame,
   VERTICAL_BAR_ITEM_SIZE,
@@ -52,6 +53,7 @@ export {
   type VerticalBarBandIssue,
   usesVerticalBarForControls,
   getVerticalBar,
+  getTabBarBottom,
   getTabBarEdge,
   getTabBarFrame,
   VERTICAL_BAR_ITEM_SIZE,
@@ -208,7 +210,10 @@ export function getSystemControls(
   };
 }
 
-/** The system tab bar: the edge the system puts one on here, and where UIKit draws the one it shows, if any. */
+/**
+ * The system tab bar: the edge the system puts one on here, where UIKit draws the one it shows, if any, and the line
+ * a tab bar in the side column sits on.
+ */
 export type SystemTabBar = Readonly<{
   /**
    * The visible tab bar's edge, or where the system would put one. The Duo uses its vertical bar edge when closed
@@ -217,6 +222,13 @@ export type SystemTabBar = Readonly<{
   edge: Edge;
   /** The frame of the visible UIKit tab bar in the provider's coordinates, or `null` when none is visible. */
   frame: Readonly<Rect> | null;
+  /**
+   * Where `edge` is `'left'` or `'right'` (the iPhone Duo's vertical bar): the y the tab bar's bottom edge sits on,
+   * in the provider's coordinates, whether or not it's showing. It stays the same on a pushed screen that hides the
+   * tabs and through push and pop transitions, and equals `frame.y + frame.height` while the tab bar shows. `null`
+   * for tab bars on the top or bottom edge, and where the platform doesn't say (before iOS 27.1).
+   */
+  bottom: number | null;
 }>;
 
 /** The system chrome around the app: the tab bar, the bottom bar line, the shared top band and the controls strip. */
@@ -237,7 +249,7 @@ export type SystemBars = Readonly<{
 }>;
 
 const NO_SYSTEM_BARS: SystemBars = Object.freeze({
-  tabBar: Object.freeze({ edge: 'bottom' as Edge, frame: null }),
+  tabBar: Object.freeze({ edge: 'bottom' as Edge, frame: null, bottom: null }),
   bottomBarInset: null,
   sharedTopBand: null,
   controls: null,
@@ -253,7 +265,11 @@ export function getSystemBars(
 ): SystemBars {
   if (!metrics) return NO_SYSTEM_BARS;
   return {
-    tabBar: { edge: getTabBarEdge(metrics), frame: getTabBarFrame(metrics) },
+    tabBar: {
+      edge: getTabBarEdge(metrics),
+      frame: getTabBarFrame(metrics),
+      bottom: getTabBarBottom(metrics),
+    },
     bottomBarInset: getBottomBarInset(metrics),
     sharedTopBand: getSharedTopBand(metrics),
     controls: getSystemControls(metrics, extra),
@@ -494,8 +510,22 @@ export function safeAreaFoldEqual(
   );
 }
 
+/** Two lengths or positions that may be unknown: both unknown, or both known and within `epsilon`. */
+function optionalNumbersEqual(
+  a: number | null,
+  b: number | null,
+  epsilon = EQUALITY_EPSILON
+) {
+  if (a === null || b === null) return a === b;
+  return Math.abs(a - b) < epsilon;
+}
+
 export function systemTabBarEqual(a: SystemTabBar, b: SystemTabBar) {
-  return a.edge === b.edge && rectsEqual(a.frame, b.frame);
+  return (
+    a.edge === b.edge &&
+    rectsEqual(a.frame, b.frame) &&
+    optionalNumbersEqual(a.bottom, b.bottom)
+  );
 }
 
 export function bottomBarInsetEqual(
@@ -503,8 +533,7 @@ export function bottomBarInsetEqual(
   b: number | null,
   epsilon = EQUALITY_EPSILON
 ) {
-  if (a === null || b === null) return a === b;
-  return Math.abs(a - b) < epsilon;
+  return optionalNumbersEqual(a, b, epsilon);
 }
 
 function rectListsEqual(a: readonly Rect[], b: readonly Rect[]) {

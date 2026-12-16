@@ -481,7 +481,7 @@ describe('GranularSafeAreaStore', () => {
   it('publishes system bars and the device fold', () => {
     const { store } = makeStore();
     expect(store.getSnapshot().systemBars).toEqual({
-      tabBar: { edge: 'bottom', frame: null },
+      tabBar: { edge: 'bottom', frame: null, bottom: null },
       bottomBarInset: null,
       sharedTopBand: null,
       controls: null,
@@ -509,7 +509,11 @@ describe('GranularSafeAreaStore', () => {
       center: 44,
     });
     store.publish(buildRegions(portrait), portrait);
-    expect(systemBars.tabBar).toEqual({ edge: 'bottom', frame: null });
+    expect(systemBars.tabBar).toEqual({
+      edge: 'bottom',
+      frame: null,
+      bottom: null,
+    });
     expect(systemBars.controls).toBeNull();
     expect(device.fold).toEqual({
       frame: { x: 0, y: 455.5, width: 669, height: 40 },
@@ -534,13 +538,13 @@ describe('GranularSafeAreaStore', () => {
     store.publish(buildRegions(copy), copy);
     expect(store.getSnapshot().systemBars).toBe(first);
 
-    // Only the bottom bar inset changes: the other parts stay the same objects.
+    // Only the bottom bar inset changes: the tab bar's bottom line follows it, the other parts stay the same objects.
     const inset = { ...withTabBar, bottomBarInset: 21 };
     store.publish(buildRegions(inset), inset);
     const second = store.getSnapshot().systemBars;
     expect(second).not.toBe(first);
     expect(second.bottomBarInset).toBe(21);
-    expect(second.tabBar).toBe(first.tabBar);
+    expect(second.tabBar).toEqual({ ...first.tabBar, bottom: 657 });
     expect(second.controls).toBe(first.controls);
     expect(second.sharedTopBand).toBe(first.sharedTopBand);
 

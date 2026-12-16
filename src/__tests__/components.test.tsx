@@ -146,6 +146,29 @@ describe('SafeAreaScope', () => {
     warn.mockRestore();
   });
 
+  it('reports where the tab bar in the side column ends for its mock, with or without the tabs', () => {
+    const seen = jest.fn();
+    function TabBarProbe() {
+      seen(useSystemBars((bars) => bars.tabBar.bottom));
+      return null;
+    }
+    const scope = (mock: Parameters<typeof SafeAreaScope>[0]['mock']) => (
+      <SafeAreaScope mock={mock}>
+        <TabBarProbe />
+      </SafeAreaScope>
+    );
+    const tree = render(scope(fixtures.iPhoneDuoOuterPortraitWithTabBar));
+    expect(seen).toHaveBeenLastCalledWith(654);
+    act(() => tree.update(scope(fixtures.iPhoneDuoOuterPortrait)));
+    expect(seen).toHaveBeenLastCalledWith(654);
+    act(() =>
+      tree.update(scope(fixtures.iPhoneDuoOuterLandscapeCameraAtBottom))
+    );
+    expect(seen).toHaveBeenLastCalledWith(384);
+    act(() => tree.update(scope(fixtures.iPhoneDuoInnerPortrait)));
+    expect(seen).toHaveBeenLastCalledWith(null);
+  });
+
   it('sets defaults for the views inside', () => {
     const tree = render(
       <SafeAreaScope mock={duo} defaults={{ edges: ['right'], spacing: 16 }}>
@@ -769,7 +792,7 @@ describe('useSafeAreaDevice and useSystemBars', () => {
     expect(renders).toHaveBeenCalledTimes(1);
     expect(renders).toHaveBeenLastCalledWith({
       edge: 'right',
-      inset: null,
+      inset: 24,
       posture: 'folded',
     });
 
@@ -797,6 +820,52 @@ describe('useSafeAreaDevice and useSystemBars', () => {
       inset: 21,
       posture: 'folded',
     });
+  });
+
+  it('keeps the tab bar bottom line through a push and a swipe back, without re-rendering', () => {
+    const layout = fixtures.iPhoneDuoInnerLandscape;
+    const platter = { x: 879, y: 483, width: 48, height: 162 };
+    const tabs = {
+      ...layout,
+      systemBars: [platter],
+      barContainersVisible: true,
+      barItemsKnown: true,
+      tabBarEdge: 'right' as const,
+      tabBarFrame: platter,
+    };
+    const store = storeWith(tabs);
+    const renders = jest.fn();
+    function Probe() {
+      renders(useSystemBars((bars) => bars.tabBar.bottom));
+      return null;
+    }
+    render(
+      <GranularSafeAreaContext.Provider value={store}>
+        <Probe />
+      </GranularSafeAreaContext.Provider>
+    );
+    expect(renders).toHaveBeenLastCalledWith(645);
+
+    const steps = [
+      // The tabs slide out with their screen, the pushed screen has none, and a swipe back lays the incoming tabs
+      // out along the bottom until their screen reaches the column.
+      { ...tabs, tabBarFrame: { ...platter, x: 594 } },
+      { ...layout, tabBarFrame: null },
+      {
+        ...layout,
+        systemBars: [{ x: 0, y: 586, width: 666, height: 83 }],
+        barContainersVisible: true,
+        tabBarEdge: 'bottom' as const,
+        tabBarFrame: { x: -285, y: 586, width: 951, height: 83 },
+        tabBarInTransition: true,
+      },
+      tabs,
+    ];
+    for (const metrics of steps) {
+      act(() => store.publish(buildRegions(metrics), metrics));
+      expect(store.getSnapshot().systemBars.tabBar.bottom).toBe(645);
+    }
+    expect(renders).toHaveBeenCalledTimes(1);
   });
 
   it('gives the same objects without a selector while nothing changes', () => {

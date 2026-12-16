@@ -399,6 +399,38 @@ describe('checkDiagnostics', () => {
     );
   });
 
+  it('checks that the tab bar in the column ends on tabBar.bottom, and only warns when it does not', () => {
+    const passing = checkDiagnostics(duoTabsDiagnostics());
+    expect(passing.checks).toContainEqual({
+      id: 'tab-bar-bottom',
+      status: 'pass',
+      message: 'The right tab bar ends on tabBar.bottom (y=654).',
+    });
+
+    // UIKit moves the platter: the line worked out from where it floats bars no longer matches.
+    const moved = duoTabsDiagnostics();
+    const platter = { x: 394, y: 480, width: 48, height: 162 };
+    moved.windows[0]!.metrics = {
+      ...moved.windows[0]!.metrics!,
+      systemBars: [{ ...platter, owner: 8 }],
+      tabBarFrame: platter,
+    };
+    const warning = checkDiagnostics(moved);
+    expect(warning.ok).toBe(true);
+    expect(warning.checks).toContainEqual({
+      id: 'tab-bar-bottom',
+      status: 'warn',
+      message:
+        'The right tab bar ends at y=642, but tabBar.bottom is y=654; it will be off on screens without the tabs too.',
+    });
+
+    // Nothing to compare without a visible tab bar in the column.
+    const header = checkDiagnostics(duoHeaderItemsDiagnostics());
+    expect(header.checks.map((check) => check.id)).not.toContain(
+      'tab-bar-bottom'
+    );
+  });
+
   it('checks unknown floating controls on the full-screen inner Duo even without a visible tab bar', () => {
     const metrics = {
       ...fixtures.iPhoneDuoInnerLandscape,

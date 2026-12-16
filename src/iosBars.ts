@@ -571,6 +571,56 @@ export function getTabBarFrame(
   });
 }
 
+/**
+ * The y the bottom edge of a tab bar in the side column sits on, in the provider's coordinates, whether or not one
+ * is showing: the same on a tab screen and on a pushed screen that hides the tabs, and the visible tab bar's
+ * `y + height` while it shows. `null` where the tab bar doesn't go in a side column (`getTabBarEdge` is `'top'` or
+ * `'bottom'`, as on iPad, Android and the iPhone Duo open in portrait), and where the metrics don't say where UIKit
+ * floats bars (no `bottomBarInset`: before iOS 27.1, an older native side, or a scope that ends above that line).
+ *
+ * UIKit has no API for where it puts the tab bar in the vertical bar: the bar layout region of the column
+ * (`barRegionInsets`) stops at the bottom safe-area inset, 10 pt above the tab bar. The tab bar sits on the line
+ * UIKit floats a bottom bar on (`bottomBarInset` above the bottom edge), and stops above a camera cluster at the
+ * bottom of the column (the closed iPhone Duo with its camera at the bottom). Checked against the tab bar UIKit draws
+ * on the iPhone Duo simulator (iOS 27.2) in every pose with a side column: closed in portrait and in both landscapes,
+ * open full-screen, half-open, and in either half of Split View.
+ *
+ * During a swipe back, UIKit lays the incoming tabs out along the bottom for a moment (`tabBarInTransition`). They
+ * still belong in the column, so the line stays put.
+ */
+export function getTabBarBottom(
+  metrics: GranularSafeAreaMetrics | null
+): number | null {
+  if (metrics?.platform !== 'ios' || !metrics.reservedRegionsSupported) {
+    return null;
+  }
+  const column = resolveVerticalBarEdge(metrics);
+  if (!column) return null;
+  const edge =
+    metrics.tabBarInTransition && metrics.tabBarEdge === 'bottom'
+      ? column
+      : getTabBarEdge(metrics);
+  if (edge !== 'left' && edge !== 'right') return null;
+  const { height, bottomBarInset } = metrics;
+  if (
+    typeof bottomBarInset !== 'number' ||
+    !(bottomBarInset > 0) ||
+    bottomBarInset >= height
+  ) {
+    return null;
+  }
+  const cluster = statusCluster(
+    column,
+    verticalBarColumn(column, metrics),
+    metrics
+  );
+  if (!cluster) return null;
+  const line = height - bottomBarInset;
+  return cluster.edge === 'end' && cluster.frame
+    ? Math.min(line, cluster.frame.y)
+    : line;
+}
+
 /** The size of a vertical bar button: the glass circle UIKit draws for the back button and bar items. */
 export const VERTICAL_BAR_ITEM_SIZE = 48;
 

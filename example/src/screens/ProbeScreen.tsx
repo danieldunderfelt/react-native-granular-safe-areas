@@ -13,6 +13,7 @@ import {
   SafeAreaView,
   useSafeAreaDevice,
   useSafeAreaRegions,
+  useSystemBars,
 } from 'react-native-granular-safe-areas';
 import {
   checkDiagnostics,
@@ -31,6 +32,7 @@ export function ProbeScreen() {
   const device = useSafeAreaDevice();
   const metrics = useGranularSafeAreaMetrics();
   const regions = useSafeAreaRegions();
+  const tabBar = useSystemBars((bars) => bars.tabBar);
   const [check, setCheck] = useState<SafeAreaDiagnosticReport | null>(null);
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
 
@@ -99,6 +101,13 @@ export function ProbeScreen() {
           {`${device.type} (${device.posture}) · ${device.platform} · granular=${device.granularSupported}`}
           {device.model ? `\n${device.model}` : ''}
           {device.systemVersion ? ` · OS ${device.systemVersion}` : ''}
+        </Text>
+        <Text style={styles.heading}>Tab bar</Text>
+        <Text style={styles.mono} selectable>
+          {`edge ${tabBar.edge} · bottom ${tabBar.bottom === null ? 'none' : fmt(tabBar.bottom)}`}
+          {tabBar.frame
+            ? `\nframe ${fmt(tabBar.frame.x)},${fmt(tabBar.frame.y)} ${fmt(tabBar.frame.width)}×${fmt(tabBar.frame.height)}, ends at ${fmt(tabBar.frame.y + tabBar.frame.height)}`
+            : '\nnot showing'}
         </Text>
         <Text style={styles.heading}>Regions ({regions.length})</Text>
         <Text style={styles.mono} selectable>

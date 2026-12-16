@@ -5,8 +5,10 @@ import {
   SafeAreaView,
   SystemBackButton,
   useParentSafeArea,
+  useSafeAreaFrame,
   useSafeAreaInsets,
   useSafeAreaInsetsFor,
+  useSystemBars,
 } from 'react-native-granular-safe-areas';
 import { AnimatedSafeAreaView } from 'react-native-granular-safe-areas/reanimated';
 import { withSpring } from 'react-native-reanimated';
@@ -17,6 +19,8 @@ import { useAvoid } from '../settings';
 import { TRIPS } from '../trips';
 
 const HEADER_HEIGHT = 60;
+/** The room around the next flight bar. */
+const DOCK_PADDING = 12;
 
 function spring(to: number) {
   'worklet';
@@ -28,14 +32,17 @@ function spring(to: number) {
  * floating controls. It shows each behavior: the list content keeps clear of the whole column (the default), the
  * floating controls avoid only what's beside them (`tracking="regions"`), and the badges follow their cards as they scroll
  * (`tracking="dynamic"`). The next flight bar at the bottom is an accessory: the list ends above it, while the
- * overlays opened from the list cover it and ignore it. The header uses manual insets, and its back button
- * `SystemBackButton`.
+ * overlays opened from the list cover it and ignore it. On the iPhone Duo it sits on the line the tab bar ends on, in
+ * the tabs and pushed without them. The header uses manual insets, and its back button `SystemBackButton`.
  */
 export function TripScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const avoid = useAvoid();
   const { top } = useSafeAreaInsets();
+  const { height } = useSafeAreaFrame();
+  // Where the tab bar is in a side column, the line its bottom edge sits on, whether this screen shows the tabs or not.
+  const tabBarBottom = useSystemBars((bars) => bars.tabBar.bottom);
 
   // Manual: the header is a full-width strip at the top, so describe it and apply the insets by hand.
   const header = useSafeAreaInsetsFor(
@@ -101,14 +108,24 @@ export function TripScreen() {
 
       {/*
         An accessory, like a boarding pass button: padded clear of the home indicator and of a tab bar beside it, and
-        avoided by the content beneath it. Sheets and modals cover it, so they ignore it.
+        avoided by the content beneath it. Sheets and modals cover it, so they ignore it. On the Duo it lines up with
+        the bottom of the tab bar in the column instead, so it stays put when a push hides the tabs.
       */}
       <SafeAreaView
         accessory
         tracking="regions"
-        edges={['left', 'right', 'bottom']}
+        edges={
+          tabBarBottom === null
+            ? ['left', 'right', 'bottom']
+            : ['left', 'right']
+        }
         avoid={avoid}
-        style={styles.dock}
+        style={[
+          styles.dock,
+          tabBarBottom !== null && {
+            bottom: height - tabBarBottom - DOCK_PADDING,
+          },
+        ]}
       >
         <View style={styles.nextFlight}>
           <Text style={styles.nextCode}>HEL–LIS</Text>
@@ -263,7 +280,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#3a3650',
   },
   feedbackText: { color: '#fff', fontWeight: '600' },
-  dock: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 12 },
+  dock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    padding: DOCK_PADDING,
+  },
   nextFlight: {
     flexDirection: 'row',
     alignItems: 'center',

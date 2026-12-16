@@ -1,4 +1,4 @@
-import { fixtures } from '../fixtures';
+import { fixtures, type FixtureName } from '../fixtures';
 import {
   activeEdges,
   buildRegions,
@@ -11,6 +11,7 @@ import {
   getSharedTopBand,
   getSystemBars,
   getSystemControls,
+  getTabBarBottom,
   getTabBarEdge,
   getTabBarFrame,
   getVerticalBar,
@@ -1759,6 +1760,197 @@ describe('getTabBarFrame', () => {
   });
 });
 
+describe('getTabBarBottom', () => {
+  // The tab bar platter UIKit drew in each iPhone Duo layout with a side column, recorded on the simulator (iOS 27.2)
+  // with native tabs, next to the fixture recorded in that layout.
+  const recordedPlatters: [FixtureName, 'left' | 'right', Rect][] = [
+    [
+      'iPhoneDuoOuterPortrait',
+      'right',
+      { x: 394, y: 492, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoOuterLandscape',
+      'left',
+      { x: 24, y: 280, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoOuterLandscapeCameraAtBottom',
+      'right',
+      { x: 606, y: 222, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoInnerLandscape',
+      'right',
+      { x: 879, y: 483, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoInnerBookFold',
+      'right',
+      { x: 879, y: 483, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoInnerSplitLeft',
+      'left',
+      { x: 24, y: 483, width: 48, height: 162 },
+    ],
+    [
+      'iPhoneDuoInnerSplitRight',
+      'right',
+      { x: 397, y: 483, width: 48, height: 162 },
+    ],
+  ];
+
+  it.each(recordedPlatters)(
+    '%s: sits where the tab bar ends, with the tabs and on a screen without them',
+    (name, edge, platter) => {
+      const layout = fixtures[name];
+      const tabs: GranularSafeAreaMetrics = {
+        ...layout,
+        systemBars: [platter],
+        barContainersVisible: true,
+        barItemsKnown: true,
+        tabBarEdge: edge,
+        tabBarFrame: platter,
+      };
+      const pushed: GranularSafeAreaMetrics = { ...layout, tabBarFrame: null };
+      const bottom = platter.y + platter.height;
+
+      const shown = getSystemBars(tabs).tabBar;
+      expect(shown.edge).toBe(edge);
+      expect(shown.bottom).toBe(bottom);
+      expect(shown.bottom).toBe(shown.frame!.y + shown.frame!.height);
+
+      const hidden = getSystemBars(pushed).tabBar;
+      expect(hidden).toEqual({ edge, frame: null, bottom });
+      expect(getTabBarBottom(layout)).toBe(bottom);
+    }
+  );
+
+  it('is where the tab bars of the recorded fixtures end', () => {
+    for (const metrics of [
+      fixtures.iPhoneDuoOuterPortraitWithTabBar,
+      fixtures.iPhoneDuoInnerSplitLeftWithTabBar,
+    ]) {
+      const frame = getTabBarFrame(metrics)!;
+      expect(getTabBarBottom(metrics)).toBe(frame.y + frame.height);
+    }
+    // Every recorded layout with a side column reports it, a native header or not.
+    expect(
+      getTabBarBottom(fixtures.iPhoneDuoOuterPortraitWithNativeHeader)
+    ).toBe(654);
+  });
+
+  it('stays put while a push or pop moves, hides and shows the tab bar', () => {
+    const layout = fixtures.iPhoneDuoInnerLandscape;
+    const platter = { x: 879, y: 483, width: 48, height: 162 };
+    const tabs: GranularSafeAreaMetrics = {
+      ...layout,
+      systemBars: [platter],
+      barContainersVisible: true,
+      barItemsKnown: true,
+      tabBarEdge: 'right',
+      tabBarFrame: platter,
+    };
+    // Recorded: the platter slides out with its screen, the pushed screen has no tab bar, and during a swipe back
+    // the incoming tabs are laid out along the bottom until their screen reaches the column.
+    const sliding = {
+      ...tabs,
+      systemBars: [{ ...platter, x: 594 }],
+      tabBarFrame: { ...platter, x: 594 },
+    };
+    const pushed = { ...layout, tabBarFrame: null };
+    const swipingBack: GranularSafeAreaMetrics = {
+      ...layout,
+      systemBars: [{ x: 0, y: 586, width: 666, height: 83 }],
+      barContainersVisible: true,
+      tabBarEdge: 'bottom',
+      tabBarFrame: { x: -285, y: 586, width: 951, height: 83 },
+      tabBarInTransition: true,
+    };
+    for (const metrics of [tabs, sliding, pushed, swipingBack, tabs]) {
+      expect(getSystemBars(metrics).tabBar.bottom).toBe(645);
+    }
+    expect(getSystemBars(swipingBack).tabBar.edge).toBe('bottom');
+
+    // Tabs that settle along the bottom aren't in the column, so there's no line in it.
+    const { tabBarInTransition, ...settled } = swipingBack;
+    expect(tabBarInTransition).toBe(true);
+    expect(getTabBarBottom(settled)).toBeNull();
+  });
+
+  it('is null where the tab bar is on the top or bottom edge, and where the platform does not say', () => {
+    const bottomTabBar = { x: 0, y: 791, width: 402, height: 83 };
+    // A regular iPhone: the tab bar is along the bottom.
+    expect(
+      getTabBarBottom({
+        ...fixtures.iPhone18ProPortrait,
+        bottomBarInset: 26,
+        systemBars: [bottomTabBar],
+        tabBarEdge: 'bottom',
+        tabBarFrame: bottomTabBar,
+      })
+    ).toBeNull();
+    expect(
+      getTabBarBottom({ ...fixtures.iPhone18ProPortrait, bottomBarInset: 26 })
+    ).toBeNull();
+    // The Duo open in portrait: no vertical bar, the tab bar is along the bottom.
+    expect(
+      getTabBarBottom({
+        ...fixtures.iPhoneDuoInnerPortrait,
+        bottomBarInset: 24,
+      })
+    ).toBeNull();
+    // iPad and Android.
+    expect(
+      getTabBarBottom({ ...fixtures.iPadProFullScreen, bottomBarInset: 20 })
+    ).toBeNull();
+    expect(getTabBarBottom(fixtures.iPadProWindow)).toBeNull();
+    expect(getTabBarBottom(fixtures.pixel10Portrait)).toBeNull();
+    expect(getTabBarBottom(fixtures.pixel10Landscape)).toBeNull();
+    expect(getTabBarBottom(null)).toBeNull();
+
+    // A side column, but nothing says where UIKit floats its bars: an older native side, or before iOS 27.1.
+    const { bottomBarInset, ...noInset } = fixtures.iPhoneDuoOuterPortrait;
+    expect(bottomBarInset).toBe(24);
+    expect(getTabBarBottom(noInset)).toBeNull();
+    expect(
+      getTabBarBottom({ ...fixtures.iPhoneDuoOuterPortrait, bottomBarInset: 0 })
+    ).toBeNull();
+    expect(
+      getTabBarBottom({
+        ...fixtures.iPhoneDuoOuterPortrait,
+        reservedRegionsSupported: false,
+      })
+    ).toBeNull();
+  });
+
+  it('comes through the metrics the native side reports', () => {
+    const json = JSON.stringify(fixtures.iPhoneDuoOuterLandscapeCameraAtBottom);
+    expect(getTabBarBottom(parseMetrics(json))).toBe(384);
+  });
+
+  it('is in the coordinates of a scope, and unknown in one that ends above it', () => {
+    const belowHeader = metricsForSubrect(duoTabs, {
+      x: 0,
+      y: 100,
+      width: 466,
+      height: 578,
+    });
+    const tabBar = getSystemBars(belowHeader).tabBar;
+    expect(tabBar.bottom).toBe(554);
+    expect(tabBar.bottom).toBe(tabBar.frame!.y + tabBar.frame!.height);
+
+    const topHalf = metricsForSubrect(duoTabs, {
+      x: 0,
+      y: 0,
+      width: 466,
+      height: 339,
+    });
+    expect(getTabBarBottom(topHalf)).toBeNull();
+  });
+});
+
 describe('iPhone Duo inner display Split View', () => {
   it('supports left Split View (leading vertical bar with zero window side inset)', () => {
     const left = fixtures.iPhoneDuoInnerSplitLeft;
@@ -2628,7 +2820,7 @@ describe('two-pass fold avoidance, getSafeAreaFold, getBottomBarInset, and avail
 describe('getSystemBars', () => {
   it('is a bottom tab bar edge and nothing else without metrics', () => {
     expect(getSystemBars(null)).toEqual({
-      tabBar: { edge: 'bottom', frame: null },
+      tabBar: { edge: 'bottom', frame: null, bottom: null },
       bottomBarInset: null,
       sharedTopBand: null,
       controls: null,
@@ -2640,16 +2832,18 @@ describe('getSystemBars', () => {
     expect(closed.tabBar).toEqual({
       edge: getTabBarEdge(fixtures.iPhoneDuoOuterPortraitWithTabBar),
       frame: getTabBarFrame(fixtures.iPhoneDuoOuterPortraitWithTabBar),
+      bottom: getTabBarBottom(fixtures.iPhoneDuoOuterPortraitWithTabBar),
     });
     expect(closed.tabBar.edge).toBe('right');
+    expect(closed.tabBar.bottom).toBe(654);
     expect(closed.controls).toEqual(
       getSystemControls(fixtures.iPhoneDuoOuterPortraitWithTabBar)
     );
     expect(closed.sharedTopBand).toBeNull();
-    expect(closed.bottomBarInset).toBeNull();
+    expect(closed.bottomBarInset).toBe(24);
 
     const inner = getSystemBars(fixtures.iPhoneDuoInnerPortrait);
-    expect(inner.tabBar).toEqual({ edge: 'bottom', frame: null });
+    expect(inner.tabBar).toEqual({ edge: 'bottom', frame: null, bottom: null });
     expect(inner.controls).toBeNull();
     expect(inner.sharedTopBand).toEqual(
       getSharedTopBand(fixtures.iPhoneDuoInnerPortrait)
@@ -2657,7 +2851,7 @@ describe('getSystemBars', () => {
 
     const iPhone = getSystemBars(fixtures.iPhone18ProPortrait);
     expect(iPhone).toEqual({
-      tabBar: { edge: 'bottom', frame: null },
+      tabBar: { edge: 'bottom', frame: null, bottom: null },
       bottomBarInset: null,
       sharedTopBand: null,
       controls: null,
@@ -2686,8 +2880,17 @@ describe('getSystemBars', () => {
     expect(bottomBarInsetEqual(null, 21)).toBe(false);
     const c = getSystemBars(fixtures.iPhoneDuoOuterLandscape);
     expect(systemControlsEqual(a.controls, c.controls)).toBe(false);
-    expect(
-      systemTabBarEqual(a.tabBar, { edge: a.tabBar.edge, frame: null })
-    ).toBe(a.tabBar.frame === null);
+    expect(systemTabBarEqual(a.tabBar, { ...a.tabBar, frame: null })).toBe(
+      a.tabBar.frame === null
+    );
+    expect(systemTabBarEqual(a.tabBar, { ...a.tabBar, bottom: 654.001 })).toBe(
+      true
+    );
+    expect(systemTabBarEqual(a.tabBar, { ...a.tabBar, bottom: 657 })).toBe(
+      false
+    );
+    expect(systemTabBarEqual(a.tabBar, { ...a.tabBar, bottom: null })).toBe(
+      false
+    );
   });
 });

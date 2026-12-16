@@ -612,12 +612,17 @@ describe('the Jest mock', () => {
     }
 
     render(<TabBarProbe />);
-    expect(seen).toHaveBeenLastCalledWith({ edge: 'bottom', frame: null });
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'bottom',
+      frame: null,
+      bottom: null,
+    });
 
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoOuterPortraitWithTabBar));
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'right',
       frame: { x: 394, y: 492, width: 48, height: 162 },
+      bottom: 654,
     });
 
     act(() =>
@@ -630,13 +635,46 @@ describe('the Jest mock', () => {
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'bottom',
       frame: { x: 190, y: 396, width: 380, height: 50 },
+      bottom: null,
     });
 
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitLeftWithTabBar));
     expect(seen).toHaveBeenLastCalledWith({
       edge: 'left',
       frame: { x: 24, y: 483, width: 48, height: 162 },
+      bottom: 645,
     });
+
+    // A screen without the tabs: the line stays where they end.
+    act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerSplitLeft));
+    expect(seen).toHaveBeenLastCalledWith({
+      edge: 'left',
+      frame: null,
+      bottom: 645,
+    });
+  });
+
+  it('reports where the tab bar in the side column ends inside a mocked SafeAreaScope', () => {
+    const seen = jest.fn();
+    function BottomProbe() {
+      seen(useSystemBars((bars) => bars.tabBar.bottom));
+      return null;
+    }
+    const tree = render(
+      <SafeAreaScope mock={fixtures.iPhoneDuoOuterLandscapeCameraAtBottom}>
+        <BottomProbe />
+      </SafeAreaScope>
+    );
+    // Above the camera at the bottom of the column, not on the bottom bar line 24 pt above the edge.
+    expect(seen).toHaveBeenLastCalledWith(384);
+    act(() =>
+      tree.update(
+        <SafeAreaScope mock={fixtures.iPhone18ProPortrait}>
+          <BottomProbe />
+        </SafeAreaScope>
+      )
+    );
+    expect(seen).toHaveBeenLastCalledWith(null);
   });
 
   it('supports Duo Split View left and right halves for SafeAreaView, SystemBackButton and header items', () => {
@@ -742,7 +780,7 @@ describe('selectors in the Jest mock', () => {
     const secondBars = all.mock.lastCall![0] as SystemBars;
     expect(secondBars).not.toBe(firstBars);
     expect(secondBars.bottomBarInset).toBe(21);
-    expect(secondBars.tabBar).toBe(firstBars.tabBar);
+    expect(secondBars.controls).toBe(firstBars.controls);
 
     // Opening the Duo changes the picked parts.
     act(() => mockSafeAreaMetrics(fixtures.iPhoneDuoInnerPortrait));
@@ -981,7 +1019,7 @@ describe('SafeAreaScope in the Jest mock', () => {
       )
     );
     expect(seen).toHaveBeenLastCalledWith({
-      bottomBarInset: null,
+      bottomBarInset: 24,
       sharedTopBand: null,
       fold: {
         frame: { x: 455.5, y: 0, width: 40, height: 669 },

@@ -12,6 +12,9 @@ import {
 } from './fallback';
 import {
   buildRegions,
+  getTabBarBottom,
+  getTabBarEdge,
+  getTabBarFrame,
   overlaps,
   resolveVerticalBarEdge,
   usesVerticalBarForControls,
@@ -292,6 +295,7 @@ function checkIOSDiagnostics(
   const barEdge = resolveVerticalBarEdge(metrics);
   if (barEdge) {
     checkIOSVerticalBar(primary, metrics, barEdge, regions, checks);
+    checkIOSTabBarBottom(metrics, checks);
   }
 
   const bandsOnly = checkMetricsFallback(metrics, checks);
@@ -515,6 +519,43 @@ function checkIOSVerticalBar(
         columnControls.length > 0
           ? `${columnControls.length} vertical bar control region${plural(columnControls.length)} ${columnControls.length === 1 ? 'matches' : 'match'} the UIKit hierarchy.`
           : 'No vertical bar controls present in the UIKit hierarchy.',
+    });
+  }
+}
+
+/** How far the visible tab bar may end from `tabBar.bottom`, in points: less than a pixel at 2x. */
+const TAB_BAR_BOTTOM_TOLERANCE = 0.5;
+
+/**
+ * UIKit doesn't say where it puts the tab bar in the side column, so `tabBar.bottom` is worked out from where it
+ * floats bars. While a tab bar shows in the column, check that it ends there: a warning, as no region depends on it.
+ */
+function checkIOSTabBarBottom(
+  metrics: GranularSafeAreaMetrics,
+  checks: DiagnosticCheck[]
+) {
+  const frame = getTabBarFrame(metrics);
+  const edge = getTabBarEdge(metrics);
+  if (!frame || (edge !== 'left' && edge !== 'right')) return;
+  const end = frame.y + frame.height;
+  const line = getTabBarBottom(metrics);
+  if (line === null) {
+    checks.push({
+      id: 'tab-bar-bottom',
+      status: 'warn',
+      message: `The ${edge} tab bar ends at y=${fmt(end)}, but nothing reports the line it sits on (no bottom bar inset); tabBar.bottom is null.`,
+    });
+  } else if (Math.abs(line - end) > TAB_BAR_BOTTOM_TOLERANCE) {
+    checks.push({
+      id: 'tab-bar-bottom',
+      status: 'warn',
+      message: `The ${edge} tab bar ends at y=${fmt(end)}, but tabBar.bottom is y=${fmt(line)}; it will be off on screens without the tabs too.`,
+    });
+  } else {
+    checks.push({
+      id: 'tab-bar-bottom',
+      status: 'pass',
+      message: `The ${edge} tab bar ends on tabBar.bottom (y=${fmt(line)}).`,
     });
   }
 }

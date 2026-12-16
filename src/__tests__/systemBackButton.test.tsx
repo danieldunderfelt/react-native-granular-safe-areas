@@ -230,9 +230,11 @@ describe('SystemBackButton (native iOS host)', () => {
     for (const metrics of [inner, tabs]) {
       act(() => store.publish(buildRegions(metrics), metrics));
       expect(store.getBackButtonSlot()).toBe(slot);
+      // The tab bar's bottom line stays where the platter ends, with the tabs or without them.
       expect(store.getSnapshot().systemBars.tabBar).toEqual({
         edge: 'right',
         frame: metrics.tabBarFrame ?? null,
+        bottom: 645,
       });
       expect(store.getSnapshot().device.verticalBarEdge).toBe('right');
       expect(hostNodes(tree, 'fallback')).toHaveLength(0);

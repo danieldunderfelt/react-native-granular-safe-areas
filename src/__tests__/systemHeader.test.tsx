@@ -343,9 +343,11 @@ describe('useSystemHeaderItems', () => {
       barContainersVisible: true,
     } satisfies GranularSafeAreaMetrics;
     publish(store, { ...bottomTabs, tabBarInTransition: true });
+    // The temporary tabs are reported where UIKit draws them, but the column's tab bar line doesn't move.
     expect(store.getSnapshot().systemBars.tabBar).toEqual({
       edge: 'bottom',
       frame: bottomTabs.systemBars[0],
+      bottom: 645,
     });
     expect(store.getSnapshot().systemBars.controls?.hasBars).toBe(false);
     expect(store.getBackButtonSlot()).toBe(slot);

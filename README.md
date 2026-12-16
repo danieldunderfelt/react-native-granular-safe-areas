@@ -480,12 +480,21 @@ type SafeAreaRegion = Readonly<{
 
 `useSystemBars(selector?)` returns all system chrome around the app — `{ tabBar, bottomBarInset, sharedTopBand, controls }` — and accepts an optional selector (shallow-compared by default, so inline selectors returning plain objects don't trigger extra re-renders):
 
-- `tabBar`: `{ edge, frame }`. `edge` follows the visible UIKit tab bar or tells you where one would go. On the Duo
-  it's the side column when closed, the right column when open full-screen in landscape, and the outer edge of
-  each Split View pane. A regular-width iPad window uses `'top'`. The default elsewhere is `'bottom'`, including
+- `tabBar`: `{ edge, frame, bottom }`. `edge` follows the visible UIKit tab bar or tells you where one would go. On
+  the Duo it's the side column when closed, the right column when open full-screen in landscape, and the outer edge
+  of each Split View pane. A regular-width iPad window uses `'top'`. The default elsewhere is `'bottom'`, including
   the Duo open in portrait. `frame` is the visible UIKit tab bar's `{ x, y, width, height }` in window/scope
   coordinates, or `null` when none is visible. It comes directly from `tabBarFrame` in the platform metrics.
   Android has no system tab bar, so its frame is always `null`.
+
+  `bottom` is set where `edge` is `'left'` or `'right'`. It's the y, in window/scope coordinates, that the tab bar's
+  bottom edge sits on, whether the tab bar is showing or not. A tab screen and a pushed screen that hides the tabs
+  get the same value, push and pop transitions don't move it, and while the tab bar shows it equals
+  `frame.y + frame.height`. It's `null` for tab bars on the top or bottom edge (iPad, Android, the Duo open in
+  portrait) and before iOS 27.1. UIKit doesn't report this line, so the library works it out. The tab bar sits on
+  the line UIKit floats a bottom bar on (`bottomBarInset`), or above the camera when the camera is at the bottom
+  of the column (the closed Duo in landscape-right). This was checked on the Duo simulator in every layout with a
+  side column. The diagnostics warn (`tab-bar-bottom`) if a visible tab bar ends anywhere else.
 - `bottomBarInset`: on iOS 27.1+, UIKit's `edgeInsets(for: .bar(onEdge: .bottom, extent: 48)).bottom` (or `null`
   elsewhere) — how far above the bottom edge UIKit floats a 48 pt bottom bar so a custom composer or action bar aligns
   with the system tab bar.
@@ -531,6 +540,36 @@ const BUTTON_SIZE = 44;
 const controls = useSystemBars((bars) => bars.controls);
 const camera = controls?.statusEdge === 'start' ? controls.cameras[0] : undefined;
 const top = camera ? camera.y + camera.height / 2 - BUTTON_SIZE / 2 : 12;
+```
+
+A floating action bar that lines up with the tab bar's bottom edge on every screen. On the Duo it sits on the
+same line on a tab screen and on a pushed screen without tabs, so it doesn't jump on push and pop. The bottom
+safe-area inset is a different line. Closed in portrait, the tab bar ends 24 pt above the bottom edge and the inset
+is 34 pt, so a bar placed by the inset would sit 10 pt higher on screens without the tabs.
+
+```tsx
+import type { ReactNode } from 'react';
+import {
+  SafeAreaView,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
+  useSystemBars,
+} from 'react-native-granular-safe-areas';
+
+function FloatingActionBar({ children }: { children: ReactNode }) {
+  // The window's height, as `tabBar.bottom` is in window coordinates (in a `SafeAreaScope`, use the scope's height).
+  const { height } = useSafeAreaFrame();
+  const insets = useSafeAreaInsets();
+  const tabBarBottom = useSystemBars((bars) => bars.tabBar.bottom);
+  // `null` where the tab bar isn't in a side column: place the bar as you otherwise would there.
+  const bottom = tabBarBottom === null ? insets.bottom + 8 : height - tabBarBottom;
+  return (
+    // `edges` keeps it beside the Duo's side column, which holds the tab bar.
+    <SafeAreaView edges={['left', 'right']} style={{ position: 'absolute', left: 0, right: 0, bottom }}>
+      {children}
+    </SafeAreaView>
+  );
+}
 ```
 
 `useSafeAreaDevice(selector?)` classifies the current device into 9 fields — `type` (`'phone' | 'tablet' | 'foldable' | 'desktop' | 'web' | 'unknown'`), `posture` (`'standard' | 'folded' | 'unfolded' | 'half-opened' | 'windowed'`), `platform`, `granularSupported`, `verticalBarEdge` (`'left' | 'right' | null`), `fold` (`{ frame, orientation, active, placement } | null`), `isSplitView`, `model`, and `systemVersion`. Like `useSystemBars`, it takes an optional selector with shallow equality by default:
@@ -613,12 +652,14 @@ import { SystemBackButton } from 'react-native-granular-safe-areas';
 Where UIKit puts controls in the side column, a system glass button replaces your button at UIKit's own size
 (`48 × 48`). This includes the closed Duo, the outer edge of each Split View pane and the full-screen inner
 display in landscape. In full-screen landscape, Back stays under the status cluster on the right when you push
-a screen that hides the tabs. In `useSystemBars()`, `tabBar.frame` becomes `null` and `tabBar.edge` stays `'right'`.
+a screen that hides the tabs. In `useSystemBars()`, `tabBar.frame` becomes `null`, `tabBar.edge` stays `'right'`, and
+`tabBar.bottom` stays where the tab bar ended.
 With horizontal bars, as on a regular iPhone or the Duo open in portrait, your own button stays in place.
 
 - **Part of the screen.** The button slides in and out with its screen. During a swipe back, UIKit can temporarily
-  put the incoming screen's tabs along the bottom. `useSystemBars()` reports those visible tabs. The outgoing
-  screen keeps its back button and header items in the column until you finish or cancel the swipe.
+  put the incoming screen's tabs along the bottom. `useSystemBars()` reports those visible tabs, but `tabBar.bottom`
+  stays on the column's line. The outgoing screen keeps its back button and header items in the column until you
+  finish or cancel the swipe.
 - **Follows the status cluster**, and moves when it grows (a Live Activity).
 - **Other views avoid it** as a `controls` region; a sheet over it ignores it.
 - **One at a time.** Every screen can offer one; the most recent screen that is showing wins. Screens below the top of
@@ -852,7 +893,8 @@ its `useGranularSafeAreaStore()` and `useGranularSafeAreaMetrics()` read the moc
 
 By default it's a device with nothing to avoid. To test a layout such as the iPhone Duo's, give it one of `fixtures`,
 for a subtree or for the whole test. Metrics of your own show a tab bar only with `tabBarFrame` (and usually
-`tabBarEdge`); it isn't inferred from `systemBars`. The recorded fixtures with a tab bar have both.
+`tabBarEdge`); it isn't inferred from `systemBars`. The recorded fixtures with a tab bar have both. `tabBar.bottom`
+needs `bottomBarInset`, which every recorded Duo fixture with a side column has.
 
 ```tsx
 import { SafeAreaScope } from 'react-native-granular-safe-areas';

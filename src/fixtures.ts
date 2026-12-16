@@ -6,6 +6,9 @@ import type { GranularSafeAreaMetrics } from './types';
  *
  * The iPhone Duo closed (outer display) values were recorded on the iPhone Duo simulator (iOS 27.2). Values not marked
  * as recorded are estimates.
+ *
+ * Every iPhone Duo layout with a side column has its recorded `bottomBarInset`, so `useSystemBars()` reports
+ * `tabBar.bottom` there, the line UIKit's tab bar sits on in the column, with or without the tab bar showing.
  */
 
 const base = {
@@ -46,6 +49,8 @@ const iPhoneDuoOuterPortrait: GranularSafeAreaMetrics = {
   statusBar: { x: 0, y: 0, width: 466, height: 2 },
   // Bar items start right below the status cluster, centered on the camera (x 418) rather than on the column (x 424).
   barRegionInsets: { top: 174, right: 6, bottom: 34, left: 376 },
+  // A bottom bar floats 24 pt above the bottom edge, and so does the tab bar in the column: its bottom is at y 654.
+  bottomBarInset: 24,
   reservedRegionsSupported: true,
 };
 
@@ -96,6 +101,8 @@ const iPhoneDuoOuterLandscape: GranularSafeAreaMetrics = {
   ],
   statusBar: null,
   barRegionInsets: { top: 82, right: 588, bottom: 34, left: 6 },
+  // The tab bar in the column ends 24 pt above the bottom edge, at y 442.
+  bottomBarInset: 24,
   systemBars: [
     { x: 0, y: 24, width: 678, height: 58 },
     { x: 24, y: 82, width: 48, height: 48 },
@@ -128,6 +135,8 @@ const iPhoneDuoOuterLandscapeCameraAtBottom: GranularSafeAreaMetrics = {
   ],
   statusBar: null,
   barRegionInsets: { top: 2.3333333333333335, right: 6, bottom: 82, left: 588 },
+  // A bottom bar floats 24 pt above the bottom edge, but the tab bar in the column stops above the camera, at y 384.
+  bottomBarInset: 24,
   systemBars: [
     { x: 0, y: 24, width: 678, height: 58 },
     { x: 606, y: 24, width: 48, height: 48 },
@@ -156,6 +165,8 @@ const iPhoneDuoInnerLandscape: GranularSafeAreaMetrics = {
   divisions: [{ x: 455.5, y: 0, width: 40, height: 669, active: false }],
   statusBar: { x: 0, y: 0, width: 951, height: 2 },
   barRegionInsets: { top: 124, right: 6, bottom: 34, left: 861 },
+  // The tab bar in the column ends 24 pt above the bottom edge, at y 645, half-open too.
+  bottomBarInset: 24,
   reservedRegionsSupported: true,
 };
 
@@ -175,6 +186,8 @@ const iPhoneDuoInnerSplitLeft: GranularSafeAreaMetrics = {
   divisions: [{ x: 455.5, y: 0, width: 13.5, height: 669, active: false }],
   statusBar: { x: 0, y: 0, width: 469, height: 2 },
   barRegionInsets: { top: 16, right: 379, bottom: 34, left: 6 },
+  // The tab bar in the column ends 24 pt above the bottom edge, at y 645.
+  bottomBarInset: 24,
   reservedRegionsSupported: true,
 };
 
@@ -195,6 +208,7 @@ const iPhoneDuoInnerSplitLeftWithTabBar: GranularSafeAreaMetrics = {
 /**
  * iPhone Duo, open (inner display), landscape, Split View right half: the trailing column holds both the status
  * cluster and UIKit's vertical bars (back button, header items, tab bar), with the hinge division along the left edge.
+ * Recorded on the iPhone Duo simulator (iOS 27.2).
  */
 const iPhoneDuoInnerSplitRight: GranularSafeAreaMetrics = {
   ...base,
@@ -207,6 +221,8 @@ const iPhoneDuoInnerSplitRight: GranularSafeAreaMetrics = {
   divisions: [{ x: 0, y: 0, width: 13.5, height: 669, active: false }],
   statusBar: { x: 0, y: 0, width: 469, height: 2 },
   barRegionInsets: { top: 124, right: 6, bottom: 34, left: 379 },
+  // The tab bar in the column ends 24 pt above the bottom edge, at y 645.
+  bottomBarInset: 24,
   reservedRegionsSupported: true,
 };
 

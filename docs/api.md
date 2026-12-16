@@ -231,8 +231,19 @@ type SystemBars = Readonly<{
 type SystemTabBar = Readonly<{
   edge: Edge; // visible tab bar edge, or the Duo's vertical bar edge when closed or open in landscape, 'top' on regular-width iPad, 'bottom' elsewhere
   frame: Readonly<Rect> | null; // frame of the visible UIKit tab bar in scope coordinates, or null when none is visible. Only from the metrics' tabBarFrame
+  bottom: number | null; // where edge is 'left' or 'right': the y the tab bar's bottom edge sits on in scope coordinates, shown or hidden. null for top and bottom tab bars and before iOS 27.1
 }>;
+```
 
+`tabBar.bottom` is the same on a tab screen and on a pushed screen that hides the tabs. Push and pop transitions
+don't move it, including the moment during a swipe back when the incoming tabs are laid out along the bottom
+(`tabBarInTransition`). While the tab bar shows, it equals `frame.y + frame.height`. UIKit doesn't report the line:
+the tab bar sits `bottomBarInset` above the bottom edge, or above the camera when the camera is at the bottom of the
+column (the closed iPhone Duo in landscape-right). This was checked on the Duo simulator in every layout with a side
+column. Without `bottomBarInset` in the metrics it's `null`. `checkDiagnostics` warns (`tab-bar-bottom`) when a
+visible tab bar in the column ends anywhere else.
+
+```ts
 type SharedTopBand = Readonly<{
   height: number; // height of the top safe-area band
   left: number; // horizontal inset to leave clear on the left
@@ -427,7 +438,9 @@ UIKit/Android views, for bug reports. Resolves to `null` on platforms without a 
 Checks a diagnostics payload from `getDiagnostics()` (or a Probe dump `{ providerMetrics, regions, native }`) to verify
 that bands are refined, visible UIKit bar controls are covered, and the store matches the key window. It fails whatever
 `detectMetricsFallback` would fall back on. Where the platform only has bands (iOS before 27.1), it passes with a
-`granular-support` warning and `fallbackToBands: true`, and its summary says so instead of "verified".
+`granular-support` warning and `fallbackToBands: true`, and its summary says so instead of "verified". While a tab bar
+shows in the side column, a `tab-bar-bottom` check compares where it ends with `useSystemBars().tabBar.bottom`. A
+mismatch is a warning, not a failure.
 
 - `options?: CheckDiagnosticsOptions`: `{ metrics?: GranularSafeAreaMetrics | null; regions?: readonly SafeAreaRegion[] }`.
   `metrics` is compared with the key window's. `regions` is compared with the key window's without `metrics`, and with
